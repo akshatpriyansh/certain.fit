@@ -11,6 +11,8 @@ export type CoachMealComponent = {
   amount: number;
   unit: string;
   state?: string | null;
+  role?: string | null;
+  note?: string | null;
   display: string;
   kcal?: number | null;
   protein_g?: number | null;
@@ -30,6 +32,10 @@ export type CoachMealItem = {
   carbs_g: number;
   fat_g: number;
   fiber_g?: number | null;
+  prep_minutes?: number | null;
+  difficulty?: string | null;
+  diet_type?: string | null;
+  instructions?: string | null;
   components?: CoachMealComponent[] | null;
 };
 
@@ -629,4 +635,209 @@ export function parseLegacyPortionLine(raw: string): ParsedPortionChip {
     massScore: 30,
     state,
   };
+}
+
+export type FlattenedIngredient = {
+  key: string;
+  name: string;
+  amount: number;
+  unit: string;
+  weightLabel: string;
+  massScore: number;
+  state: string | null;
+  role: string | null;
+  note: string | null;
+};
+
+export function flattenMealIngredients(meal: CoachPlanMeal): FlattenedIngredient[] {
+  const bucket = new Map<string, FlattenedIngredient>();
+  const addRaw = (
+    rawName: string,
+    amount: number,
+    unit: string,
+    state?: string | null,
+    role?: string | null,
+    note?: string | null,
+  ) => {
+    const cleaned = cleanIngredientName(rawName);
+    if (!cleaned) return;
+    const normUnit = canonicalBucketUnit(amount, unit);
+    const cleanState = state && state !== "as sold" && state !== "cooked" ? state.toLowerCase() : null;
+    const mapKey = `${cleaned.toLowerCase()}::${normUnit.bucket}`;
+    const existing = bucket.get(mapKey);
+    if (existing) {
+      existing.amount = Math.round((existing.amount + normUnit.baseAmount) * 100) / 100;
+      existing.weightLabel = formatScaledTotal(existing.amount, normUnit.bucket);
+      existing.massScore += approxWeightMass(amount, unit);
+    } else {
+      bucket.set(mapKey, {
+        key: mapKey,
+        name: cleaned,
+        amount: Math.round(normUnit.baseAmount * 100) / 100,
+        unit: normUnit.bucket,
+        weightLabel: formatScaledTotal(normUnit.baseAmount, normUnit.bucket),
+        massScore: approxWeightMass(amount, unit),
+        state: cleanState,
+        role: role ?? null,
+        note: note ?? null,
+      });
+    }
+  };
+
+  if (meal.items && meal.items.length > 0) {
+    for (const item of meal.items) {
+      if (item.kind === "recipe" && item.components && item.components.length > 0) {
+        for (const comp of item.components) {
+          addRaw(comp.name, comp.amount, comp.unit, comp.state, comp.role, comp.note);
+        }
+      } else {
+        addRaw(item.name, item.amount, item.unit, item.state, null, null);
+      }
+    }
+    return [...bucket.values()];
+  }
+
+  for (const line of meal.portions ?? []) {
+    const parsed = parseLegacyPortionLine(line);
+    if (!parsed.name) continue;
+    const m = parsed.weightLabel.match(/^(\d+(?:\.\d+)?)\s*(.*)$/);
+    if (m) {
+      addRaw(parsed.name, Number(m[1]), m[2] || "g", parsed.state);
+    } else {
+      bucket.set(`${parsed.name.toLowerCase()}::item`, {
+        key: `${parsed.name.toLowerCase()}::item`,
+        name: parsed.name,
+        amount: 1,
+        unit: "item",
+        weightLabel: "",
+        massScore: parsed.massScore,
+        state: parsed.state,
+        role: null,
+        note: null,
+      });
+    }
+  }
+  return [...bucket.values()];
+}
+
+function canonicalBucketUnit(amount: number, unit: string): { bucket: string; baseAmount: number } {
+  const low = (unit || "").trim().toLowerCase();
+  if (low === "kg") return { bucket: "g", baseAmount: amount * 1000 };
+  if (low === "g") return { bucket: "g", baseAmount: amount };
+  if (low === "l") return { bucket: "ml", baseAmount: amount * 1000 };
+  if (low === "ml") return { bucket: "ml", baseAmount: amount };
+  if (low === "piece" || low === "pieces" || low === "pc" || low === "pcs" || low === "count" || low === "nos") {
+    return { bucket: "pcs", baseAmount: amount };
+  }
+  if (low === "serving" || low === "servings" || !low) {
+    return { bucket: "serving", baseAmount: amount };
+  }
+  return { bucket: low, baseAmount: amount };
+}
+
+export function formatScaledTotal(baseAmount: number, bucket: string): string {
+  if (bucket === "g") {
+    if (baseAmount >= 1000) {
+      const kg = Math.round((baseAmount / 1000) * 100) / 100;
+      return `${kg} kg`;
+    }
+    return `${Math.round(baseAmount)}g`;
+  }
+  if (bucket === "ml") {
+    if (baseAmount >= 1000) {
+      const liters = Math.round((baseAmount / 1000) * 100) / 100;
+      return `${liters} L`;
+    }
+    return `${Math.round(baseAmount)}mL`;
+  }
+  if (bucket === "pcs") {
+    const n = Math.round(baseAmount * 10) / 10;
+    return `${n} ${n === 1 ? "pc" : "pcs"}`;
+  }
+  if (bucket === "serving") {
+    const n = Math.round(baseAmount * 10) / 10;
+    return `${n}×`;
+  }
+  const n = Math.round(baseAmount * 10) / 10;
+  return `${n} ${bucket}`;
+}
+
+export type WeeklyShoppingItem = {
+  key: string;
+  name: string;
+  totalAmount: number;
+  bucket: string;
+  quantityLabel: string;
+  occurrences: number;
+  massScore: number;
+  state: string | null;
+};
+
+export function mondayOfWeek(dayKeyStr: string): string {
+  const dt = new Date(`${dayKeyStr}T12:00:00`);
+  const dow = dt.getDay(); // 0 Sun .. 6 Sat
+  const diffToMon = (dow + 6) % 7;
+  dt.setDate(dt.getDate() - diffToMon);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+}
+
+export function buildWeeklyShoppingList(
+  envelope: CoachNutritionEnvelope | null,
+  referenceDayKey: string,
+): { monday: string; sunday: string; daysCount: number; items: WeeklyShoppingItem[] } {
+  const monday = mondayOfWeek(referenceDayKey);
+  const weekDates: string[] = [];
+  for (let i = 0; i < 7; i++) {
+    const dt = new Date(`${monday}T12:00:00`);
+    dt.setDate(dt.getDate() + i);
+    weekDates.push(`${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`);
+  }
+  const sunday = weekDates[6];
+  if (!envelope) {
+    return { monday, sunday, daysCount: 0, items: [] };
+  }
+
+  const agg = new Map<string, WeeklyShoppingItem>();
+  let daysWithMeals = 0;
+
+  for (const dk of weekDates) {
+    const scheduled = resolveCoachNutritionDay(envelope, dk);
+    if (!scheduled || scheduled.meals.length === 0) continue;
+    daysWithMeals += 1;
+    for (const meal of scheduled.meals) {
+      const flat = flattenMealIngredients(meal);
+      for (const ing of flat) {
+        const cur = agg.get(ing.key);
+        if (cur) {
+          cur.totalAmount = Math.round((cur.totalAmount + ing.amount) * 100) / 100;
+          cur.quantityLabel = formatScaledTotal(cur.totalAmount, cur.bucket);
+          cur.occurrences += 1;
+          cur.massScore += ing.massScore;
+        } else {
+          agg.set(ing.key, {
+            key: ing.key,
+            name: ing.name,
+            totalAmount: ing.amount,
+            bucket: ing.unit,
+            quantityLabel: ing.weightLabel,
+            occurrences: 1,
+            massScore: ing.massScore,
+            state: ing.state,
+          });
+        }
+      }
+    }
+  }
+
+  const items = [...agg.values()].sort((a, b) => b.massScore - a.massScore || a.name.localeCompare(b.name));
+  return { monday, sunday, daysCount: daysWithMeals, items };
+}
+
+export function parseRecipeSteps(rawInstructions?: string | null): string[] {
+  if (!rawInstructions) return [];
+  const lines = rawInstructions
+    .split(/\r?\n+/)
+    .map((l) => l.trim().replace(/^(?:step\s*\d+[:.)\-]?|\d+[.)\-]|•|\-|\*)\s*/i, "").trim())
+    .filter((l) => l.length >= 4);
+  return lines;
 }

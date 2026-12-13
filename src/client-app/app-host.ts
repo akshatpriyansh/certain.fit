@@ -17,6 +17,7 @@ export type NativeDayNutritionSummary = {
   calories: number;
   protein: number;
   entriesCount: number;
+  offplanMeals?: number;
 };
 
 export function publishNativeDailySummary(

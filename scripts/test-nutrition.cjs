@@ -145,6 +145,9 @@ test("coach nutrition_plan filters Diary slots strictly to prescribed meals, map
     formatCompactWeight,
     cleanIngredientName,
     parseLegacyPortionLine,
+    buildWeeklyShoppingList,
+    flattenMealIngredients,
+    parseRecipeSteps,
   } = load("coach-plan");
 
   const samplePlan = parseCoachNutritionPlan({
@@ -169,6 +172,37 @@ test("coach nutrition_plan filters Diary slots strictly to prescribed meals, map
               name: "Masala Oats & Whey",
               time: "08:30",
               totals: { kcal: 520, protein_g: 42, carbs_g: 54, fat_g: 13, fiber_g: 8.5 },
+              items: [
+                {
+                  name: "Masala Oats",
+                  kind: "recipe",
+                  amount: 1,
+                  unit: "serving",
+                  display: "1 serving Masala Oats",
+                  kcal: 390,
+                  protein_g: 18,
+                  carbs_g: 51,
+                  fat_g: 11,
+                  prep_minutes: 12,
+                  instructions: "1. Toast rolled oats.\n2. Simmer in milk for 5 mins.",
+                  components: [
+                    { name: "Rolled Oats", amount: 60, unit: "g", state: "raw", display: "60 g Rolled Oats" },
+                    { name: "Toned Milk", amount: 150, unit: "mL", state: "as sold", display: "150 mL Toned Milk" },
+                  ],
+                },
+                {
+                  name: "Whole Eggs",
+                  kind: "food",
+                  amount: 3,
+                  unit: "pcs",
+                  state: "raw",
+                  display: "3 pcs Whole Eggs",
+                  kcal: 210,
+                  protein_g: 18,
+                  carbs_g: 1,
+                  fat_g: 15,
+                },
+              ],
               micronutrients_map: { iron: 4.2, calcium: 240, vitamin_b12: 1.8, vitamin_d: 3.5 },
               links: [
                 { label: "Masala Oats Prep", url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ" },
@@ -182,6 +216,20 @@ test("coach nutrition_plan filters Diary slots strictly to prescribed meals, map
               name: "Chicken Rice Bowl",
               time: "13:30",
               totals: { kcal: 640, protein_g: 56, carbs_g: 68, fat_g: 15, fiber_g: 9.0 },
+              items: [
+                {
+                  name: "Chicken breast, skinless",
+                  kind: "food",
+                  amount: 200,
+                  unit: "g",
+                  state: "raw",
+                  display: "200 g Chicken breast",
+                  kcal: 240,
+                  protein_g: 45,
+                  carbs_g: 0,
+                  fat_g: 5,
+                },
+              ],
               links: [],
             },
             {
@@ -242,4 +290,25 @@ test("coach nutrition_plan filters Diary slots strictly to prescribed meals, map
     massScore: 150,
     state: "raw",
   });
+
+  // Meal Modal Ingredients flattening & Recipe step parsing
+  const flatBf = flattenMealIngredients(resolved.meals[0]);
+  assert.deepEqual(flatBf.map((i) => `${i.name}:${i.weightLabel}`), [
+    "Rolled Oats:60g",
+    "Toned Milk:150mL",
+    "Whole Eggs:3 pcs",
+  ]);
+  assert.deepEqual(parseRecipeSteps("1. Toast rolled oats.\n2. Simmer in milk for 5 mins."), [
+    "Toast rolled oats.",
+    "Simmer in milk for 5 mins.",
+  ]);
+
+  // Weekly Shopping List sums 7 days automatically (7*200g = 1.4 kg chicken, 7*150mL = 1.05 L milk, 7*3 = 21 pcs eggs)
+  const weekly = buildWeeklyShoppingList(samplePlan, "2026-12-13");
+  assert.equal(weekly.daysCount, 7);
+  const byName = Object.fromEntries(weekly.items.map((i) => [i.name, i.quantityLabel]));
+  assert.equal(byName["Chicken breast"], "1.4 kg");
+  assert.equal(byName["Toned Milk"], "1.05 L");
+  assert.equal(byName["Whole Eggs"], "21 pcs");
+  assert.equal(byName["Rolled Oats"], "420g");
 });

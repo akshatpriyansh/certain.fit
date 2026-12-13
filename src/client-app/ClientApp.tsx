@@ -182,11 +182,13 @@ export default function ClientApp() {
     const sortedDays = Object.keys(diary.days).sort().slice(-14);
     const recent: NativeDayNutritionSummary[] = sortedDays.map((dk) => {
       const entries = diary.days[dk]?.entries ?? [];
+      const offplanMeals = entries.filter((e) => typeof e.plannedMeal === "string" && e.plannedMeal.startsWith("offplan:")).length;
       return {
         dayKey: dk,
         calories: Math.round(entries.reduce((s, e) => s + (e.nutrients.calories || 0), 0)),
         protein: Math.round(entries.reduce((s, e) => s + (e.nutrients.protein || 0), 0)),
         entriesCount: entries.length,
+        ...(offplanMeals > 0 ? { offplanMeals } : {}),
       };
     }).filter((d) => d.entriesCount > 0);
 

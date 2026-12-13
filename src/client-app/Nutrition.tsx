@@ -1,13 +1,14 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { ArrowDownRight, ArrowUpRight, Barcode, BookOpen, CalendarDays, ChefHat, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Coffee, ExternalLink, Flame, Leaf, Play, Plus, SlidersHorizontal, Soup, Sun } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, Barcode, BookOpen, CalendarDays, Check, ChefHat, ChevronLeft, ChevronRight, Clock, Coffee, Copy, ExternalLink, Flame, Leaf, Play, Plus, Share2, ShoppingBag, SlidersHorizontal, Soup, Sun, Utensils } from "lucide-react";
 import { useLocation, useSearchParams } from "react-router-dom";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { loadCatalog } from "./nutrition/catalog";
 import { publishNativeEvent } from "./app-host";
 import {
-  approxWeightMass, classifyMealLink, cleanIngredientName, formatCompactWeight, macroCalorieShares,
-  makeCoachMealDiaryEntry, parseLegacyPortionLine, resolveCoachNutritionDay, visibleMealSlotsForDay,
-  type CoachMealItem, type CoachMealLink, type CoachNutritionEnvelope, type CoachPlanMeal,
+  approxWeightMass, buildWeeklyShoppingList, classifyMealLink, cleanIngredientName, flattenMealIngredients,
+  formatCompactWeight, formatScaledTotal, macroCalorieShares, makeCoachMealDiaryEntry, mondayOfWeek,
+  parseRecipeSteps, resolveCoachNutritionDay, visibleMealSlotsForDay,
+  type CoachMealItem, type CoachMealLink, type CoachNutritionEnvelope, type CoachPlanMeal, type WeeklyShoppingItem,
 } from "./nutrition/coach-plan";
 import { FoodPicker, RecipeVideo } from "./nutrition/FoodPicker";
 import {
@@ -19,7 +20,7 @@ import { dailyValuesUrl, lowThreshold, minimumCompleteDays, nutrientTrends, tren
 import type { ChangeDiary } from "./nutrition/use-diary";
 
 type Props = { diary: Diary; changeDiary: ChangeDiary; coachPlan?: CoachNutritionEnvelope | null };
-type Panel = "Diary" | "Nutrients";
+type Panel = "Diary" | "Shopping" | "Nutrients";
 
 const mealIcons = { Breakfast: Coffee, Lunch: Sun, Dinner: Soup, Snack: Leaf };
 const macroClass = { protein: "nt-protein", carbs: "nt-carbs", fat: "nt-fat" };
@@ -284,113 +285,414 @@ function VisualMacroStrip({ proteinG, carbsG, fatG }: { proteinG: number; carbsG
   );
 }
 
-function VisualMealItems({ meal }: { meal: CoachPlanMeal }) {
-  const structured = meal.items ?? [];
-  if (structured.length > 0) {
-    const foodItems = structured.filter((it) => it.kind !== "recipe");
-    const recipeItems = structured.filter((it) => it.kind === "recipe");
-    const maxFoodMass = Math.max(
-      1,
-      ...foodItems.map((it) => approxWeightMass(it.amount, it.unit)),
-    );
+const roleLabels: Record<string, string> = {
+  protein_base: "Protein base",
+  carb_base: "Carb base",
+  fat_source: "Cooking fat",
+  fixed_aromatics: "Aromatics & veggies",
+};
 
-    return (
-      <div className="nt-visual-plate">
-        {recipeItems.map((recipe: CoachMealItem, rIdx: number) => {
-          const comps = recipe.components ?? [];
-          const totalCompMass = Math.max(
-            1,
-            comps.reduce((sum, c) => sum + approxWeightMass(c.amount, c.unit), 0),
-          );
-          const maxCompMass = Math.max(
-            1,
-            ...comps.map((c) => approxWeightMass(c.amount, c.unit)),
-          );
-          const servingBadge = recipe.amount && Math.abs(recipe.amount - 1) > 0.05
-            ? formatCompactWeight(recipe.amount, recipe.unit)
-            : null;
+function CoachMealModal({
+  slot,
+  meals,
+  day,
+  isAteAsPlanned,
+  swappedEntries,
+  onClose,
+  onToggleAteAsPlanned,
+  onSwapOffPlan,
+  onRemoveSwap,
+}: {
+  slot: MealSlot;
+  meals: CoachPlanMeal[];
+  day: string;
+  isAteAsPlanned: boolean;
+  swappedEntries: DiaryEntry[];
+  onClose: () => void;
+  onToggleAteAsPlanned: () => void;
+  onSwapOffPlan: () => void;
+  onRemoveSwap: (id: string) => void;
+}) {
+  const [modalTab, setModalTab] = useState<"Ingredients" | "Recipe">("Ingredients");
+  const combinedName = meals.map((m) => m.name).join(" + ");
+  const totalProt = meals.reduce((s, m) => s + m.totals.protein_g, 0);
+  const totalCarbs = meals.reduce((s, m) => s + m.totals.carbs_g, 0);
+  const totalFat = meals.reduce((s, m) => s + m.totals.fat_g, 0);
 
-          return (
-            <div className="nt-visual-recipe" key={`${meal.meal_id}-rec-${rIdx}`}>
-              <div className="nt-recipe-head">
-                <span className="nt-recipe-title">
-                  <ChefHat size={14} aria-hidden="true" />
-                  <strong>{cleanIngredientName(recipe.name)}</strong>
-                </span>
-                {servingBadge && <span className="nt-weight-pill">{servingBadge}</span>}
-              </div>
-
-              {comps.length > 0 && (
-                <>
-                  <div className="nt-recipe-prop-bar" aria-hidden="true">
-                    {comps.map((comp, cIdx) => {
-                      const pct = Math.max(6, Math.round((approxWeightMass(comp.amount, comp.unit) / totalCompMass) * 100));
-                      return <span key={cIdx} style={{ flexGrow: pct }} />;
-                    })}
-                  </div>
-                  <ul className="nt-recipe-chip-grid" role="list">
-                    {comps.map((comp, cIdx) => {
-                      const fillPct = Math.max(12, Math.round((approxWeightMass(comp.amount, comp.unit) / maxCompMass) * 100));
-                      const st = comp.state && comp.state !== "as sold" && comp.state !== "cooked" ? comp.state : null;
-                      return (
-                        <li className="nt-ing-chip" key={`${meal.meal_id}-rc-${rIdx}-${cIdx}`}>
-                          <span className="nt-ing-fill" style={{ width: `${fillPct}%` }} aria-hidden="true" />
-                          <span className="nt-ing-name">
-                            {cleanIngredientName(comp.name)}
-                            {st && <em>{st}</em>}
-                          </span>
-                          <strong className="nt-ing-weight">{formatCompactWeight(comp.amount, comp.unit)}</strong>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </>
-              )}
-            </div>
-          );
-        })}
-
-        {foodItems.length > 0 && (
-          <ul className="nt-food-chip-grid" role="list">
-            {foodItems.map((item, fIdx) => {
-              const fillPct = Math.max(14, Math.round((approxWeightMass(item.amount, item.unit) / maxFoodMass) * 100));
-              const st = item.state && item.state !== "as sold" && item.state !== "cooked" ? item.state : null;
-              return (
-                <li className="nt-ing-chip" key={`${meal.meal_id}-fd-${fIdx}`}>
-                  <span className="nt-ing-fill" style={{ width: `${fillPct}%` }} aria-hidden="true" />
-                  <span className="nt-ing-name">
-                    {cleanIngredientName(item.name)}
-                    {st && <em>{st}</em>}
-                  </span>
-                  <strong className="nt-ing-weight">{formatCompactWeight(item.amount, item.unit)}</strong>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </div>
-    );
+  // Deduplicate links across all meals in the slot — rendered ABOVE Ingredients | Recipe tabs!
+  const allLinks: Array<{ link: CoachMealLink; meal: CoachPlanMeal }> = [];
+  const seenUrls = new Set<string>();
+  for (const m of meals) {
+    for (const lnk of m.links) {
+      if (!seenUrls.has(lnk.url)) {
+        seenUrls.add(lnk.url);
+        allLinks.push({ link: lnk, meal: m });
+      }
+    }
   }
 
-  const legacyChips = (meal.portions ?? []).map(parseLegacyPortionLine).filter((c) => c.name);
-  if (legacyChips.length === 0) return null;
-  const maxLegacy = Math.max(1, ...legacyChips.map((c) => c.massScore));
+  // Merge flattened ingredients across meals in the slot
+  const mergedMap = new Map<string, ReturnType<typeof flattenMealIngredients>[number]>();
+  for (const m of meals) {
+    for (const ing of flattenMealIngredients(m)) {
+      const cur = mergedMap.get(ing.key);
+      if (cur) {
+        cur.amount = Math.round((cur.amount + ing.amount) * 100) / 100;
+        cur.weightLabel = formatScaledTotal(cur.amount, cur.unit);
+        cur.massScore += ing.massScore;
+      } else {
+        mergedMap.set(ing.key, { ...ing });
+      }
+    }
+  }
+  const ingredients = [...mergedMap.values()];
+  const maxMass = Math.max(1, ...ingredients.map((i) => i.massScore));
+
+  const recipeItems: CoachMealItem[] = meals.flatMap((m) =>
+    (m.items ?? []).filter((it) => it.kind === "recipe"),
+  );
+
   return (
-    <ul className="nt-food-chip-grid" role="list">
-      {legacyChips.map((chip, idx) => {
-        const fillPct = Math.max(14, Math.round((chip.massScore / maxLegacy) * 100));
-        return (
-          <li className="nt-ing-chip" key={`${meal.meal_id}-lg-${idx}`}>
-            <span className="nt-ing-fill" style={{ width: `${fillPct}%` }} aria-hidden="true" />
-            <span className="nt-ing-name">
-              {chip.name}
-              {chip.state && chip.state !== "cooked" && <em>{chip.state}</em>}
-            </span>
-            {chip.weightLabel && <strong className="nt-ing-weight">{chip.weightLabel}</strong>}
-          </li>
-        );
-      })}
-    </ul>
+    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
+      <DialogContent className="nt-dialog nt-meal-modal">
+        <div className="nt-modal-head">
+          <span className="nt-slot-tag">{slot}</span>
+          <DialogTitle className="nt-modal-title">{combinedName}</DialogTitle>
+          <DialogDescription className="sr-only">Ingredients, recipe preparation, and meal check-in actions.</DialogDescription>
+          <VisualMacroStrip proteinG={totalProt} carbsG={totalCarbs} fatG={totalFat} />
+        </div>
+
+        {allLinks.length > 0 && (
+          <div className="nt-embed-list nt-modal-links">
+            {allLinks.map(({ link, meal }, idx) => (
+              <EmbeddedMealLink key={`modal-lnk-${idx}`} link={link} meal={meal} day={day} />
+            ))}
+          </div>
+        )}
+
+        <div className="nt-modal-tabs" role="tablist" aria-label="Meal details">
+          {(["Ingredients", "Recipe"] as const).map((tab) => (
+            <button
+              key={tab}
+              type="button"
+              role="tab"
+              aria-selected={modalTab === tab}
+              aria-pressed={modalTab === tab}
+              onClick={() => setModalTab(tab)}
+            >
+              {tab}
+            </button>
+          ))}
+        </div>
+
+        {modalTab === "Ingredients" ? (
+          <div className="nt-modal-body">
+            {ingredients.length > 0 ? (
+              <ul className="nt-recipe-chip-grid" role="list">
+                {ingredients.map((ing) => {
+                  const fillPct = Math.max(14, Math.round((ing.massScore / maxMass) * 100));
+                  return (
+                    <li className="nt-ing-chip" key={ing.key}>
+                      <span className="nt-ing-fill" style={{ width: `${fillPct}%` }} aria-hidden="true" />
+                      <span className="nt-ing-name">
+                        {ing.name}
+                        {ing.state && <em>{ing.state}</em>}
+                      </span>
+                      {ing.weightLabel && <strong className="nt-ing-weight">{ing.weightLabel}</strong>}
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <p className="nt-muted">Portion details are included in the meal title above.</p>
+            )}
+          </div>
+        ) : (
+          <div className="nt-modal-body nt-recipe-tab-body">
+            {recipeItems.length > 0 ? (
+              recipeItems.map((rec, rIdx) => {
+                const steps = parseRecipeSteps(rec.instructions);
+                const comps = rec.components ?? [];
+                const totalCompMass = Math.max(
+                  1,
+                  comps.reduce((sum, c) => sum + approxWeightMass(c.amount, c.unit), 0),
+                );
+                return (
+                  <div className="nt-visual-recipe" key={`modal-rec-${rIdx}`}>
+                    <div className="nt-recipe-head">
+                      <span className="nt-recipe-title">
+                        <ChefHat size={15} aria-hidden="true" />
+                        <strong>{cleanIngredientName(rec.name)}</strong>
+                      </span>
+                      <div className="nt-recipe-badges">
+                        {rec.prep_minutes != null && rec.prep_minutes > 0 && (
+                          <span className="nt-weight-pill"><Clock size={11} aria-hidden="true" /> {rec.prep_minutes}m</span>
+                        )}
+                        {rec.difficulty && (
+                          <span className="nt-weight-pill">{rec.difficulty}</span>
+                        )}
+                      </div>
+                    </div>
+
+                    {comps.length > 0 && (
+                      <div className="nt-recipe-prop-bar" aria-hidden="true">
+                        {comps.map((comp, cIdx) => {
+                          const pct = Math.max(6, Math.round((approxWeightMass(comp.amount, comp.unit) / totalCompMass) * 100));
+                          return <span key={cIdx} style={{ flexGrow: pct }} />;
+                        })}
+                      </div>
+                    )}
+
+                    {steps.length > 0 ? (
+                      <ol className="nt-step-list">
+                        {steps.map((step, sIdx) => (
+                          <li key={sIdx}>
+                            <span className="nt-step-num">{sIdx + 1}</span>
+                            <p>{step}</p>
+                          </li>
+                        ))}
+                      </ol>
+                    ) : comps.length > 0 ? (
+                      <div className="nt-role-groups">
+                        {(["protein_base", "carb_base", "fat_source", "fixed_aromatics"] as const).map((roleKey) => {
+                          const matching = comps.filter((c) => (c.role || "fixed_aromatics") === roleKey);
+                          if (matching.length === 0) return null;
+                          return (
+                            <div className="nt-role-group" key={roleKey}>
+                              <span className="nt-role-label">{roleLabels[roleKey]}</span>
+                              <div className="nt-role-pills">
+                                {matching.map((c, mIdx) => (
+                                  <span className="nt-role-chip" key={mIdx}>
+                                    {cleanIngredientName(c.name)} <strong>{formatCompactWeight(c.amount, c.unit)}</strong>
+                                  </span>
+                                ))}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })
+            ) : (
+              <div className="nt-visual-recipe">
+                <div className="nt-recipe-head">
+                  <span className="nt-recipe-title">
+                    <ChefHat size={15} aria-hidden="true" />
+                    <strong>Quick plate assembly</strong>
+                  </span>
+                </div>
+                <ol className="nt-step-list">
+                  {ingredients.map((ing, idx) => (
+                    <li key={ing.key}>
+                      <span className="nt-step-num">{idx + 1}</span>
+                      <p>
+                        Weigh <strong>{ing.weightLabel || "1 portion"}</strong> of {ing.name}
+                        {ing.state ? ` (${ing.state})` : ""}.
+                      </p>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            )}
+          </div>
+        )}
+
+        {swappedEntries.length > 0 && (
+          <div className="nt-swap-box">
+            <span className="nt-slot-tag">LOGGED SWAP</span>
+            {swappedEntries.map((sw) => (
+              <div className="nt-log-row" key={sw.id}>
+                <div><strong>{sw.name}</strong><small>{sw.portion}</small></div>
+                <button type="button" className="nt-text-button" onClick={() => onRemoveSwap(sw.id)}>Remove</button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div className="nt-modal-actions">
+          <button
+            type="button"
+            className={`ca-button nt-ate-btn ${isAteAsPlanned ? "is-done" : ""}`}
+            onClick={onToggleAteAsPlanned}
+          >
+            <Check size={16} aria-hidden="true" />
+            {isAteAsPlanned ? "Ate as planned" : "Ate as planned"}
+          </button>
+          <button
+            type="button"
+            className="ca-button ca-button-secondary nt-swap-btn"
+            onClick={onSwapOffPlan}
+          >
+            <Utensils size={15} aria-hidden="true" /> Had something else
+          </button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function WeeklyShoppingPanel({
+  coachPlan,
+  diary,
+  day,
+}: {
+  coachPlan: CoachNutritionEnvelope | null;
+  diary: Diary;
+  day: string;
+}) {
+  const coachShopping = buildWeeklyShoppingList(coachPlan, day);
+
+  // Fallback for Free users who planned meals in diary.plan
+  const monday = coachShopping.monday || mondayOfWeek(day);
+  const sunday = coachShopping.sunday || daysFrom(monday, 6);
+  const items: WeeklyShoppingItem[] = coachShopping.items.length > 0
+    ? coachShopping.items
+    : (() => {
+        const agg = new Map<string, WeeklyShoppingItem>();
+        for (let i = 0; i < 7; i++) {
+          const dk = daysFrom(monday, i);
+          const pd = diary.plan[dk];
+          if (!pd) continue;
+          for (const pm of pd.meals) {
+            const mult = pm.servings / Math.max(1, pm.recipe.servings);
+            for (const ing of pm.recipe.ingredients) {
+              const unit = ing.food.unit === "ml" ? "ml" : "g";
+              const amt = ing.amount * mult;
+              const key = `${ing.food.name.toLowerCase()}::${unit}`;
+              const cur = agg.get(key);
+              if (cur) {
+                cur.totalAmount = Math.round((cur.totalAmount + amt) * 100) / 100;
+                cur.quantityLabel = formatScaledTotal(cur.totalAmount, unit);
+                cur.occurrences += 1;
+                cur.massScore += amt;
+              } else {
+                agg.set(key, {
+                  key,
+                  name: ing.food.name,
+                  totalAmount: Math.round(amt * 100) / 100,
+                  bucket: unit,
+                  quantityLabel: formatScaledTotal(amt, unit),
+                  occurrences: 1,
+                  massScore: amt,
+                  state: null,
+                });
+              }
+            }
+          }
+        }
+        return [...agg.values()].sort((a, b) => b.massScore - a.massScore);
+      })();
+
+  const storageKey = `certain.shopping-checked.${monday}`;
+  const [checkedKeys, setCheckedKeys] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(storageKey);
+      return raw ? (JSON.parse(raw) as string[]) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [copiedNotice, setCopiedNotice] = useState("");
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(storageKey);
+      setCheckedKeys(raw ? (JSON.parse(raw) as string[]) : []);
+    } catch {
+      setCheckedKeys([]);
+    }
+  }, [storageKey]);
+
+  function toggleItem(key: string) {
+    setCheckedKeys((prev) => {
+      const next = prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key];
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(next));
+      } catch {
+        // Ignore storage quota errors
+      }
+      return next;
+    });
+  }
+
+  async function shareOrCopyList() {
+    const header = `Kitchen List (${formatDay(monday)} – ${formatDay(sunday)})`;
+    const lines = items.map((it) => `${checkedKeys.includes(it.key) ? "✓" : "•"} ${it.name}: ${it.quantityLabel}`);
+    const text = `${header}\n${lines.join("\n")}`;
+    publishNativeEvent("nutrition.shopping_list_shared", { monday, items_count: items.length }, "shopping_list", monday);
+    if (typeof navigator !== "undefined" && navigator.share) {
+      try {
+        await navigator.share({ title: header, text });
+        return;
+      } catch {
+        // User cancelled share sheet or unavailable
+      }
+    }
+    if (typeof navigator !== "undefined" && navigator.clipboard) {
+      await navigator.clipboard.writeText(text);
+      setCopiedNotice("Copied weekly list to clipboard.");
+      setTimeout(() => setCopiedNotice(""), 2500);
+    }
+  }
+
+  const maxMass = Math.max(1, ...items.map((i) => i.massScore));
+  const doneCount = items.filter((i) => checkedKeys.includes(i.key)).length;
+
+  return (
+    <section className="nt-panel nt-shopping-panel" aria-label="Weekly shopping list">
+      <div className="nt-shopping-head">
+        <div>
+          <p className="nt-kicker"><ShoppingBag size={15} aria-hidden="true" /> This week’s kitchen list</p>
+          <h2>{formatDay(monday)} – {formatDay(sunday)}</h2>
+          {items.length > 0 && (
+            <p className="nt-muted">{doneCount} of {items.length} items checked · Summed across 7 days</p>
+          )}
+        </div>
+        {items.length > 0 && (
+          <button type="button" className="nt-chip nt-share-list-btn" onClick={shareOrCopyList}>
+            {typeof navigator !== "undefined" && "share" in navigator ? <Share2 size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
+            Share list
+          </button>
+        )}
+      </div>
+
+      {copiedNotice && <p className="nt-notice" role="status">{copiedNotice}</p>}
+
+      {items.length === 0 ? (
+        <p className="nt-muted">
+          Once your weekly meal plan is published, every ingredient and exact weight to buy for the week appears here automatically.
+        </p>
+      ) : (
+        <ul className="nt-shopping-list" role="list">
+          {items.map((item) => {
+            const checked = checkedKeys.includes(item.key);
+            const fillPct = Math.max(10, Math.round((item.massScore / maxMass) * 100));
+            return (
+              <li key={item.key}>
+                <button
+                  type="button"
+                  className={`nt-shopping-row ${checked ? "is-checked" : ""}`}
+                  aria-pressed={checked}
+                  onClick={() => toggleItem(item.key)}
+                >
+                  <span className="nt-ing-fill" style={{ width: `${fillPct}%` }} aria-hidden="true" />
+                  <span className={`nt-shop-check ${checked ? "is-checked" : ""}`} aria-hidden="true">
+                    {checked && <Check size={12} strokeWidth={3} />}
+                  </span>
+                  <span className="nt-shop-name">
+                    <strong>{item.name}</strong>
+                    {item.state && <em>{item.state}</em>}
+                  </span>
+                  <strong className="nt-ing-weight">{item.quantityLabel}</strong>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
   );
 }
 
@@ -399,9 +701,9 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null }: Prop
   const [params, setParams] = useSearchParams();
   const location = useLocation();
   const [view, setView] = useState<Panel>("Diary");
-  const [picker, setPicker] = useState<{ slot: MealSlot; mode: "Foods" | "Recipes" | "Barcode" }>();
+  const [picker, setPicker] = useState<{ slot: MealSlot; mode: "Foods" | "Recipes" | "Barcode"; offplanTag?: string }>();
+  const [activeModalSlot, setActiveModalSlot] = useState<MealSlot | null>(null);
   const [editingTargets, setEditingTargets] = useState(false);
-  const [expandedSlots, setExpandedSlots] = useState<Partial<Record<MealSlot, boolean>>>({});
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
   const selected = params.get("day");
@@ -412,29 +714,94 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null }: Prop
   const isCoachMode = Boolean(coachDay && coachDay.meals.length > 0);
   const activeSlots = visibleMealSlotsForDay(coachDay, isCoachMode ? [] : data.entries);
   const defaultPickerSlot: MealSlot = activeSlots[0] ?? "Lunch";
-  const effectiveEntries = isCoachMode && coachDay
+  const coachPlannedEntries = isCoachMode && coachDay
     ? coachDay.meals.map(makeCoachMealDiaryEntry)
-    : data.entries;
+    : [];
+  // Summary tracks logged meals (filled via 1-tap "Ate as planned" or "Had something else"); Nutrients falls back to planned meals if none logged yet
+  const summaryEntries = data.entries;
+  const nutrientEntries = data.entries.length > 0 ? data.entries : coachPlannedEntries;
   const transferred = location.state?.mealAdded as { day?: string; name?: string } | null;
   const transferMessage = transferred?.day === day && typeof transferred.name === "string" ? `${transferred.name} added to this day's diary.` : "";
   const alertCount = !isCoachMode
     ? nutrientTrends(diary.days, day > today ? today : day).metrics.filter((item) => item.low).length
     : 0;
 
-  function toggleSlotExpanded(slot: MealSlot, slotMeals: CoachPlanMeal[]) {
-    setExpandedSlots((prev) => {
-      const nextOpen = !prev[slot];
-      if (nextOpen && slotMeals[0]) {
-        const m = slotMeals[0];
-        publishNativeEvent(
-          "nutrition.meal_opened",
-          { day, slot, meal_name: m.name },
-          "coach_meal",
-          m.meal_id,
-        );
+  function openMealModal(slot: MealSlot, slotMeals: CoachPlanMeal[]) {
+    setActiveModalSlot(slot);
+    if (slotMeals[0]) {
+      const m = slotMeals[0];
+      publishNativeEvent(
+        "nutrition.meal_opened",
+        { day, slot, meal_name: m.name },
+        "coach_meal",
+        m.meal_id,
+      );
+    }
+  }
+
+  function isSlotAteAsPlanned(slotMeals: CoachPlanMeal[]): boolean {
+    return slotMeals.length > 0 && slotMeals.every((m) =>
+      data.entries.some((e) => e.plannedMeal === m.meal_id || e.id === `coach-${m.meal_id}`),
+    );
+  }
+
+  function toggleSlotAteAsPlanned(slot: MealSlot, slotMeals: CoachPlanMeal[]) {
+    if (slotMeals.length === 0) return;
+    const alreadyDone = isSlotAteAsPlanned(slotMeals);
+    const mealIds = new Set(slotMeals.map((m) => m.meal_id));
+    const coachIds = new Set(slotMeals.map((m) => `coach-${m.meal_id}`));
+    const offplanTags = new Set(slotMeals.map((m) => `offplan:${m.meal_id}`));
+
+    if (alreadyDone) {
+      const err = changeDiary((current) => ({
+        ...current,
+        days: {
+          ...current.days,
+          [day]: {
+            complete: false,
+            entries: (current.days[day]?.entries ?? []).filter(
+              (e) => !coachIds.has(e.id) && (!e.plannedMeal || !mealIds.has(e.plannedMeal)),
+            ),
+          },
+        },
+      }));
+      if (err) setError(err);
+      else {
+        setError("");
+        setStatus(`${slot} unchecked.`);
+        for (const m of slotMeals) {
+          publishNativeEvent("nutrition.meal_uncompleted", { day, slot, meal_name: m.name }, "coach_meal", m.meal_id);
+        }
       }
-      return { ...prev, [slot]: nextOpen };
-    });
+    } else {
+      const newEntries = slotMeals.map(makeCoachMealDiaryEntry);
+      const err = changeDiary((current) => {
+        const cleaned = (current.days[day]?.entries ?? []).filter(
+          (e) => !coachIds.has(e.id) && (!e.plannedMeal || (!mealIds.has(e.plannedMeal) && !offplanTags.has(e.plannedMeal))),
+        );
+        return {
+          ...current,
+          days: {
+            ...current.days,
+            [day]: { complete: false, entries: [...cleaned, ...newEntries] },
+          },
+        };
+      });
+      if (err) setError(err);
+      else {
+        setError("");
+        setStatus(`${slot} logged as planned.`);
+        for (const m of slotMeals) {
+          publishNativeEvent(
+            "nutrition.meal_completed",
+            { day, slot, meal_name: m.name, kcal: m.totals.kcal },
+            "coach_meal",
+            m.meal_id,
+          );
+        }
+        setActiveModalSlot(null);
+      }
+    }
   }
 
   function selectDay(next: string) {
@@ -446,28 +813,53 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null }: Prop
     setStatus("");
   }
 
-  function addEntry(entry: DiaryEntry) {
-    const result = changeDiary((current) => withEntry(current, day, entry));
+  function addEntry(entry: DiaryEntry, offplanTag?: string) {
+    const taggedEntry: DiaryEntry = offplanTag
+      ? { ...entry, plannedMeal: offplanTag.slice(0, 70) }
+      : entry;
+    const result = changeDiary((current) => {
+      let base = current;
+      if (offplanTag) {
+        const targetMealId = offplanTag.replace(/^offplan:/, "");
+        base = {
+          ...current,
+          days: {
+            ...current.days,
+            [day]: {
+              complete: false,
+              entries: (current.days[day]?.entries ?? []).filter(
+                (e) => e.plannedMeal !== targetMealId && e.id !== `coach-${targetMealId}`,
+              ),
+            },
+          },
+        };
+      }
+      return withEntry(base, day, taggedEntry);
+    });
     if (!result) {
-      setStatus(`${entry.name} added to ${entry.slot.toLowerCase()}.`);
+      setStatus(offplanTag ? `Logged swap (${taggedEntry.name}) for ${taggedEntry.slot.toLowerCase()}.` : `${taggedEntry.name} added to ${taggedEntry.slot.toLowerCase()}.`);
       publishNativeEvent(
-        "nutrition.diary_food_added",
+        offplanTag ? "nutrition.offplan_swap_logged" : "nutrition.diary_food_added",
         {
           day,
-          slot: entry.slot,
-          name: entry.name,
-          portion: entry.portion,
-          calories: Math.round(entry.nutrients.calories || 0),
-          protein_g: Math.round((entry.nutrients.protein || 0) * 10) / 10,
-          carbs_g: Math.round((entry.nutrients.carbs || 0) * 10) / 10,
-          fat_g: Math.round((entry.nutrients.fat || 0) * 10) / 10,
+          slot: taggedEntry.slot,
+          name: taggedEntry.name,
+          portion: taggedEntry.portion,
+          calories: Math.round(taggedEntry.nutrients.calories || 0),
+          protein_g: Math.round((taggedEntry.nutrients.protein || 0) * 10) / 10,
+          carbs_g: Math.round((taggedEntry.nutrients.carbs || 0) * 10) / 10,
+          fat_g: Math.round((taggedEntry.nutrients.fat || 0) * 10) / 10,
         },
-        "diary_entry",
-        entry.id,
+        offplanTag ? "coach_meal" : "diary_entry",
+        taggedEntry.id,
       );
     }
     return result;
   }
+
+  const modalSlotMeals = activeModalSlot && coachDay
+    ? coachDay.meals.filter((m) => m.slot === activeModalSlot)
+    : [];
 
   return (
     <div className="nt-page">
@@ -487,7 +879,7 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null }: Prop
         <button className="nt-icon-button" type="button" aria-label="Next day" onClick={() => selectDay(daysFrom(day, 1))}><ChevronRight size={18} aria-hidden="true" /></button>
       </div>
 
-      <NutritionSummary entries={effectiveEntries} targets={diary.targets} isCoachPlan={isCoachMode} />
+      <NutritionSummary entries={summaryEntries} targets={diary.targets} isCoachPlan={false} />
       {view === "Diary" && alertCount > 0 && (
         <button type="button" className="nt-trend-alert" onClick={() => setView("Nutrients")}>
           <ArrowDownRight size={17} aria-hidden="true" />
@@ -495,13 +887,19 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null }: Prop
           <ChevronRight className="nt-alert-arrow" size={16} aria-hidden="true" />
         </button>
       )}
-      <div className="nt-switch" role="group" aria-label="Nutrition view">
-        {(["Diary", "Nutrients"] as const).map((item) => <button key={item} type="button" aria-pressed={view === item} onClick={() => setView(item)}>{item}</button>)}
+      <div className="nt-switch nt-switch-three" role="group" aria-label="Nutrition view">
+        {(["Diary", "Shopping", "Nutrients"] as const).map((item) => (
+          <button key={item} type="button" aria-pressed={view === item} onClick={() => setView(item)}>{item}</button>
+        ))}
       </div>
       {(status || transferMessage) && <p className="nt-notice" role="status">{status || transferMessage}</p>}
       {error && <p className="nt-error" role="alert">{error}</p>}
 
-      {view === "Nutrients" ? <NutrientBreakdown diary={diary} day={day} entries={effectiveEntries} /> : <>
+      {view === "Shopping" ? (
+        <WeeklyShoppingPanel coachPlan={coachPlan} diary={diary} day={day} />
+      ) : view === "Nutrients" ? (
+        <NutrientBreakdown diary={diary} day={day} entries={nutrientEntries} />
+      ) : <>
         {!isCoachMode && (
           <div className="nt-diary-toolbar">
             <h2>Meals</h2>
@@ -517,7 +915,6 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null }: Prop
             const Icon = mealIcons[slot];
             const slotPlanMeals = coachDay ? coachDay.meals.filter((m) => m.slot === slot) : [];
             const hasCoachMeal = slotPlanMeals.length > 0;
-            const isExpanded = Boolean(expandedSlots[slot]);
             const entries = data.entries.filter((entry) => entry.slot === slot);
             const loggedKcal = Math.round(entries.reduce((total, entry) => total + entry.nutrients.calories, 0));
 
@@ -526,45 +923,33 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null }: Prop
               const slotProt = slotPlanMeals.reduce((s, m) => s + m.totals.protein_g, 0);
               const slotCarbs = slotPlanMeals.reduce((s, m) => s + m.totals.carbs_g, 0);
               const slotFat = slotPlanMeals.reduce((s, m) => s + m.totals.fat_g, 0);
+              const atePlanned = isSlotAteAsPlanned(slotPlanMeals);
+              const swappedEntries = entries.filter(
+                (e) => !slotPlanMeals.some((m) => e.plannedMeal === m.meal_id || e.id === `coach-${m.meal_id}`),
+              );
 
               return (
                 <section className="nt-panel nt-meal nt-meal-coached" key={slot} aria-label={slot}>
                   <button
                     type="button"
                     className="nt-slot-trigger"
-                    aria-expanded={isExpanded}
-                    onClick={() => toggleSlotExpanded(slot, slotPlanMeals)}
+                    onClick={() => openMealModal(slot, slotPlanMeals)}
                   >
-                    <span className="nt-icon"><Icon size={18} aria-hidden="true" /></span>
+                    <span className={`nt-icon ${atePlanned ? "is-ate-planned" : ""}`}>
+                      {atePlanned ? <Check size={18} strokeWidth={2.6} aria-hidden="true" /> : <Icon size={18} aria-hidden="true" />}
+                    </span>
                     <div className="nt-slot-heading">
-                      <span className="nt-slot-tag">{slot}</span>
+                      <span className="nt-slot-tag">
+                        {slot}
+                        {swappedEntries.length > 0 ? ` · Swapped (${swappedEntries.map((s) => s.name).join(", ")})` : ""}
+                      </span>
                       <h3 className="nt-meal-headline">{combinedName}</h3>
                       <VisualMacroStrip proteinG={slotProt} carbsG={slotCarbs} fatG={slotFat} />
                     </div>
                     <span className="nt-slot-chevron" aria-hidden="true">
-                      {isExpanded ? <ChevronUp size={17} /> : <ChevronDown size={17} />}
+                      <ChevronRight size={17} />
                     </span>
                   </button>
-
-                  {isExpanded && (
-                    <div className="nt-coach-drawer">
-                      {slotPlanMeals.map((meal) => (
-                        <div className="nt-coach-meal-block" key={meal.meal_id}>
-                          {slotPlanMeals.length > 1 && (
-                            <strong className="nt-submeal-title">{meal.name}</strong>
-                          )}
-                          <VisualMealItems meal={meal} />
-                          {meal.links.length > 0 && (
-                            <div className="nt-embed-list">
-                              {meal.links.map((lnk, lIdx) => (
-                                <EmbeddedMealLink key={`${meal.meal_id}-lnk-${lIdx}`} link={lnk} meal={meal} day={day} />
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  )}
                 </section>
               );
             }
@@ -612,9 +997,38 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null }: Prop
         {!isCoachMode && <p className="nt-muted nt-local-note">Your diary is saved on this device.</p>}
       </>}
 
+      {activeModalSlot && modalSlotMeals.length > 0 && (
+        <CoachMealModal
+          slot={activeModalSlot}
+          meals={modalSlotMeals}
+          day={day}
+          isAteAsPlanned={isSlotAteAsPlanned(modalSlotMeals)}
+          swappedEntries={data.entries.filter(
+            (e) => e.slot === activeModalSlot && !modalSlotMeals.some((m) => e.plannedMeal === m.meal_id || e.id === `coach-${m.meal_id}`),
+          )}
+          onClose={() => setActiveModalSlot(null)}
+          onToggleAteAsPlanned={() => toggleSlotAteAsPlanned(activeModalSlot, modalSlotMeals)}
+          onSwapOffPlan={() => {
+            const targetSlot = activeModalSlot;
+            const firstMealId = modalSlotMeals[0].meal_id;
+            setActiveModalSlot(null);
+            setPicker({ slot: targetSlot, mode: "Foods", offplanTag: `offplan:${firstMealId}` });
+          }}
+          onRemoveSwap={(entryId) => {
+            changeDiary((current) => ({
+              ...current,
+              days: {
+                ...current.days,
+                [day]: { complete: false, entries: (current.days[day]?.entries ?? []).filter((e) => e.id !== entryId) },
+              },
+            }));
+          }}
+        />
+      )}
+
       {picker && <FoodPicker catalog={catalog} recipes={diary.recipes} initialMode={picker.mode} initialSlot={picker.slot} availableSlots={activeSlots}
-        close={() => setPicker(undefined)} addFood={(food, amount, slot) => addEntry(makeFoodEntry(food, amount, slot))}
-        addRecipe={(recipe, servings, slot) => addEntry(makeRecipeEntry(recipe, servings, slot))}
+        close={() => setPicker(undefined)} addFood={(food, amount, slot) => addEntry(makeFoodEntry(food, amount, slot), picker.offplanTag)}
+        addRecipe={(recipe, servings, slot) => addEntry(makeRecipeEntry(recipe, servings, slot), picker.offplanTag)}
         saveRecipe={(recipe) => {
           const err = changeDiary((current) => ({ ...current, recipes: current.recipes.some(({ id }) => id === recipe.id)
             ? current.recipes.map((item) => item.id === recipe.id ? recipe : item) : [...current.recipes, recipe] }));
