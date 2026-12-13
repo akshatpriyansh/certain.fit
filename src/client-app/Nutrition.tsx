@@ -558,24 +558,23 @@ function WeeklyShoppingPanel({
           for (const pm of pd.meals) {
             const mult = pm.servings / Math.max(1, pm.recipe.servings);
             for (const ing of pm.recipe.ingredients) {
-              const unit = ing.food.unit === "ml" ? "ml" : "g";
-              const amt = ing.amount * mult;
-              const key = `${ing.food.name.toLowerCase()}::${unit}`;
+              const amtG = Math.max(1, Math.round(ing.amount * mult));
+              const key = ing.food.name.toLowerCase();
               const cur = agg.get(key);
               if (cur) {
-                cur.totalAmount = Math.round((cur.totalAmount + amt) * 100) / 100;
-                cur.quantityLabel = formatScaledTotal(cur.totalAmount, unit);
+                cur.totalAmount = Math.round(cur.totalAmount + amtG);
+                cur.quantityLabel = `${cur.totalAmount}g`;
                 cur.occurrences += 1;
-                cur.massScore += amt;
+                cur.massScore = cur.totalAmount;
               } else {
                 agg.set(key, {
                   key,
                   name: ing.food.name,
-                  totalAmount: Math.round(amt * 100) / 100,
-                  bucket: unit,
-                  quantityLabel: formatScaledTotal(amt, unit),
+                  totalAmount: amtG,
+                  bucket: "g",
+                  quantityLabel: `${amtG}g`,
                   occurrences: 1,
-                  massScore: amt,
+                  massScore: amtG,
                   state: null,
                 });
               }
@@ -637,17 +636,16 @@ function WeeklyShoppingPanel({
     }
   }
 
-  const maxMass = Math.max(1, ...items.map((i) => i.massScore));
   const doneCount = items.filter((i) => checkedKeys.includes(i.key)).length;
 
   return (
     <section className="nt-panel nt-shopping-panel" aria-label="Weekly shopping list">
       <div className="nt-shopping-head">
         <div>
-          <p className="nt-kicker"><ShoppingBag size={15} aria-hidden="true" /> This week’s kitchen list</p>
+          <p className="nt-kicker"><ShoppingBag size={15} aria-hidden="true" /> Shopping list</p>
           <h2>{formatDay(monday)} – {formatDay(sunday)}</h2>
           {items.length > 0 && (
-            <p className="nt-muted">{doneCount} of {items.length} items checked · Summed across 7 days</p>
+            <p className="nt-muted">{doneCount} of {items.length} checked</p>
           )}
         </div>
         {items.length > 0 && (
@@ -662,13 +660,12 @@ function WeeklyShoppingPanel({
 
       {items.length === 0 ? (
         <p className="nt-muted">
-          Once your weekly meal plan is published, every ingredient and exact weight to buy for the week appears here automatically.
+          Once your weekly meal plan is published, every ingredient and exact weight in grams appears here automatically.
         </p>
       ) : (
         <ul className="nt-shopping-list" role="list">
           {items.map((item) => {
             const checked = checkedKeys.includes(item.key);
-            const fillPct = Math.max(10, Math.round((item.massScore / maxMass) * 100));
             return (
               <li key={item.key}>
                 <button
@@ -677,15 +674,13 @@ function WeeklyShoppingPanel({
                   aria-pressed={checked}
                   onClick={() => toggleItem(item.key)}
                 >
-                  <span className="nt-ing-fill" style={{ width: `${fillPct}%` }} aria-hidden="true" />
                   <span className={`nt-shop-check ${checked ? "is-checked" : ""}`} aria-hidden="true">
                     {checked && <Check size={12} strokeWidth={3} />}
                   </span>
                   <span className="nt-shop-name">
                     <strong>{item.name}</strong>
-                    {item.state && <em>{item.state}</em>}
                   </span>
-                  <strong className="nt-ing-weight">{item.quantityLabel}</strong>
+                  <strong className="nt-shop-grams">{item.quantityLabel}</strong>
                 </button>
               </li>
             );

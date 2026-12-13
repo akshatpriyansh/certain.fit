@@ -303,12 +303,12 @@ test("coach nutrition_plan filters Diary slots strictly to prescribed meals, map
     "Simmer in milk for 5 mins.",
   ]);
 
-  // Weekly Shopping List sums 7 days automatically (7*200g = 1.4 kg chicken, 7*150mL = 1.05 L milk, 7*3 = 21 pcs eggs)
+  // Weekly Shopping List sums 7 days strictly in grams (7*200g = 1400g, 7*150mL = 1050g, 7*3*50g = 1050g, 7*60g = 420g)
   const weekly = buildWeeklyShoppingList(samplePlan, "2026-12-13");
   assert.equal(weekly.daysCount, 7);
   const byName = Object.fromEntries(weekly.items.map((i) => [i.name, i.quantityLabel]));
-  assert.equal(byName["Chicken breast"], "1.4 kg");
-  assert.equal(byName["Toned Milk"], "1.05 L");
-  assert.equal(byName["Whole Eggs"], "21 pcs");
+  assert.equal(byName["Chicken breast"], "1400g");
+  assert.equal(byName["Toned Milk"], "1050g");
+  assert.equal(byName["Whole Eggs"], "1050g");
   assert.equal(byName["Rolled Oats"], "420g");
 });

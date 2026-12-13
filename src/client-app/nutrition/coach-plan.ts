@@ -781,6 +781,19 @@ export function mondayOfWeek(dayKeyStr: string): string {
   return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
 }
 
+export function toGramsAmount(amount: number, unit: string): number {
+  const low = (unit || "").trim().toLowerCase();
+  if (low === "kg" || low === "l") return amount * 1000;
+  if (low === "g" || low === "ml") return amount;
+  if (low === "cup" || low === "cups") return amount * 240;
+  if (low === "tbsp") return amount * 15;
+  if (low === "tsp") return amount * 5;
+  if (low === "piece" || low === "pieces" || low === "pc" || low === "pcs" || low === "count" || low === "nos") {
+    return amount * 50;
+  }
+  return amount;
+}
+
 export function buildWeeklyShoppingList(
   envelope: CoachNutritionEnvelope | null,
   referenceDayKey: string,
@@ -807,29 +820,32 @@ export function buildWeeklyShoppingList(
     for (const meal of scheduled.meals) {
       const flat = flattenMealIngredients(meal);
       for (const ing of flat) {
-        const cur = agg.get(ing.key);
+        const grams = toGramsAmount(ing.amount, ing.unit);
+        const itemKey = ing.name.toLowerCase();
+        const cur = agg.get(itemKey);
         if (cur) {
-          cur.totalAmount = Math.round((cur.totalAmount + ing.amount) * 100) / 100;
-          cur.quantityLabel = formatScaledTotal(cur.totalAmount, cur.bucket);
+          cur.totalAmount = Math.round(cur.totalAmount + grams);
+          cur.quantityLabel = `${cur.totalAmount}g`;
           cur.occurrences += 1;
-          cur.massScore += ing.massScore;
+          cur.massScore = cur.totalAmount;
         } else {
-          agg.set(ing.key, {
-            key: ing.key,
+          const roundedG = Math.max(1, Math.round(grams));
+          agg.set(itemKey, {
+            key: itemKey,
             name: ing.name,
-            totalAmount: ing.amount,
-            bucket: ing.unit,
-            quantityLabel: ing.weightLabel,
+            totalAmount: roundedG,
+            bucket: "g",
+            quantityLabel: `${roundedG}g`,
             occurrences: 1,
-            massScore: ing.massScore,
-            state: ing.state,
+            massScore: roundedG,
+            state: null,
           });
         }
       }
     }
   }
 
-  const items = [...agg.values()].sort((a, b) => b.massScore - a.massScore || a.name.localeCompare(b.name));
+  const items = [...agg.values()].sort((a, b) => b.totalAmount - a.totalAmount || a.name.localeCompare(b.name));
   return { monday, sunday, daysCount: daysWithMeals, items };
 }
 

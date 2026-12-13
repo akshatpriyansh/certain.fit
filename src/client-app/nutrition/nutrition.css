@@ -585,32 +585,34 @@ html[data-certain-ios-wallpaper-panels] .ca-app-native .nt-summary {
 .nt-share-list-btn { flex: none; cursor: pointer; }
 .nt-shopping-list {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
-  gap: 7px;
+  gap: 0;
   margin: 0;
   padding: 0;
   list-style: none;
+  border: 1px solid var(--nt-line);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--certain-ios-canvas, #121212);
+}
+.nt-shopping-list > li + li {
+  border-top: 1px solid var(--nt-line);
 }
 .nt-shopping-row {
-  position: relative;
   display: flex;
   width: 100%;
-  min-height: 44px;
+  min-height: 46px;
   align-items: center;
-  gap: 10px;
-  overflow: hidden;
-  padding: 9px 11px;
-  border: 1px solid color-mix(in srgb, var(--nt-line) 80%, transparent);
-  border-radius: 11px;
-  background: var(--certain-ios-canvas, #121212);
+  gap: 11px;
+  padding: 10px 13px;
+  border: 0;
+  background: transparent;
   color: var(--nt-text);
   text-align: left;
   cursor: pointer;
 }
-.nt-shopping-row.is-checked { opacity: 0.56; }
+.nt-shopping-row.is-checked { opacity: 0.52; }
 .nt-shopping-row.is-checked .nt-shop-name strong { text-decoration: line-through; }
 .nt-shop-check {
-  position: relative;
   display: grid;
   flex: 0 0 20px;
   width: 20px;
@@ -625,22 +627,20 @@ html[data-certain-ios-wallpaper-panels] .ca-app-native .nt-summary {
   color: var(--nt-on-accent);
 }
 .nt-shop-name {
-  position: relative;
   flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 0.82rem;
+  font-size: 0.86rem;
 }
-.nt-shop-name strong { font-weight: 700; }
-.nt-shop-name em {
-  margin-left: 5px;
+.nt-shop-name strong { font-weight: 675; }
+.nt-shop-grams {
+  flex: none;
   color: var(--nt-muted);
-  font-style: normal;
-  font-size: 0.66rem;
+  font-size: 0.84rem;
   font-weight: 750;
-  text-transform: uppercase;
+  font-variant-numeric: tabular-nums;
 }
 .nt-plan > .nt-disclosure > summary { min-height: 44px; font-weight: 800; }
 .nt-plan > .nt-disclosure > summary > span:first-child { display: flex; align-items: center; gap: 8px; }
