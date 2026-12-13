@@ -133,3 +133,95 @@ test("custom workout links safely round-trip the saved routine title", () => {
   assert.equal(new URL(link.web, "https://www.certain.fit").searchParams.get("name"), name);
   assert.equal(workoutLinks(undefined, "Bad\nname"), undefined);
 });
+
+test("coach nutrition_plan filters Diary slots strictly to prescribed meals, maps micronutrients, and embeds links", () => {
+  const {
+    parseCoachNutritionPlan,
+    resolveCoachNutritionDay,
+    visibleMealSlotsForDay,
+    makeCoachMealDiaryEntry,
+    classifyMealLink,
+  } = load("coach-plan");
+
+  const samplePlan = parseCoachNutritionPlan({
+    title: "Coaching plan",
+    mealsText: "Eat slowly to 80% full.",
+    nutritionPlan: {
+      schema_version: 1,
+      plan_title: "Fat Loss Plan",
+      start_date: "2026-12-13",
+      template_days_count: 1,
+      days: [
+        {
+          date: "2026-12-13",
+          day_index: 0,
+          weekday: "Sun",
+          label: "Sun, 13 Dec 2026",
+          totals: { kcal: 1750, protein_g: 150, carbs_g: 170, fat_g: 52, fiber_g: 28 },
+          meals: [
+            {
+              meal_id: "2026-12-13-breakfast-0",
+              slot: "Breakfast",
+              name: "Masala Oats & Whey",
+              time: "08:30",
+              totals: { kcal: 520, protein_g: 42, carbs_g: 54, fat_g: 13, fiber_g: 8.5 },
+              micronutrients_map: { iron: 4.2, calcium: 240, vitamin_b12: 1.8, vitamin_d: 3.5 },
+              links: [
+                { label: "Masala Oats Prep", url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ" },
+                { label: "Quick Reel", url: "https://www.instagram.com/reel/DD12345abc/" },
+                { label: "Written Recipe", url: "https://www.certain.fit/recipes/masala-oats" },
+              ],
+            },
+            {
+              meal_id: "2026-12-13-lunch-1",
+              slot: "Lunch",
+              name: "Chicken Rice Bowl",
+              time: "13:30",
+              totals: { kcal: 640, protein_g: 56, carbs_g: 68, fat_g: 15, fiber_g: 9.0 },
+              links: [],
+            },
+            {
+              meal_id: "2026-12-13-dinner-2",
+              slot: "Dinner",
+              name: "Paneer Tikka & Roti",
+              time: "20:30",
+              totals: { kcal: 590, protein_g: 52, carbs_g: 48, fat_g: 24, fiber_g: 10.5 },
+              links: [],
+            },
+          ],
+        },
+      ],
+    },
+  });
+
+  const resolved = resolveCoachNutritionDay(samplePlan, "2026-12-13");
+  assert.ok(resolved);
+  // Snack was NOT prescribed -> Snack must NOT be rendered in Diary!
+  assert.deepEqual(visibleMealSlotsForDay(resolved, []), ["Breakfast", "Lunch", "Dinner"]);
+  // Free users without a coach plan still see all 4 slots
+  assert.deepEqual(visibleMealSlotsForDay(null, []), ["Breakfast", "Lunch", "Dinner", "Snack"]);
+
+  // Logging Breakfast carries macros + USDA micronutrients into Diary & Nutrients
+  const entry = makeCoachMealDiaryEntry(resolved.meals[0]);
+  assert.ok(diarySchema.safeParse(withEntry(emptyDiary, "2026-12-13", entry)).success);
+  assert.equal(entry.nutrients.calories, 520);
+  assert.equal(entry.nutrients.protein, 42);
+  assert.equal(entry.nutrients.fiber, 8.5);
+  assert.equal(entry.nutrients.iron, 4.2);
+  assert.equal(entry.nutrients.vitaminB12, 1.8);
+  assert.equal(entry.nutrients.vitaminD, 3.5);
+  assert.equal(entry.videoId, "dQw4w9WgXcQ");
+
+  // Embedded links classify YouTube, Instagram Reels, and generic HTTPS links cleanly
+  const yt = classifyMealLink(resolved.meals[0].links[0]);
+  assert.equal(yt.kind, "youtube");
+  assert.match(yt.embedUrl, /youtube-nocookie\.com\/embed\/dQw4w9WgXcQ/);
+
+  const ig = classifyMealLink(resolved.meals[0].links[1]);
+  assert.equal(ig.kind, "instagram");
+  assert.equal(ig.embedUrl, "https://www.instagram.com/reel/DD12345abc/embed/");
+
+  const web = classifyMealLink(resolved.meals[0].links[2]);
+  assert.equal(web.kind, "web");
+  assert.equal(web.embedUrl, null);
+});

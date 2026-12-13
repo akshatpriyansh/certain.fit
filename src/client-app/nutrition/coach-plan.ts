@@ -1,0 +1,533 @@
+import { isDayKey, mealSlots, youtubeVideoId, type DiaryEntry, type MealSlot, type Nutrients } from "./model";
+
+export type CoachMealLink = {
+  label: string;
+  url: string;
+  thumbnail_url?: string | null;
+};
+
+export type CoachMealComponent = {
+  name: string;
+  amount: number;
+  unit: string;
+  state?: string | null;
+  display: string;
+  kcal?: number | null;
+  protein_g?: number | null;
+  carbs_g?: number | null;
+  fat_g?: number | null;
+};
+
+export type CoachMealItem = {
+  name: string;
+  kind: string;
+  amount: number;
+  unit: string;
+  state?: string | null;
+  display: string;
+  kcal: number;
+  protein_g: number;
+  carbs_g: number;
+  fat_g: number;
+  fiber_g?: number | null;
+  components?: CoachMealComponent[] | null;
+};
+
+export type CoachMacroTotals = {
+  kcal: number;
+  protein_g: number;
+  carbs_g: number;
+  fat_g: number;
+  fiber_g?: number | null;
+};
+
+export type CoachPlanMeal = {
+  meal_id: string;
+  slot: MealSlot;
+  name: string;
+  time?: string | null;
+  totals: CoachMacroTotals;
+  items?: CoachMealItem[] | null;
+  portions?: string[] | null;
+  nutrition?: string | null;
+  micronutrients?: string[] | null;
+  micronutrients_map?: Record<string, number | null> | null;
+  links: CoachMealLink[];
+};
+
+export type CoachScheduledDay = {
+  date: string;
+  day_index: number;
+  weekday: string;
+  label: string;
+  template_index?: number | null;
+  template_name?: string | null;
+  template_count?: number | null;
+  is_repeated?: boolean;
+  totals: CoachMacroTotals;
+  meals: CoachPlanMeal[];
+};
+
+export type CoachNutritionEnvelope = {
+  planTitle: string;
+  startDate: string;
+  mealsText?: string | null;
+  notesText?: string | null;
+  templateCount: number;
+  templateDays: Array<{
+    template_index: number;
+    name: string;
+    totals: CoachMacroTotals;
+    meals: CoachPlanMeal[];
+  }>;
+  days: CoachScheduledDay[];
+};
+
+export type ClassifiedMealLink = {
+  kind: "youtube" | "instagram" | "vimeo" | "web";
+  label: string;
+  url: string;
+  host: string;
+  embedUrl: string | null;
+  posterUrl: string | null;
+  videoId?: string;
+};
+
+export function normalizeSlotName(rawSlot?: string | null, mealName?: string | null, time?: string | null, index = 0): MealSlot {
+  const s = (rawSlot || "").trim().toLowerCase();
+  if (s === "breakfast") return "Breakfast";
+  if (s === "lunch") return "Lunch";
+  if (s === "dinner") return "Dinner";
+  if (s === "snack" || s === "snacks") return "Snack";
+
+  const n = (mealName || "").toLowerCase();
+  if (n.includes("breakfast") || n.includes("morning")) return "Breakfast";
+  if (n.includes("lunch")) return "Lunch";
+  if (n.includes("dinner") || n.includes("supper")) return "Dinner";
+  if (n.includes("snack") || n.includes("pre-workout") || n.includes("post-workout")) return "Snack";
+
+  if (time && /^([01]\d|2[0-3]):[0-5]\d$/.test(time.trim())) {
+    const [hh, mm] = time.trim().split(":").map(Number);
+    const mins = hh * 60 + mm;
+    if (mins >= 240 && mins < 660) return "Breakfast";
+    if (mins >= 660 && mins < 930) return "Lunch";
+    if (mins >= 930 && mins < 1110) return "Snack";
+    return "Dinner";
+  }
+
+  return mealSlots[Math.min(Math.max(index, 0), 3)];
+}
+
+export function formatTime12h(raw?: string | null): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  const match = trimmed.match(/^([01]?\d|2[0-3]):([0-5]\d)$/);
+  if (!match) return trimmed || null;
+  const hr = Number(match[1]);
+  const min = match[2];
+  const period = hr >= 12 ? "PM" : "AM";
+  const hr12 = hr === 0 ? 12 : hr > 12 ? hr - 12 : hr;
+  return `${hr12}:${min} ${period}`;
+}
+
+function normalizeMeal(raw: Record<string, unknown>, datePrefix: string, index: number): CoachPlanMeal | null {
+  if (!raw || typeof raw !== "object") return null;
+  const name = String(raw.name || "").trim();
+  if (!name) return null;
+  const time = typeof raw.time === "string" && raw.time.trim() ? raw.time.trim() : null;
+  const slot = normalizeSlotName(typeof raw.slot === "string" ? raw.slot : null, name, time, index);
+
+  const rawTotals = (raw.totals && typeof raw.totals === "object" ? raw.totals : {}) as Record<string, unknown>;
+  const nutStr = typeof raw.nutrition === "string" ? raw.nutrition : "";
+  const parsedKcal = Number(rawTotals.kcal ?? (nutStr.match(/(\d+)\s*kcal/i)?.[1] ?? 0));
+  const parsedProt = Number(rawTotals.protein_g ?? (nutStr.match(/protein\s+(\d+(?:\.\d+)?)\s*g/i)?.[1] ?? nutStr.match(/(\d+(?:\.\d+)?)\s*g\s*protein/i)?.[1] ?? 0));
+  const parsedCarbs = Number(rawTotals.carbs_g ?? (nutStr.match(/carbs\s+(\d+(?:\.\d+)?)\s*g/i)?.[1] ?? 0));
+  const parsedFat = Number(rawTotals.fat_g ?? (nutStr.match(/fat\s+(\d+(?:\.\d+)?)\s*g/i)?.[1] ?? 0));
+  const parsedFiber = rawTotals.fiber_g !== undefined && rawTotals.fiber_g !== null ? Number(rawTotals.fiber_g) : null;
+
+  const linksRaw = Array.isArray(raw.links) ? raw.links : [];
+  const links: CoachMealLink[] = linksRaw
+    .map((lnk): CoachMealLink | null => {
+      if (!lnk || typeof lnk !== "object") return null;
+      const obj = lnk as Record<string, unknown>;
+      const url = typeof obj.url === "string" ? obj.url.trim() : "";
+      if (!url.startsWith("https://")) return null;
+      return {
+        label: typeof obj.label === "string" ? obj.label.trim() : "",
+        url,
+        thumbnail_url: typeof obj.thumbnail_url === "string" ? obj.thumbnail_url : null,
+      };
+    })
+    .filter((item): item is CoachMealLink => Boolean(item));
+
+  const items = Array.isArray(raw.items) ? (raw.items as CoachMealItem[]) : null;
+  const portions = Array.isArray(raw.portions) ? (raw.portions.map(String)) : null;
+  const micronutrients = Array.isArray(raw.micronutrients) ? raw.micronutrients.map(String) : null;
+  const micronutrientsMap =
+    raw.micronutrients_map && typeof raw.micronutrients_map === "object"
+      ? (raw.micronutrients_map as Record<string, number | null>)
+      : null;
+
+  const rawMealId = typeof raw.meal_id === "string" && raw.meal_id.trim()
+    ? raw.meal_id.trim()
+    : `${datePrefix}-${slot.toLowerCase()}-${index}`;
+
+  return {
+    meal_id: rawMealId,
+    slot,
+    name,
+    time,
+    totals: {
+      kcal: Number.isFinite(parsedKcal) ? Math.max(0, Math.round(parsedKcal)) : 0,
+      protein_g: Number.isFinite(parsedProt) ? Math.max(0, parsedProt) : 0,
+      carbs_g: Number.isFinite(parsedCarbs) ? Math.max(0, parsedCarbs) : 0,
+      fat_g: Number.isFinite(parsedFat) ? Math.max(0, parsedFat) : 0,
+      fiber_g: parsedFiber !== null && Number.isFinite(parsedFiber) ? Math.max(0, parsedFiber) : null,
+    },
+    items,
+    portions,
+    nutrition: nutStr || null,
+    micronutrients,
+    micronutrients_map: micronutrientsMap,
+    links,
+  };
+}
+
+export function parseCoachNutritionPlan(rawInput: unknown): CoachNutritionEnvelope | null {
+  if (!rawInput || typeof rawInput !== "object") return null;
+  const root = rawInput as Record<string, unknown>;
+
+  const npObj = (
+    (root.nutritionPlan && typeof root.nutritionPlan === "object" ? root.nutritionPlan : null) ||
+    (root.nutrition_plan && typeof root.nutrition_plan === "object" ? root.nutrition_plan : null) ||
+    (Array.isArray(root.days) && typeof root.start_date === "string" ? root : null)
+  ) as Record<string, unknown> | null;
+
+  const mealsText = typeof (root.mealsText ?? root.meals_text) === "string"
+    ? String(root.mealsText ?? root.meals_text).trim() || null
+    : null;
+  const notesText = typeof (root.notesText ?? root.notes_text) === "string"
+    ? String(root.notesText ?? root.notes_text).trim() || null
+    : null;
+
+  if (npObj && Array.isArray(npObj.days) && npObj.days.length > 0) {
+    const startDate = typeof npObj.start_date === "string" && isDayKey(npObj.start_date)
+      ? npObj.start_date
+      : String((npObj.days[0] as Record<string, unknown>)?.date || "2026-01-01");
+    const planTitle = String(npObj.plan_title || root.title || "Coach Meal Plan").trim();
+    const rawTemplates = Array.isArray(npObj.template_days) ? npObj.template_days : [];
+    const templateDays = rawTemplates
+      .map((td, idx) => {
+        if (!td || typeof td !== "object") return null;
+        const tObj = td as Record<string, unknown>;
+        const tIndex = typeof tObj.template_index === "number" ? tObj.template_index : idx;
+        const meals = (Array.isArray(tObj.meals) ? tObj.meals : [])
+          .map((m, mIdx) => normalizeMeal(m as Record<string, unknown>, `template-${tIndex}`, mIdx))
+          .filter((m): m is CoachPlanMeal => Boolean(m));
+        const totObj = (tObj.totals && typeof tObj.totals === "object" ? tObj.totals : {}) as Record<string, unknown>;
+        return {
+          template_index: tIndex,
+          name: String(tObj.name || `Day ${tIndex + 1}`),
+          totals: {
+            kcal: Number(totObj.kcal ?? meals.reduce((s, m) => s + m.totals.kcal, 0)),
+            protein_g: Number(totObj.protein_g ?? meals.reduce((s, m) => s + m.totals.protein_g, 0)),
+            carbs_g: Number(totObj.carbs_g ?? meals.reduce((s, m) => s + m.totals.carbs_g, 0)),
+            fat_g: Number(totObj.fat_g ?? meals.reduce((s, m) => s + m.totals.fat_g, 0)),
+            fiber_g: totObj.fiber_g != null ? Number(totObj.fiber_g) : null,
+          },
+          meals,
+        };
+      })
+      .filter((t): t is NonNullable<typeof t> => Boolean(t && t.meals.length > 0));
+
+    const templateCount = Number(npObj.template_days_count || templateDays.length || 1);
+    const days: CoachScheduledDay[] = npObj.days
+      .map((d, dIdx): CoachScheduledDay | null => {
+        if (!d || typeof d !== "object") return null;
+        const dObj = d as Record<string, unknown>;
+        const date = String(dObj.date || "");
+        if (!isDayKey(date)) return null;
+        const meals = (Array.isArray(dObj.meals) ? dObj.meals : [])
+          .map((m, mIdx) => normalizeMeal(m as Record<string, unknown>, date, mIdx))
+          .filter((m): m is CoachPlanMeal => Boolean(m));
+        if (meals.length === 0) return null;
+        const totObj = (dObj.totals && typeof dObj.totals === "object" ? dObj.totals : {}) as Record<string, unknown>;
+        const tIdx = typeof dObj.template_index === "number" ? dObj.template_index : null;
+        const tName = tIdx !== null ? templateDays.find((t) => t.template_index === tIdx)?.name ?? null : null;
+        return {
+          date,
+          day_index: typeof dObj.day_index === "number" ? dObj.day_index : dIdx,
+          weekday: String(dObj.weekday || ""),
+          label: String(dObj.label || date),
+          template_index: tIdx,
+          template_name: tName,
+          template_count: templateCount,
+          is_repeated: Boolean(dObj.is_repeated),
+          totals: {
+            kcal: Number(totObj.kcal ?? meals.reduce((s, m) => s + m.totals.kcal, 0)),
+            protein_g: Number(totObj.protein_g ?? meals.reduce((s, m) => s + m.totals.protein_g, 0)),
+            carbs_g: Number(totObj.carbs_g ?? meals.reduce((s, m) => s + m.totals.carbs_g, 0)),
+            fat_g: Number(totObj.fat_g ?? meals.reduce((s, m) => s + m.totals.fat_g, 0)),
+            fiber_g: totObj.fiber_g != null ? Number(totObj.fiber_g) : null,
+          },
+          meals,
+        };
+      })
+      .filter((d): d is CoachScheduledDay => Boolean(d));
+
+    if (days.length > 0) {
+      return { planTitle, startDate, mealsText, notesText, templateCount, templateDays, days };
+    }
+  }
+
+  // Legacy dietDays / diet_days fallback
+  const legacyDaysRaw = Array.isArray(root.dietDays)
+    ? root.dietDays
+    : Array.isArray(root.diet_days)
+      ? root.diet_days
+      : [];
+  if (legacyDaysRaw.length > 0) {
+    const startDate = typeof (root.planDate ?? root.plan_date) === "string" && isDayKey(String(root.planDate ?? root.plan_date))
+      ? String(root.planDate ?? root.plan_date)
+      : "2026-01-01";
+    const templateDays = legacyDaysRaw
+      .map((ld, idx) => {
+        if (!ld || typeof ld !== "object") return null;
+        const lObj = ld as Record<string, unknown>;
+        const meals = (Array.isArray(lObj.meals) ? lObj.meals : [])
+          .map((m, mIdx) => normalizeMeal(m as Record<string, unknown>, `legacy-${idx}`, mIdx))
+          .filter((m): m is CoachPlanMeal => Boolean(m));
+        if (meals.length === 0) return null;
+        return {
+          template_index: idx,
+          name: String(lObj.label || `Day ${idx + 1}`),
+          totals: {
+            kcal: meals.reduce((s, m) => s + m.totals.kcal, 0),
+            protein_g: meals.reduce((s, m) => s + m.totals.protein_g, 0),
+            carbs_g: meals.reduce((s, m) => s + m.totals.carbs_g, 0),
+            fat_g: meals.reduce((s, m) => s + m.totals.fat_g, 0),
+            fiber_g: null,
+          },
+          meals,
+        };
+      })
+      .filter((t): t is NonNullable<typeof t> => Boolean(t));
+
+    if (templateDays.length > 0) {
+      return {
+        planTitle: String(root.title || "Coach Meal Plan"),
+        startDate,
+        mealsText,
+        notesText,
+        templateCount: templateDays.length,
+        templateDays,
+        days: [],
+      };
+    }
+  }
+
+  return null;
+}
+
+function dayDiffUTC(startKey: string, targetKey: string): number {
+  const [sy, sm, sd] = startKey.split("-").map(Number);
+  const [ty, tm, td] = targetKey.split("-").map(Number);
+  const sMs = Date.UTC(sy, sm - 1, sd, 12, 0, 0);
+  const tMs = Date.UTC(ty, tm - 1, td, 12, 0, 0);
+  return Math.round((tMs - sMs) / 86_400_000);
+}
+
+export function resolveCoachNutritionDay(
+  envelope: CoachNutritionEnvelope | null,
+  targetDayKey: string,
+): CoachScheduledDay | null {
+  if (!envelope || !isDayKey(targetDayKey)) return null;
+
+  const exact = envelope.days.find((d) => d.date === targetDayKey);
+  if (exact) return exact;
+
+  const diff = dayDiffUTC(envelope.startDate, targetDayKey);
+  const dt = new Date(`${targetDayKey}T12:00:00`);
+  const weekday = dt.toLocaleDateString("en-US", { weekday: "short" });
+  const label = dt.toLocaleDateString("en-GB", { weekday: "short", day: "2-digit", month: "short", year: "numeric" });
+
+  if (envelope.templateDays.length > 0) {
+    const count = envelope.templateDays.length;
+    const idx = ((diff % count) + count) % count;
+    const tmpl = envelope.templateDays[idx];
+    return {
+      date: targetDayKey,
+      day_index: diff,
+      weekday,
+      label,
+      template_index: tmpl.template_index,
+      template_name: tmpl.name,
+      template_count: count,
+      is_repeated: true,
+      totals: tmpl.totals,
+      meals: tmpl.meals.map((m, mIdx) => ({
+        ...m,
+        meal_id: `${targetDayKey}-${m.slot.toLowerCase()}-${mIdx}`,
+      })),
+    };
+  }
+
+  if (envelope.days.length > 0) {
+    const count = envelope.days.length;
+    const idx = ((diff % count) + count) % count;
+    const src = envelope.days[idx];
+    return {
+      date: targetDayKey,
+      day_index: diff,
+      weekday,
+      label,
+      template_index: idx,
+      template_name: src.template_name ?? null,
+      template_count: envelope.templateCount,
+      is_repeated: true,
+      totals: src.totals,
+      meals: src.meals.map((m, mIdx) => ({
+        ...m,
+        meal_id: `${targetDayKey}-${m.slot.toLowerCase()}-${mIdx}`,
+      })),
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Renders ONLY the meal slots present in the day's meal plan when a coach plan exists
+ * (e.g. if Snack is not mentioned in the meal plan, Snack is hidden unless the user already logged an item in it).
+ */
+export function visibleMealSlotsForDay(
+  scheduledDay: CoachScheduledDay | null,
+  loggedEntries: DiaryEntry[] = [],
+): MealSlot[] {
+  if (!scheduledDay || scheduledDay.meals.length === 0) {
+    return [...mealSlots];
+  }
+  const ordered: MealSlot[] = [];
+  for (const meal of scheduledDay.meals) {
+    if (!ordered.includes(meal.slot)) {
+      ordered.push(meal.slot);
+    }
+  }
+  for (const entry of loggedEntries) {
+    if (!ordered.includes(entry.slot)) {
+      ordered.push(entry.slot);
+    }
+  }
+  return ordered;
+}
+
+export function coachMealToNutrients(meal: CoachPlanMeal): Nutrients {
+  const nutrients: Nutrients = {
+    calories: Math.max(0, Math.round(meal.totals.kcal * 10) / 10),
+    protein: Math.max(0, Math.round(meal.totals.protein_g * 10) / 10),
+    carbs: Math.max(0, Math.round(meal.totals.carbs_g * 10) / 10),
+    fat: Math.max(0, Math.round(meal.totals.fat_g * 10) / 10),
+  };
+  if (meal.totals.fiber_g != null && Number.isFinite(meal.totals.fiber_g)) {
+    nutrients.fiber = Math.max(0, Math.round(meal.totals.fiber_g * 10) / 10);
+  }
+  const map = meal.micronutrients_map;
+  if (map) {
+    const keyMap: Array<[string, keyof Nutrients]> = [
+      ["fiber", "fiber"],
+      ["calcium", "calcium"],
+      ["iron", "iron"],
+      ["magnesium", "magnesium"],
+      ["potassium", "potassium"],
+      ["sodium", "sodium"],
+      ["vitamin_d", "vitaminD"],
+      ["vitamin_c", "vitaminC"],
+      ["folate", "folate"],
+      ["vitamin_b12", "vitaminB12"],
+    ];
+    for (const [crmKey, modelKey] of keyMap) {
+      const val = map[crmKey];
+      if (typeof val === "number" && Number.isFinite(val) && val >= 0) {
+        nutrients[modelKey] = Math.round(val * 100) / 100;
+      }
+    }
+  }
+  return nutrients;
+}
+
+export function makeCoachMealDiaryEntry(meal: CoachPlanMeal): DiaryEntry {
+  const firstYt = meal.links.map((l) => youtubeVideoId(l.url)).find((id): id is string => Boolean(id));
+  const timePart = formatTime12h(meal.time);
+  return {
+    id: `coach-${meal.meal_id}`.slice(0, 70),
+    slot: meal.slot,
+    name: meal.name.slice(0, 200),
+    portion: (timePart ? `Coach plan · ${timePart}` : "Coach plan · 1 meal").slice(0, 90),
+    nutrients: coachMealToNutrients(meal),
+    ...(firstYt ? { videoId: firstYt } : {}),
+    plannedMeal: meal.meal_id.slice(0, 70),
+  };
+}
+
+export function classifyMealLink(link: CoachMealLink): ClassifiedMealLink | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(link.url);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "https:") return null;
+
+  const ytId = youtubeVideoId(link.url);
+  if (ytId) {
+    return {
+      kind: "youtube",
+      label: link.label || "Watch recipe video",
+      url: link.url,
+      host: "YouTube",
+      embedUrl: `https://www.youtube-nocookie.com/embed/${ytId}?autoplay=1&playsinline=1&rel=0`,
+      posterUrl: link.thumbnail_url || `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`,
+      videoId: ytId,
+    };
+  }
+
+  const host = parsed.hostname.replace(/^www\./i, "").toLowerCase();
+  if (host === "instagram.com" || host === "m.instagram.com") {
+    const igMatch = parsed.pathname.match(/^\/(reel|p|tv)\/([A-Za-z0-9_-]+)/i);
+    if (igMatch) {
+      const igType = igMatch[1].toLowerCase();
+      const code = igMatch[2];
+      return {
+        kind: "instagram",
+        label: link.label || "Watch recipe on Instagram",
+        url: link.url,
+        host: "Instagram",
+        embedUrl: `https://www.instagram.com/${igType}/${code}/embed/`,
+        posterUrl: link.thumbnail_url || null,
+      };
+    }
+  }
+
+  if (host === "vimeo.com" || host === "player.vimeo.com") {
+    const vmMatch = parsed.pathname.match(/\/(?:video\/)?(\d{6,12})/);
+    if (vmMatch) {
+      return {
+        kind: "vimeo",
+        label: link.label || "Watch recipe video",
+        url: link.url,
+        host: "Vimeo",
+        embedUrl: `https://player.vimeo.com/video/${vmMatch[1]}?autoplay=1`,
+        posterUrl: link.thumbnail_url || null,
+      };
+    }
+  }
+
+  return {
+    kind: "web",
+    label: link.label || parsed.hostname.replace(/^www\./i, ""),
+    url: link.url,
+    host: parsed.hostname.replace(/^www\./i, ""),
+    embedUrl: null,
+    posterUrl: link.thumbnail_url || null,
+  };
+}

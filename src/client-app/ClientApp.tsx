@@ -10,6 +10,7 @@ import { PageHeader } from "./shared";
 import { useDiary } from "./nutrition/use-diary";
 import { dayKey } from "./nutrition/model";
 import { isEmbeddedClient, publishNativeDailySummary, publishNativeTargets, type NativeDayNutritionSummary } from "./app-host";
+import { parseCoachNutritionPlan, type CoachNutritionEnvelope } from "./nutrition/coach-plan";
 import "./client-app.css";
 import "./nutrition/nutrition.css";
 
@@ -78,18 +79,51 @@ export default function ClientApp() {
   const [checked, setChecked] = useState<HabitId[]>(["walk"]);
   const [photos, setPhotos] = useState<Partial<Record<PhotoView, File>>>({});
   const { diary, storageError, change } = useDiary();
+  const [coachPlan, setCoachPlan] = useState<CoachNutritionEnvelope | null>(() => {
+    if (typeof window === "undefined") return null;
+    const injected = (window as Window & { __certainCoachNutritionPlan?: unknown }).__certainCoachNutritionPlan;
+    return parseCoachNutritionPlan(injected);
+  });
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const syncFromGlobal = () => {
+      const injected = (window as Window & { __certainCoachNutritionPlan?: unknown }).__certainCoachNutritionPlan;
+      setCoachPlan(parseCoachNutritionPlan(injected));
+    };
+    syncFromGlobal();
+    const onPlanEvent = (event: Event) => {
+      const detail = (event as CustomEvent<unknown>).detail;
+      setCoachPlan(parseCoachNutritionPlan(detail));
+    };
+    window.addEventListener("certain:coach-nutrition-plan", onPlanEvent);
+    return () => window.removeEventListener("certain:coach-nutrition-plan", onPlanEvent);
+  }, []);
 
   // Hydrate coach/native prescribed targets passed down via embedded URL query parameters or live native JS bridge
   useEffect(() => {
     if (!isEmbeddedClient || storageError) return;
-    const applyTargets = (cal: number, pro: number) => {
+    const applyTargets = (cal: number, pro: number, fat?: number, carbs?: number) => {
       if (
         Number.isInteger(cal) && cal >= 800 && cal <= 10000 &&
         Number.isInteger(pro) && pro >= 25 && pro <= 1000
       ) {
+        const cleanFat = fat !== undefined && Number.isInteger(fat) && fat >= 15 && fat <= 600 ? fat : undefined;
+        const cleanCarbs = carbs !== undefined && Number.isInteger(carbs) && carbs >= 0 && carbs <= 2000 ? carbs : undefined;
         change((current) => {
-          if (current.targets.calories === cal && current.targets.protein === pro) return current;
-          return { ...current, targets: { calories: cal, protein: pro } };
+          const next = {
+            calories: cal,
+            protein: pro,
+            ...(cleanFat !== undefined ? { fat: cleanFat } : (current.targets.fat !== undefined ? { fat: current.targets.fat } : {})),
+            ...(cleanCarbs !== undefined ? { carbs: cleanCarbs } : (current.targets.carbs !== undefined ? { carbs: current.targets.carbs } : {})),
+          };
+          if (
+            current.targets.calories === next.calories &&
+            current.targets.protein === next.protein &&
+            current.targets.fat === next.fat &&
+            current.targets.carbs === next.carbs
+          ) return current;
+          return { ...current, targets: next };
         });
       }
     };
@@ -97,14 +131,23 @@ export default function ClientApp() {
     const params = new URLSearchParams(location.search || window.location.search);
     const nativeCal = Number(params.get("calories") || "");
     const nativePro = Number(params.get("protein") || "");
+    const rawFat = params.get("fat");
+    const rawCarbs = params.get("carbs");
+    const nativeFat = rawFat ? Number(rawFat) : undefined;
+    const nativeCarbs = rawCarbs ? Number(rawCarbs) : undefined;
     if (nativeCal && nativePro) {
-      applyTargets(nativeCal, nativePro);
+      applyTargets(nativeCal, nativePro, nativeFat, nativeCarbs);
     }
 
     const onNativeTargets = (event: Event) => {
-      const detail = (event as CustomEvent<{ calories?: number; protein?: number }>).detail;
+      const detail = (event as CustomEvent<{ calories?: number; protein?: number; fat?: number; carbs?: number }>).detail;
       if (detail && typeof detail.calories === "number" && typeof detail.protein === "number") {
-        applyTargets(Math.round(detail.calories), Math.round(detail.protein));
+        applyTargets(
+          Math.round(detail.calories),
+          Math.round(detail.protein),
+          typeof detail.fat === "number" ? Math.round(detail.fat) : undefined,
+          typeof detail.carbs === "number" ? Math.round(detail.carbs) : undefined,
+        );
       }
     };
     window.addEventListener("certain:native-targets", onNativeTargets);
@@ -167,7 +210,7 @@ export default function ClientApp() {
           path="programme"
           element={<Programme checked={checked} onToggleHabit={toggleHabit} photos={photos} onChangePhoto={changePhoto} diary={diary} changeDiary={change} />}
         />
-        <Route path="nutrition" element={<Nutrition diary={diary} changeDiary={change} />} />
+        <Route path="nutrition" element={<Nutrition diary={diary} changeDiary={change} coachPlan={coachPlan} />} />
         <Route path="*" element={
           <>
             <PageHeader label="CERTAIN" title="Page not found" description="This page isn't part of the client app." />

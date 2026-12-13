@@ -26,14 +26,14 @@ export function RecipeVideo({ videoId }: { videoId: string }) {
   );
 }
 
-export function MealSelect({ value, onChange }: { value: MealSlot; onChange: (value: MealSlot) => void }) {
+export function MealSelect({ value, onChange, slots = mealSlots }: { value: MealSlot; onChange: (value: MealSlot) => void; slots?: readonly MealSlot[] }) {
   return (
     <label className="nt-field">Meal
       <select value={value} onChange={(event) => {
-        const selected = mealSlots.find((slot) => slot === event.currentTarget.value);
+        const selected = slots.find((slot) => slot === event.currentTarget.value);
         if (selected) onChange(selected);
       }}>
-        {mealSlots.map((slot) => <option key={slot}>{slot}</option>)}
+        {slots.map((slot) => <option key={slot}>{slot}</option>)}
       </select>
     </label>
   );
@@ -136,8 +136,9 @@ function ManualFood({ onFood }: { onFood: (food: Food) => void }) {
   );
 }
 
-function PortionForm({ food, recipe, slot, setSlot, onSave }: {
+function PortionForm({ food, recipe, slot, setSlot, availableSlots = mealSlots, onSave }: {
   food?: Food; recipe?: Recipe; slot: MealSlot; setSlot: (slot: MealSlot) => void;
+  availableSlots?: readonly MealSlot[];
   onSave: (quantity: number) => void;
 }) {
   const [quantity, setQuantity] = useState(String(food?.portion ?? 1));
@@ -156,7 +157,7 @@ function PortionForm({ food, recipe, slot, setSlot, onSave }: {
           <input type="number" min={0.1} max={recipe ? 50 : 5000} step="any" inputMode="decimal" required value={quantity}
             onChange={(event) => setQuantity(event.currentTarget.value)} />
         </label>
-        <MealSelect value={slot} onChange={setSlot} />
+        <MealSelect value={slot} onChange={setSlot} slots={availableSlots} />
       </div>
       {value && valid && <div className="nt-portion-summary">
         <strong>{number(value.calories, 0)} kcal</strong>
@@ -262,8 +263,9 @@ const pickerModes = [
   { name: "Barcode", icon: Barcode }, { name: "Manual", icon: ChefHat },
 ] as const;
 
-export function FoodPicker({ catalog, recipes, initialSlot, initialMode, close, addFood, addRecipe, saveRecipe }: {
+export function FoodPicker({ catalog, recipes, initialSlot, initialMode, availableSlots = mealSlots, close, addFood, addRecipe, saveRecipe }: {
   catalog: Catalog; recipes: Recipe[]; initialSlot: MealSlot; initialMode: PickerMode;
+  availableSlots?: readonly MealSlot[];
   close: () => void; addFood: (food: Food, amount: number, slot: MealSlot) => string | null;
   addRecipe: (recipe: Recipe, servings: number, slot: MealSlot) => string | null;
   saveRecipe: (recipe: Recipe) => string | null;
@@ -293,7 +295,7 @@ export function FoodPicker({ catalog, recipes, initialSlot, initialMode, close, 
           const result = saveRecipe(value);
           if (!result) { setEditing(undefined); setRecipe(value); }
           return result;
-        }} /> : food || recipe ? <PortionForm key={food?.id ?? recipe?.id} food={food} recipe={recipe} slot={slot} setSlot={setSlot} onSave={submit} /> : <>
+        }} /> : food || recipe ? <PortionForm key={food?.id ?? recipe?.id} food={food} recipe={recipe} slot={slot} setSlot={setSlot} availableSlots={availableSlots} onSave={submit} /> : <>
           <div className="nt-picker-modes" role="group" aria-label="How to add food">
             {pickerModes.map(({ name, icon: Icon }) => <button key={name} type="button" aria-pressed={mode === name} onClick={() => setMode(name)}>
               <Icon size={16} aria-hidden="true" /> {name}
