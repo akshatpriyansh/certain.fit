@@ -3,6 +3,7 @@ import { ArrowDownRight, Barcode, BookOpen, CalendarDays, ChevronLeft, ChevronRi
 import { useLocation, useSearchParams } from "react-router-dom";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { loadCatalog } from "./nutrition/catalog";
+import { publishNativeEvent } from "./app-host";
 import { FoodPicker, RecipeVideo } from "./nutrition/FoodPicker";
 import {
   blankDay, dayKey, daysFrom, formatDay, isDayKey, macros, makeFoodEntry, makeRecipeEntry, mealSlots,
@@ -66,16 +67,20 @@ function NutritionSummary({ entries, targets }: { entries: DiaryEntry[]; targets
         </div>
       </div>
       <dl className="nt-macros">
-        {macros.map((key) => (
-          <div className={macroClass[key]} key={key}>
-            <dt><span />{nutrientInfo[key].label}</dt>
-            <dd>{!rows.length ? "0 g" : readingLabel(rows, key)}</dd>
-            {key === "protein" && <>
-              <span className="nt-muted">of {number(targets.protein)} g</span>
-              <progress max={targets.protein} value={Math.min(targets.protein, protein.amount ?? 0)} aria-label="Logged protein against target" />
-            </>}
-          </div>
-        ))}
+        {macros.map((key) => {
+          const macroTarget = key === "protein" ? targets.protein : key === "carbs" ? targets.carbs : targets.fat;
+          const reading = nutrientReading(rows, key);
+          return (
+            <div className={macroClass[key]} key={key}>
+              <dt><span />{nutrientInfo[key].label}</dt>
+              <dd>{!rows.length ? "0 g" : readingLabel(rows, key)}</dd>
+              {macroTarget !== undefined && <>
+                <span className="nt-muted">of {number(macroTarget)} g</span>
+                <progress max={Math.max(1, macroTarget)} value={Math.min(Math.max(1, macroTarget), reading.amount ?? 0)} aria-label={`Logged ${nutrientInfo[key].label.toLowerCase()} against target`} />
+              </>}
+            </div>
+          );
+        })}
       </dl>
     </section>
   );
@@ -175,7 +180,24 @@ export default function Nutrition({ diary, changeDiary }: Props) {
 
   function addEntry(entry: DiaryEntry) {
     const result = changeDiary((current) => withEntry(current, day, entry));
-    if (!result) setStatus(`${entry.name} added to ${entry.slot.toLowerCase()}.`);
+    if (!result) {
+      setStatus(`${entry.name} added to ${entry.slot.toLowerCase()}.`);
+      publishNativeEvent(
+        "nutrition.diary_food_added",
+        {
+          day,
+          slot: entry.slot,
+          name: entry.name,
+          portion: entry.portion,
+          calories: Math.round(entry.nutrients.calories || 0),
+          protein_g: Math.round((entry.nutrients.protein || 0) * 10) / 10,
+          carbs_g: Math.round((entry.nutrients.carbs || 0) * 10) / 10,
+          fat_g: Math.round((entry.nutrients.fat || 0) * 10) / 10,
+        },
+        "diary_entry",
+        entry.id,
+      );
+    }
     return result;
   }
 
@@ -238,7 +260,16 @@ export default function Nutrition({ diary, changeDiary }: Props) {
                             days: { ...current.days, [day]: { complete: false, entries: (current.days[day]?.entries ?? []).filter(({ id }) => id !== entry.id) } },
                           }));
                           if (result) setError(result);
-                          else { setError(""); setStatus(`${entry.name} removed.`); }
+                          else {
+                            setError("");
+                            setStatus(`${entry.name} removed.`);
+                            publishNativeEvent(
+                              "nutrition.diary_food_removed",
+                              { day, slot: entry.slot, name: entry.name, calories: Math.round(entry.nutrients.calories || 0) },
+                              "diary_entry",
+                              entry.id,
+                            );
+                          }
                         }}>Remove</button>
                       </div>
                       {entry.videoId && <RecipeVideo videoId={entry.videoId} />}
@@ -256,10 +287,18 @@ export default function Nutrition({ diary, changeDiary }: Props) {
       {picker && <FoodPicker catalog={catalog} recipes={diary.recipes} initialMode={picker.mode} initialSlot={picker.slot}
         close={() => setPicker(undefined)} addFood={(food, amount, slot) => addEntry(makeFoodEntry(food, amount, slot))}
         addRecipe={(recipe, servings, slot) => addEntry(makeRecipeEntry(recipe, servings, slot))}
-        saveRecipe={(recipe) => changeDiary((current) => ({ ...current, recipes: current.recipes.some(({ id }) => id === recipe.id)
-          ? current.recipes.map((item) => item.id === recipe.id ? recipe : item) : [...current.recipes, recipe] }))} />}
+        saveRecipe={(recipe) => {
+          const err = changeDiary((current) => ({ ...current, recipes: current.recipes.some(({ id }) => id === recipe.id)
+            ? current.recipes.map((item) => item.id === recipe.id ? recipe : item) : [...current.recipes, recipe] }));
+          if (!err) publishNativeEvent("nutrition.recipe_saved", { name: recipe.name, servings: recipe.servings }, "recipe", recipe.id);
+          return err;
+        }} />}
       {editingTargets && <TargetsEditor targets={diary.targets} close={() => setEditingTargets(false)}
-        save={(targets) => changeDiary((current) => ({ ...current, targets }))} />}
+        save={(targets) => {
+          const err = changeDiary((current) => ({ ...current, targets }));
+          if (!err) publishNativeEvent("nutrition.diary_targets_edited", { calories: targets.calories, protein: targets.protein, fat: targets.fat ?? null, carbs: targets.carbs ?? null }, "targets", day);
+          return err;
+        }} />}
     </div>
   );
 }

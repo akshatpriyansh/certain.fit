@@ -44,3 +44,19 @@ export function shareNativePlan(name: string, text: string) {
   bridge.postMessage({ action: "share", name, text });
   return true;
 }
+
+export function publishNativeEvent(
+  eventName: string,
+  payload: Record<string, unknown> = {},
+  entityType?: string,
+  entityId?: string,
+) {
+  if (!isEmbeddedClient || !bridge) return;
+  bridge.postMessage({
+    action: "event",
+    eventName,
+    entityType: entityType ?? "nutrition_diary",
+    entityId: entityId ?? null,
+    payload,
+  });
+}

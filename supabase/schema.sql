@@ -159,7 +159,28 @@ CREATE TABLE IF NOT EXISTS public.checkins (
 CREATE INDEX IF NOT EXISTS ix_checkins_user_date_desc
   ON public.checkins(workos_user_id, checkin_date DESC);
 
--- 8. Strict Row-Level Security: block all direct browser/anon access.
+-- 8. Append-Only User Activity & Parameter Change Event Log (Audit Trail)
+CREATE TABLE IF NOT EXISTS public.app_events (
+  id              BIGSERIAL PRIMARY KEY,
+  event_uuid      UUID NOT NULL UNIQUE,
+  workos_user_id  TEXT NOT NULL REFERENCES public.app_clients(workos_user_id) ON DELETE CASCADE,
+  event_name      TEXT NOT NULL,
+  category        TEXT NOT NULL DEFAULT 'general',
+  entity_type     TEXT,
+  entity_id       TEXT,
+  payload         JSONB NOT NULL DEFAULT '{}'::jsonb,
+  client_ts       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  app_build       TEXT,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS ix_app_events_user_ts
+  ON public.app_events(workos_user_id, client_ts DESC);
+
+CREATE INDEX IF NOT EXISTS ix_app_events_name_ts
+  ON public.app_events(event_name, client_ts DESC);
+
+-- 9. Strict Row-Level Security: block all direct browser/anon access.
 -- Only server-side API routes verifying WorkOS RS256 JWTs access tables via service_role.
 ALTER TABLE public.app_clients ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.app_blood_reports ENABLE ROW LEVEL SECURITY;
@@ -167,3 +188,4 @@ ALTER TABLE public.app_consultation_leads ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.app_weekly_checkins ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.app_client_telemetry ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.checkins ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.app_events ENABLE ROW LEVEL SECURITY;

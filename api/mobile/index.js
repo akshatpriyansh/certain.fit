@@ -313,6 +313,7 @@ async function buildOnboardingState(sb, clientRow) {
       };
     }),
     plan: coachPlanOnly,
+    nutrition_plan: planObj?.nutrition_plan || null,
   };
 }
 
@@ -323,6 +324,78 @@ function parseJsonBody(req) {
     return JSON.parse(String(req.body));
   } catch {
     throw Object.assign(new Error("Invalid JSON body."), { status: 400 });
+  }
+}
+
+const UUID_V4_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function normalizeEventRow(workosUserId, raw, fallbackBuild = null) {
+  if (!raw || typeof raw !== "object") return null;
+  const eventName = String(raw.event_name || raw.name || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]/g, "_")
+    .slice(0, 80);
+  if (!eventName) return null;
+
+  const rawUuid = String(raw.event_uuid || raw.id || "").trim().toLowerCase();
+  const eventUuid = UUID_V4_RE.test(rawUuid) ? rawUuid : crypto.randomUUID();
+  const category = String(raw.category || eventName.split(".")[0] || "general")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, "_")
+    .slice(0, 40) || "general";
+  const entityType = raw.entity_type ? String(raw.entity_type).trim().slice(0, 60) : null;
+  const entityId = raw.entity_id !== undefined && raw.entity_id !== null
+    ? String(raw.entity_id).trim().slice(0, 120)
+    : null;
+
+  let safePayload = {};
+  if (raw.payload && typeof raw.payload === "object" && !Array.isArray(raw.payload)) {
+    const serialized = JSON.stringify(raw.payload);
+    if (serialized.length <= 16_000) {
+      safePayload = JSON.parse(serialized);
+    } else {
+      safePayload = { truncated: true };
+    }
+  }
+
+  let clientTs = new Date().toISOString();
+  if (raw.client_ts) {
+    const parsed = Date.parse(String(raw.client_ts));
+    if (!Number.isNaN(parsed)) {
+      clientTs = new Date(parsed).toISOString();
+    }
+  }
+
+  const appBuild = raw.app_build || fallbackBuild
+    ? String(raw.app_build || fallbackBuild).trim().slice(0, 32)
+    : null;
+
+  return {
+    event_uuid: eventUuid,
+    workos_user_id: workosUserId,
+    event_name: eventName,
+    category,
+    entity_type: entityType,
+    entity_id: entityId,
+    payload: safePayload,
+    client_ts: clientTs,
+    app_build: appBuild,
+  };
+}
+
+async function recordServerAuditEvent(sb, workosUserId, eventObj) {
+  try {
+    const row = normalizeEventRow(workosUserId, eventObj, "server");
+    if (!row) return;
+    await sbRest(sb, "app_events?on_conflict=event_uuid", {
+      method: "POST",
+      headers: { Prefer: "resolution=ignore-duplicates,return=minimal" },
+      body: [row],
+    });
+  } catch {
+    // Non-blocking audit write so primary user actions never fail if event logging hiccups
   }
 }
 
@@ -429,6 +502,20 @@ export default async function handler(req, res) {
       );
 
       const finalClient = updatedRows?.[0] || { ...existingRow, ...patch };
+      await recordServerAuditEvent(sb, identity.workosUserId, {
+        event_name: "onboarding.initial_completed",
+        category: "onboarding",
+        entity_type: "app_clients",
+        entity_id: identity.workosUserId,
+        payload: {
+          age,
+          gender,
+          weight_kg: Math.round(weightKg * 10) / 10,
+          weight_unit: unit,
+          height_ft: patch.height_ft ?? existingRow?.height_ft ?? null,
+          height_in: patch.height_in ?? existingRow?.height_in ?? null,
+        },
+      });
       return res.status(200).json(await buildOnboardingState(sb, finalClient));
     }
 
@@ -514,6 +601,19 @@ export default async function handler(req, res) {
         }
       );
       const finalClient = updatedRows?.[0] || { ...existingRow, ...patch };
+      await recordServerAuditEvent(sb, identity.workosUserId, {
+        event_name: "macro_targets.updated",
+        category: "targets",
+        entity_type: "app_clients",
+        entity_id: identity.workosUserId,
+        payload: {
+          previous_calories: existingRow?.calorie_target ?? existingPlan?.macro_targets?.calories ?? null,
+          previous_protein_g: existingRow?.protein_target ?? existingPlan?.macro_targets?.protein_g ?? null,
+          macro_targets: macroTargetsPayload,
+          step_target: patch.step_target ?? existingRow?.step_target ?? null,
+          target_weight_kg: patch.target_weight_kg ?? existingRow?.target_weight_kg ?? null,
+        },
+      });
       return res.status(200).json(await buildOnboardingState(sb, finalClient));
     }
 
@@ -553,6 +653,17 @@ export default async function handler(req, res) {
         `app_clients?workos_user_id=eq.${encodeURIComponent(identity.workosUserId)}`,
         { method: "PATCH", body: patch, headers: { Prefer: "return=representation" } }
       );
+      await recordServerAuditEvent(sb, identity.workosUserId, {
+        event_name: "onboarding.baseline_completed",
+        category: "onboarding",
+        entity_type: "app_clients",
+        entity_id: identity.workosUserId,
+        payload: {
+          start_weight_kg: patch.start_weight_kg ?? null,
+          target_weight_kg: patch.target_weight_kg ?? null,
+          primary_goal: patch.primary_goal ?? null,
+        },
+      });
       return res.status(200).json(await buildOnboardingState(sb, updated[0]));
     }
 
@@ -859,6 +970,20 @@ export default async function handler(req, res) {
 
       const signPaths = [saved.front_photo_path, saved.side_photo_path, saved.back_photo_path].filter(Boolean);
       const signedMap = await signStorageReadUrls(sb, "checkin-photos", signPaths, 3600);
+      await recordServerAuditEvent(sb, identity.workosUserId, {
+        event_name: "weekly_checkin.submitted",
+        category: "checkin",
+        entity_type: "app_weekly_checkins",
+        entity_id: weekStart,
+        payload: {
+          week_start: weekStart,
+          uploaded_date: uploadedDate,
+          is_edit: Boolean(existing),
+          adherence_score: saved.adherence_score ?? score,
+          weight_kg: toFiniteNumberOrNull(saved.weight_kg),
+          poses_count: signPaths.length,
+        },
+      });
 
       return res.status(200).json({
         saved: true,
@@ -941,6 +1066,19 @@ export default async function handler(req, res) {
         updated_at: nowIso,
       };
 
+      await recordServerAuditEvent(sb, identity.workosUserId, {
+        event_name: "weight.daily_checkin_saved",
+        category: "weight",
+        entity_type: "checkins",
+        entity_id: rawDate,
+        payload: {
+          checkin_date: rawDate,
+          weight_kg: Number(saved.weight_kg),
+          display_weight: Number(saved.display_weight ?? displayWeight),
+          weight_unit: unit,
+        },
+      });
+
       return res.status(200).json({
         saved: true,
         checkin: {
@@ -1002,6 +1140,106 @@ export default async function handler(req, res) {
         backup_snapshot: row.backup_snapshot || null,
         nutrition_days: row.nutrition_days_json || [],
       });
+    }
+
+    // 12. PATCH / POST /api/mobile/profile/preferences (Persists Goal Weight, Step Target, and Display Name to app_clients + audit log)
+    if (route === "profile/preferences" && (req.method === "PATCH" || req.method === "POST")) {
+      const body = parseJsonBody(req);
+      const existingRow = await ensureClientRow(sb, identity);
+      const patch = { updated_at: new Date().toISOString() };
+      const before = {};
+      const after = {};
+
+      if (Object.prototype.hasOwnProperty.call(body, "target_weight_kg")) {
+        before.target_weight_kg = existingRow?.target_weight_kg ?? null;
+        if (body.target_weight_kg === null || body.target_weight_kg === "") {
+          patch.target_weight_kg = null;
+          after.target_weight_kg = null;
+        } else {
+          const tw = Number(body.target_weight_kg);
+          if (!Number.isFinite(tw) || tw < 20 || tw > 400) {
+            return res.status(400).json({ error: "target_weight_kg must be between 20 and 400 kg." });
+          }
+          const roundedTw = Math.round(tw * 10) / 10;
+          patch.target_weight_kg = roundedTw;
+          after.target_weight_kg = roundedTw;
+        }
+      }
+
+      if (body.step_target !== undefined) {
+        const st = Math.round(Number(body.step_target));
+        if (Number.isFinite(st) && st >= 1000 && st <= 50000) {
+          before.step_target = existingRow?.step_target ?? null;
+          patch.step_target = st;
+          after.step_target = st;
+        }
+      }
+
+      if (typeof body.name === "string" && body.name.trim()) {
+        before.name = existingRow?.name ?? null;
+        patch.name = body.name.trim().slice(0, 120);
+        after.name = patch.name;
+      }
+
+      const updatedRows = await sbRest(
+        sb,
+        `app_clients?workos_user_id=eq.${encodeURIComponent(identity.workosUserId)}`,
+        {
+          method: "PATCH",
+          body: patch,
+          headers: { Prefer: "return=representation" },
+        }
+      );
+
+      await recordServerAuditEvent(sb, identity.workosUserId, {
+        event_name: "profile.preferences_updated",
+        category: "settings",
+        entity_type: "app_clients",
+        entity_id: identity.workosUserId,
+        payload: { before, after },
+      });
+
+      const finalClient = updatedRows?.[0] || { ...existingRow, ...patch };
+      return res.status(200).json(await buildOnboardingState(sb, finalClient));
+    }
+
+    // 13. POST / GET /api/mobile/events (Append-only idempotent user event log in public.app_events)
+    if (route === "events" && req.method === "POST") {
+      const body = parseJsonBody(req);
+      await ensureClientRow(sb, identity);
+
+      const rawList = Array.isArray(body.events)
+        ? body.events
+        : body.event_name
+          ? [body]
+          : [];
+      const fallbackBuild = body.app_build ? String(body.app_build).slice(0, 32) : null;
+      const rows = rawList
+        .slice(0, 100)
+        .map((item) => normalizeEventRow(identity.workosUserId, item, fallbackBuild))
+        .filter(Boolean);
+
+      if (rows.length > 0) {
+        await sbRest(sb, "app_events?on_conflict=event_uuid", {
+          method: "POST",
+          headers: { Prefer: "resolution=ignore-duplicates,return=minimal" },
+          body: rows,
+        });
+      }
+
+      return res.status(200).json({ saved: true, accepted: rows.length });
+    }
+
+    if (route === "events" && req.method === "GET") {
+      const limitRaw = Number(urlObj.searchParams.get("limit") || 50);
+      const limit = Math.max(1, Math.min(200, Number.isFinite(limitRaw) ? Math.round(limitRaw) : 50));
+      const uid = encodeURIComponent(identity.workosUserId);
+      const rows =
+        (await sbRest(
+          sb,
+          `app_events?workos_user_id=eq.${uid}&select=id,event_uuid,event_name,category,entity_type,entity_id,payload,client_ts,app_build,created_at&order=client_ts.desc&limit=${limit}`
+        )) || [];
+      return res.status(200).json({ events: rows });
     }
 
     return res.status(404).json({ error: "Unknown mobile endpoint." });
