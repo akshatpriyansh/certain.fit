@@ -1,12 +1,13 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { ArrowDownRight, ArrowUpRight, Barcode, BookOpen, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Coffee, ExternalLink, Flame, Leaf, Play, Plus, SlidersHorizontal, Soup, Sun } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, Barcode, BookOpen, CalendarDays, ChefHat, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Coffee, ExternalLink, Flame, Leaf, Play, Plus, SlidersHorizontal, Soup, Sun } from "lucide-react";
 import { useLocation, useSearchParams } from "react-router-dom";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { loadCatalog } from "./nutrition/catalog";
 import { publishNativeEvent } from "./app-host";
 import {
-  classifyMealLink, formatTime12h, makeCoachMealDiaryEntry, resolveCoachNutritionDay, visibleMealSlotsForDay,
-  type CoachMealLink, type CoachNutritionEnvelope, type CoachPlanMeal,
+  approxWeightMass, classifyMealLink, cleanIngredientName, formatCompactWeight, macroCalorieShares,
+  makeCoachMealDiaryEntry, parseLegacyPortionLine, resolveCoachNutritionDay, visibleMealSlotsForDay,
+  type CoachMealItem, type CoachMealLink, type CoachNutritionEnvelope, type CoachPlanMeal,
 } from "./nutrition/coach-plan";
 import { FoodPicker, RecipeVideo } from "./nutrition/FoodPicker";
 import {
@@ -48,10 +49,9 @@ function readingLabel(rows: Nutrients[], key: Nutrient) {
     `${!reading.complete ? "≥ " : ""}${number(reading.amount, 2)} ${nutrientInfo[key].unit}`;
 }
 
-function NutritionSummary({ entries, targets }: { entries: DiaryEntry[]; targets: Diary["targets"] }) {
+function NutritionSummary({ entries, targets, isCoachPlan = false }: { entries: DiaryEntry[]; targets: Diary["targets"]; isCoachPlan?: boolean }) {
   const rows = entries.map((entry) => entry.nutrients);
   const calories = rows.reduce((total, row) => total + row.calories, 0);
-  const protein = nutrientReading(rows, "protein");
   const percentage = Math.min(1, calories / targets.calories);
   const remaining = Math.round(targets.calories - calories);
   return (
@@ -62,11 +62,18 @@ function NutritionSummary({ entries, targets }: { entries: DiaryEntry[]; targets
             <circle className="nt-ring-track" cx="62" cy="62" r="52" />
             <circle className="nt-ring-fill" cx="62" cy="62" r="52" pathLength={100} strokeDasharray={`${percentage * 100} 100`} />
           </svg>
-          <div className="nt-ring-copy"><strong>{number(calories, 0)}</strong><span>kcal logged</span></div>
+          <div className="nt-ring-copy">
+            <strong>{number(calories, 0)}</strong>
+            <span>{isCoachPlan ? "kcal plan" : "kcal logged"}</span>
+          </div>
         </div>
         <div>
           <p className="nt-kicker"><Flame size={15} aria-hidden="true" /> Daily energy</p>
-          <h2>{remaining > 0 ? `${number(remaining, 0)} kcal left` : remaining < 0 ? `${number(-remaining, 0)} kcal over target` : "At your calorie target"}</h2>
+          <h2>
+            {isCoachPlan
+              ? `${number(calories, 0)} kcal daily plan`
+              : remaining > 0 ? `${number(remaining, 0)} kcal left` : remaining < 0 ? `${number(-remaining, 0)} kcal over target` : "At your calorie target"}
+          </h2>
           <p className="nt-muted">Target: {number(targets.calories, 0)} kcal</p>
         </div>
       </div>
@@ -259,6 +266,134 @@ function EmbeddedMealLink({ link, meal, day }: { link: CoachMealLink; meal: Coac
   );
 }
 
+function VisualMacroStrip({ proteinG, carbsG, fatG }: { proteinG: number; carbsG: number; fatG: number }) {
+  const { pPct, cPct, fPct } = macroCalorieShares(proteinG, carbsG, fatG);
+  return (
+    <div className="nt-visual-macros" aria-label={`Protein ${Math.round(proteinG)}g, Carbs ${Math.round(carbsG)}g, Fat ${Math.round(fatG)}g`}>
+      <div className="nt-macro-bar-track" aria-hidden="true">
+        <span className="nt-seg-p" style={{ width: `${pPct}%` }} />
+        <span className="nt-seg-c" style={{ width: `${cPct}%` }} />
+        <span className="nt-seg-f" style={{ width: `${fPct}%` }} />
+      </div>
+      <div className="nt-macro-dots">
+        <span className="nt-dot-pill is-p"><i aria-hidden="true" /><strong>{Math.round(proteinG)}g</strong> P</span>
+        <span className="nt-dot-pill is-c"><i aria-hidden="true" /><strong>{Math.round(carbsG)}g</strong> C</span>
+        <span className="nt-dot-pill is-f"><i aria-hidden="true" /><strong>{Math.round(fatG)}g</strong> F</span>
+      </div>
+    </div>
+  );
+}
+
+function VisualMealItems({ meal }: { meal: CoachPlanMeal }) {
+  const structured = meal.items ?? [];
+  if (structured.length > 0) {
+    const foodItems = structured.filter((it) => it.kind !== "recipe");
+    const recipeItems = structured.filter((it) => it.kind === "recipe");
+    const maxFoodMass = Math.max(
+      1,
+      ...foodItems.map((it) => approxWeightMass(it.amount, it.unit)),
+    );
+
+    return (
+      <div className="nt-visual-plate">
+        {recipeItems.map((recipe: CoachMealItem, rIdx: number) => {
+          const comps = recipe.components ?? [];
+          const totalCompMass = Math.max(
+            1,
+            comps.reduce((sum, c) => sum + approxWeightMass(c.amount, c.unit), 0),
+          );
+          const maxCompMass = Math.max(
+            1,
+            ...comps.map((c) => approxWeightMass(c.amount, c.unit)),
+          );
+          const servingBadge = recipe.amount && Math.abs(recipe.amount - 1) > 0.05
+            ? formatCompactWeight(recipe.amount, recipe.unit)
+            : null;
+
+          return (
+            <div className="nt-visual-recipe" key={`${meal.meal_id}-rec-${rIdx}`}>
+              <div className="nt-recipe-head">
+                <span className="nt-recipe-title">
+                  <ChefHat size={14} aria-hidden="true" />
+                  <strong>{cleanIngredientName(recipe.name)}</strong>
+                </span>
+                {servingBadge && <span className="nt-weight-pill">{servingBadge}</span>}
+              </div>
+
+              {comps.length > 0 && (
+                <>
+                  <div className="nt-recipe-prop-bar" aria-hidden="true">
+                    {comps.map((comp, cIdx) => {
+                      const pct = Math.max(6, Math.round((approxWeightMass(comp.amount, comp.unit) / totalCompMass) * 100));
+                      return <span key={cIdx} style={{ flexGrow: pct }} />;
+                    })}
+                  </div>
+                  <ul className="nt-recipe-chip-grid" role="list">
+                    {comps.map((comp, cIdx) => {
+                      const fillPct = Math.max(12, Math.round((approxWeightMass(comp.amount, comp.unit) / maxCompMass) * 100));
+                      const st = comp.state && comp.state !== "as sold" && comp.state !== "cooked" ? comp.state : null;
+                      return (
+                        <li className="nt-ing-chip" key={`${meal.meal_id}-rc-${rIdx}-${cIdx}`}>
+                          <span className="nt-ing-fill" style={{ width: `${fillPct}%` }} aria-hidden="true" />
+                          <span className="nt-ing-name">
+                            {cleanIngredientName(comp.name)}
+                            {st && <em>{st}</em>}
+                          </span>
+                          <strong className="nt-ing-weight">{formatCompactWeight(comp.amount, comp.unit)}</strong>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </>
+              )}
+            </div>
+          );
+        })}
+
+        {foodItems.length > 0 && (
+          <ul className="nt-food-chip-grid" role="list">
+            {foodItems.map((item, fIdx) => {
+              const fillPct = Math.max(14, Math.round((approxWeightMass(item.amount, item.unit) / maxFoodMass) * 100));
+              const st = item.state && item.state !== "as sold" && item.state !== "cooked" ? item.state : null;
+              return (
+                <li className="nt-ing-chip" key={`${meal.meal_id}-fd-${fIdx}`}>
+                  <span className="nt-ing-fill" style={{ width: `${fillPct}%` }} aria-hidden="true" />
+                  <span className="nt-ing-name">
+                    {cleanIngredientName(item.name)}
+                    {st && <em>{st}</em>}
+                  </span>
+                  <strong className="nt-ing-weight">{formatCompactWeight(item.amount, item.unit)}</strong>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+    );
+  }
+
+  const legacyChips = (meal.portions ?? []).map(parseLegacyPortionLine).filter((c) => c.name);
+  if (legacyChips.length === 0) return null;
+  const maxLegacy = Math.max(1, ...legacyChips.map((c) => c.massScore));
+  return (
+    <ul className="nt-food-chip-grid" role="list">
+      {legacyChips.map((chip, idx) => {
+        const fillPct = Math.max(14, Math.round((chip.massScore / maxLegacy) * 100));
+        return (
+          <li className="nt-ing-chip" key={`${meal.meal_id}-lg-${idx}`}>
+            <span className="nt-ing-fill" style={{ width: `${fillPct}%` }} aria-hidden="true" />
+            <span className="nt-ing-name">
+              {chip.name}
+              {chip.state && chip.state !== "cooked" && <em>{chip.state}</em>}
+            </span>
+            {chip.weightLabel && <strong className="nt-ing-weight">{chip.weightLabel}</strong>}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 export default function Nutrition({ diary, changeDiary, coachPlan = null }: Props) {
   const catalog = useCatalog();
   const [params, setParams] = useSearchParams();
@@ -274,11 +409,17 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null }: Prop
   const day = isDayKey(selected) ? selected : today;
   const data = diary.days[day] ?? blankDay;
   const coachDay = resolveCoachNutritionDay(coachPlan, day);
-  const activeSlots = visibleMealSlotsForDay(coachDay, data.entries);
+  const isCoachMode = Boolean(coachDay && coachDay.meals.length > 0);
+  const activeSlots = visibleMealSlotsForDay(coachDay, isCoachMode ? [] : data.entries);
   const defaultPickerSlot: MealSlot = activeSlots[0] ?? "Lunch";
+  const effectiveEntries = isCoachMode && coachDay
+    ? coachDay.meals.map(makeCoachMealDiaryEntry)
+    : data.entries;
   const transferred = location.state?.mealAdded as { day?: string; name?: string } | null;
   const transferMessage = transferred?.day === day && typeof transferred.name === "string" ? `${transferred.name} added to this day's diary.` : "";
-  const alertCount = nutrientTrends(diary.days, day > today ? today : day).metrics.filter((item) => item.low).length;
+  const alertCount = !isCoachMode
+    ? nutrientTrends(diary.days, day > today ? today : day).metrics.filter((item) => item.low).length
+    : 0;
 
   function toggleSlotExpanded(slot: MealSlot, slotMeals: CoachPlanMeal[]) {
     setExpandedSlots((prev) => {
@@ -287,60 +428,13 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null }: Prop
         const m = slotMeals[0];
         publishNativeEvent(
           "nutrition.meal_opened",
-          { day, slot, meal_name: m.name, kcal: m.totals.kcal },
+          { day, slot, meal_name: m.name },
           "coach_meal",
           m.meal_id,
         );
       }
       return { ...prev, [slot]: nextOpen };
     });
-  }
-
-  function isCoachMealLogged(meal: CoachPlanMeal): boolean {
-    return data.entries.some((e) => e.plannedMeal === meal.meal_id || e.id === `coach-${meal.meal_id}`);
-  }
-
-  function toggleCoachMealLogged(meal: CoachPlanMeal) {
-    const currentlyLogged = isCoachMealLogged(meal);
-    if (currentlyLogged) {
-      const err = changeDiary((current) => ({
-        ...current,
-        days: {
-          ...current.days,
-          [day]: {
-            complete: false,
-            entries: (current.days[day]?.entries ?? []).filter(
-              (e) => e.plannedMeal !== meal.meal_id && e.id !== `coach-${meal.meal_id}`,
-            ),
-          },
-        },
-      }));
-      if (err) setError(err);
-      else {
-        setError("");
-        setStatus(`${meal.name} unchecked.`);
-        publishNativeEvent(
-          "nutrition.meal_uncompleted",
-          { day, slot: meal.slot, meal_name: meal.name, kcal: meal.totals.kcal },
-          "coach_meal",
-          meal.meal_id,
-        );
-      }
-    } else {
-      const entry = makeCoachMealDiaryEntry(meal);
-      const err = changeDiary((current) => withEntry(current, day, entry));
-      if (err) setError(err);
-      else {
-        setError("");
-        setStatus(`${meal.name} logged to ${meal.slot.toLowerCase()}.`);
-        publishNativeEvent(
-          "nutrition.meal_completed",
-          { day, slot: meal.slot, meal_name: meal.name, kcal: meal.totals.kcal },
-          "coach_meal",
-          meal.meal_id,
-        );
-      }
-    }
   }
 
   function selectDay(next: string) {
@@ -379,7 +473,9 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null }: Prop
     <div className="nt-page">
       <header className="nt-page-head">
         <div><p className="ca-kicker">Food diary</p><h1>Nutrition</h1></div>
-        <button className="nt-icon-button" type="button" onClick={() => setEditingTargets(true)} aria-label="Edit daily targets"><SlidersHorizontal size={19} aria-hidden="true" /></button>
+        {!isCoachMode && (
+          <button className="nt-icon-button" type="button" onClick={() => setEditingTargets(true)} aria-label="Edit daily targets"><SlidersHorizontal size={19} aria-hidden="true" /></button>
+        )}
       </header>
 
       <div className="nt-date-bar">
@@ -391,7 +487,7 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null }: Prop
         <button className="nt-icon-button" type="button" aria-label="Next day" onClick={() => selectDay(daysFrom(day, 1))}><ChevronRight size={18} aria-hidden="true" /></button>
       </div>
 
-      <NutritionSummary entries={data.entries} targets={diary.targets} />
+      <NutritionSummary entries={effectiveEntries} targets={diary.targets} isCoachPlan={isCoachMode} />
       {view === "Diary" && alertCount > 0 && (
         <button type="button" className="nt-trend-alert" onClick={() => setView("Nutrients")}>
           <ArrowDownRight size={17} aria-hidden="true" />
@@ -405,31 +501,15 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null }: Prop
       {(status || transferMessage) && <p className="nt-notice" role="status">{status || transferMessage}</p>}
       {error && <p className="nt-error" role="alert">{error}</p>}
 
-      {view === "Nutrients" ? <NutrientBreakdown diary={diary} day={day} entries={data.entries} /> : <>
-        <div className="nt-diary-toolbar">
-          <div>
+      {view === "Nutrients" ? <NutrientBreakdown diary={diary} day={day} entries={effectiveEntries} /> : <>
+        {!isCoachMode && (
+          <div className="nt-diary-toolbar">
             <h2>Meals</h2>
-            {coachDay && (
-              <p className="nt-plan-kicker">
-                {coachPlan?.planTitle || "Coach meal plan"}
-                {coachDay.template_name && (coachDay.template_count ?? 1) > 1 ? ` · ${coachDay.template_name}` : ""}
-              </p>
-            )}
+            <div className="nt-actions">
+              <button type="button" className="nt-chip" onClick={() => setPicker({ slot: defaultPickerSlot, mode: "Recipes" })}><BookOpen size={16} aria-hidden="true" /> Recipes</button>
+              <button type="button" className="nt-chip" onClick={() => setPicker({ slot: defaultPickerSlot, mode: "Barcode" })}><Barcode size={17} aria-hidden="true" /> Scan</button>
+            </div>
           </div>
-          <div className="nt-actions">
-            <button type="button" className="nt-chip" onClick={() => setPicker({ slot: defaultPickerSlot, mode: "Recipes" })}><BookOpen size={16} aria-hidden="true" /> Recipes</button>
-            <button type="button" className="nt-chip" onClick={() => setPicker({ slot: defaultPickerSlot, mode: "Barcode" })}><Barcode size={17} aria-hidden="true" /> Scan</button>
-          </div>
-        </div>
-
-        {coachPlan?.mealsText && (
-          <details className="nt-disclosure nt-coach-guidance">
-            <summary>
-              <span>Coach nutrition guidance</span>
-              <span>Read <ChevronRight size={15} aria-hidden="true" /></span>
-            </summary>
-            <p>{coachPlan.mealsText}</p>
-          </details>
         )}
 
         <div className="nt-meal-grid">
@@ -439,130 +519,41 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null }: Prop
             const hasCoachMeal = slotPlanMeals.length > 0;
             const isExpanded = Boolean(expandedSlots[slot]);
             const entries = data.entries.filter((entry) => entry.slot === slot);
-            const manualEntries = hasCoachMeal
-              ? entries.filter((entry) => !slotPlanMeals.some((m) => entry.plannedMeal === m.meal_id || entry.id === `coach-${m.meal_id}`))
-              : entries;
             const loggedKcal = Math.round(entries.reduce((total, entry) => total + entry.nutrients.calories, 0));
-            const plannedKcal = slotPlanMeals.reduce((sum, m) => sum + m.totals.kcal, 0);
-            const firstTime = formatTime12h(slotPlanMeals[0]?.time);
 
-            return (
-              <section className={`nt-panel nt-meal ${hasCoachMeal ? "nt-meal-coached" : ""}`} key={slot} aria-label={slot}>
-                <div className="nt-meal-title">
-                  {hasCoachMeal ? (
-                    <button
-                      type="button"
-                      className="nt-slot-trigger"
-                      aria-expanded={isExpanded}
-                      onClick={() => toggleSlotExpanded(slot, slotPlanMeals)}
-                    >
-                      <span className="nt-icon"><Icon size={18} aria-hidden="true" /></span>
-                      <div className="nt-slot-heading">
-                        <div className="nt-slot-eyebrow">
-                          <h3>{slot}</h3>
-                          {firstTime && <span className="nt-slot-time">{firstTime}</span>}
-                        </div>
-                        <span className="nt-slot-subtitle">
-                          {slotPlanMeals.map((m) => m.name).join(" + ")}
-                        </span>
-                        <span className="nt-slot-meta">
-                          {loggedKcal > 0 ? `${number(loggedKcal, 0)} kcal logged · ` : ""}
-                          Plan {number(plannedKcal, 0)} kcal · {Math.round(slotPlanMeals.reduce((s, m) => s + m.totals.protein_g, 0))}g P
-                        </span>
-                      </div>
-                      <span className="nt-slot-chevron" aria-hidden="true">
-                        {isExpanded ? <ChevronUp size={17} /> : <ChevronDown size={17} />}
-                      </span>
-                    </button>
-                  ) : (
-                    <>
-                      <span className="nt-icon"><Icon size={18} aria-hidden="true" /></span>
-                      <div><h3>{slot}</h3><span>{number(loggedKcal, 0)} kcal</span></div>
-                    </>
-                  )}
+            if (hasCoachMeal) {
+              const combinedName = slotPlanMeals.map((m) => m.name).join(" + ");
+              const slotProt = slotPlanMeals.reduce((s, m) => s + m.totals.protein_g, 0);
+              const slotCarbs = slotPlanMeals.reduce((s, m) => s + m.totals.carbs_g, 0);
+              const slotFat = slotPlanMeals.reduce((s, m) => s + m.totals.fat_g, 0);
 
-                  <div className="nt-slot-actions">
-                    {slotPlanMeals.length === 1 && (
-                      <button
-                        type="button"
-                        className={`nt-log-plan-btn ${isCoachMealLogged(slotPlanMeals[0]) ? "is-logged" : ""}`}
-                        onClick={() => toggleCoachMealLogged(slotPlanMeals[0])}
-                        aria-pressed={isCoachMealLogged(slotPlanMeals[0])}
-                        aria-label={isCoachMealLogged(slotPlanMeals[0]) ? `Uncheck ${slotPlanMeals[0].name}` : `Log ${slotPlanMeals[0].name}`}
-                      >
-                        {isCoachMealLogged(slotPlanMeals[0]) ? <><Check size={15} aria-hidden="true" /> Logged</> : "Log"}
-                      </button>
-                    )}
-                    <button type="button" className="nt-add" aria-label={`Add food to ${slot.toLowerCase()}`} onClick={() => setPicker({ slot, mode: "Foods" })}><Plus size={19} aria-hidden="true" /></button>
-                  </div>
-                </div>
+              return (
+                <section className="nt-panel nt-meal nt-meal-coached" key={slot} aria-label={slot}>
+                  <button
+                    type="button"
+                    className="nt-slot-trigger"
+                    aria-expanded={isExpanded}
+                    onClick={() => toggleSlotExpanded(slot, slotPlanMeals)}
+                  >
+                    <span className="nt-icon"><Icon size={18} aria-hidden="true" /></span>
+                    <div className="nt-slot-heading">
+                      <span className="nt-slot-tag">{slot}</span>
+                      <h3 className="nt-meal-headline">{combinedName}</h3>
+                      <VisualMacroStrip proteinG={slotProt} carbsG={slotCarbs} fatG={slotFat} />
+                    </div>
+                    <span className="nt-slot-chevron" aria-hidden="true">
+                      {isExpanded ? <ChevronUp size={17} /> : <ChevronDown size={17} />}
+                    </span>
+                  </button>
 
-                {hasCoachMeal && isExpanded && (
-                  <div className="nt-coach-drawer">
-                    {slotPlanMeals.map((meal) => {
-                      const logged = isCoachMealLogged(meal);
-                      const mealTime = formatTime12h(meal.time);
-                      return (
+                  {isExpanded && (
+                    <div className="nt-coach-drawer">
+                      {slotPlanMeals.map((meal) => (
                         <div className="nt-coach-meal-block" key={meal.meal_id}>
-                          <div className="nt-coach-meal-head">
-                            <div>
-                              <strong>{meal.name}</strong>
-                              <small>
-                                {mealTime ? `${mealTime} · ` : ""}
-                                {meal.totals.kcal} kcal · {Math.round(meal.totals.protein_g)}g P · {Math.round(meal.totals.carbs_g)}g C · {Math.round(meal.totals.fat_g)}g F
-                                {meal.totals.fiber_g != null ? ` · ${number(meal.totals.fiber_g, 1)}g Fibre` : ""}
-                              </small>
-                            </div>
-                            {slotPlanMeals.length > 1 && (
-                              <button
-                                type="button"
-                                className={`nt-log-plan-btn ${logged ? "is-logged" : ""}`}
-                                onClick={() => toggleCoachMealLogged(meal)}
-                                aria-pressed={logged}
-                              >
-                                {logged ? <><Check size={14} aria-hidden="true" /> Logged</> : "Log meal"}
-                              </button>
-                            )}
-                          </div>
-
-                          {meal.items && meal.items.length > 0 ? (
-                            <ul className="nt-coach-items" role="list">
-                              {meal.items.map((item, idx) => (
-                                <li key={`${meal.meal_id}-item-${idx}`}>
-                                  <div className="nt-coach-item-row">
-                                    <span>
-                                      {item.display}
-                                      {item.kind === "recipe" ? (
-                                        <em className="nt-state-badge is-recipe">Recipe</em>
-                                      ) : item.state ? (
-                                        <em className="nt-state-badge">{item.state}</em>
-                                      ) : null}
-                                    </span>
-                                    <span>{Math.round(item.kcal)} kcal</span>
-                                  </div>
-                                  {item.components && item.components.length > 0 && (
-                                    <ul className="nt-coach-subitems" role="list">
-                                      {item.components.map((comp, cIdx) => (
-                                        <li key={`${meal.meal_id}-comp-${idx}-${cIdx}`}>
-                                          <span>↳ {comp.display}</span>
-                                          {comp.kcal != null && <span>{Math.round(comp.kcal)} kcal</span>}
-                                        </li>
-                                      ))}
-                                    </ul>
-                                  )}
-                                </li>
-                              ))}
-                            </ul>
-                          ) : meal.portions && meal.portions.length > 0 ? (
-                            <ul className="nt-coach-items" role="list">
-                              {meal.portions.map((portion, pIdx) => (
-                                <li key={`${meal.meal_id}-portion-${pIdx}`}>
-                                  <div className="nt-coach-item-row"><span>{portion}</span></div>
-                                </li>
-                              ))}
-                            </ul>
-                          ) : null}
-
+                          {slotPlanMeals.length > 1 && (
+                            <strong className="nt-submeal-title">{meal.name}</strong>
+                          )}
+                          <VisualMealItems meal={meal} />
                           {meal.links.length > 0 && (
                             <div className="nt-embed-list">
                               {meal.links.map((lnk, lIdx) => (
@@ -571,13 +562,23 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null }: Prop
                             </div>
                           )}
                         </div>
-                      );
-                    })}
-                  </div>
-                )}
+                      ))}
+                    </div>
+                  )}
+                </section>
+              );
+            }
 
-                {manualEntries.length > 0 && <ul className="nt-log" role="list">
-                  {manualEntries.map((entry) => (
+            return (
+              <section className="nt-panel nt-meal" key={slot} aria-label={slot}>
+                <div className="nt-meal-title">
+                  <span className="nt-icon"><Icon size={18} aria-hidden="true" /></span>
+                  <div><h3>{slot}</h3><span>{number(loggedKcal, 0)} kcal</span></div>
+                  <button type="button" className="nt-add" aria-label={`Add food to ${slot.toLowerCase()}`} onClick={() => setPicker({ slot, mode: "Foods" })}><Plus size={19} aria-hidden="true" /></button>
+                </div>
+
+                {entries.length > 0 && <ul className="nt-log" role="list">
+                  {entries.map((entry) => (
                     <li key={entry.id}>
                       <div className="nt-log-row">
                         <div><strong>{entry.name}</strong><small>{entry.portion} · {number(entry.nutrients.calories, 0)} kcal</small></div>
@@ -608,7 +609,7 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null }: Prop
             );
           })}
         </div>
-        <p className="nt-muted nt-local-note">Your diary is saved on this device.</p>
+        {!isCoachMode && <p className="nt-muted nt-local-note">Your diary is saved on this device.</p>}
       </>}
 
       {picker && <FoodPicker catalog={catalog} recipes={diary.recipes} initialMode={picker.mode} initialSlot={picker.slot} availableSlots={activeSlots}

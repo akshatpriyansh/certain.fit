@@ -531,3 +531,102 @@ export function classifyMealLink(link: CoachMealLink): ClassifiedMealLink | null
     posterUrl: link.thumbnail_url || null,
   };
 }
+
+export type MacroShareSplit = {
+  pPct: number;
+  cPct: number;
+  fPct: number;
+};
+
+export function macroCalorieShares(proteinG: number, carbsG: number, fatG: number): MacroShareSplit {
+  const pKcal = Math.max(0, proteinG) * 4;
+  const cKcal = Math.max(0, carbsG) * 4;
+  const fKcal = Math.max(0, fatG) * 9;
+  const total = pKcal + cKcal + fKcal;
+  if (total <= 0) return { pPct: 34, cPct: 33, fPct: 33 };
+  const pPct = Math.round((pKcal / total) * 1000) / 10;
+  const cPct = Math.round((cKcal / total) * 1000) / 10;
+  const fPct = Math.max(0, Math.round((100 - pPct - cPct) * 10) / 10);
+  return { pPct, cPct, fPct };
+}
+
+export function cleanIngredientName(raw: string): string {
+  return raw
+    .replace(/,\s*(skinless|boneless|raw|cooked|dry|regular|unenriched|without salt)\b/gi, "")
+    .replace(/\((raw|cooked|dry|as sold)\)\s*$/i, "")
+    .trim();
+}
+
+export function formatCompactWeight(amount: number, unit: string): string {
+  const rounded = Number.isInteger(amount) ? String(amount) : String(Math.round(amount * 10) / 10);
+  const u = (unit || "").trim();
+  const low = u.toLowerCase();
+  if (!u || low === "serving" || low === "servings") {
+    return `${rounded}×`;
+  }
+  if (low === "g" || low === "kg" || low === "ml" || low === "l") {
+    const canonical = low === "ml" ? "mL" : low === "l" ? "L" : low;
+    return `${rounded}${canonical}`;
+  }
+  if (low === "piece" || low === "pieces" || low === "pc" || low === "pcs") {
+    return `${rounded} ${Number(amount) === 1 ? "pc" : "pcs"}`;
+  }
+  return `${rounded} ${u}`;
+}
+
+export function approxWeightMass(amount: number, unit: string): number {
+  const low = (unit || "").trim().toLowerCase();
+  if (low === "kg" || low === "l") return amount * 1000;
+  if (low === "cup" || low === "cups") return amount * 240;
+  if (low === "tbsp") return amount * 15;
+  if (low === "tsp") return amount * 5;
+  if (low === "piece" || low === "pieces" || low === "pc" || low === "pcs") return amount * 50;
+  return Math.max(1, amount);
+}
+
+export type ParsedPortionChip = {
+  name: string;
+  weightLabel: string;
+  massScore: number;
+  state: string | null;
+};
+
+export function parseLegacyPortionLine(raw: string): ParsedPortionChip {
+  const trimmed = raw.trim().replace(/^[•\-↳]\s*/, "");
+  const stateMatch = trimmed.match(/\((raw|cooked|dry)\)\s*$/i);
+  const state = stateMatch ? stateMatch[1].toLowerCase() : null;
+  const withoutState = stateMatch ? trimmed.slice(0, stateMatch.index).trim() : trimmed;
+
+  // Match leading "150 g Chicken breast" or "2 pcs Eggs"
+  const leadMatch = withoutState.match(/^(\d+(?:\.\d+)?)\s*(g|kg|ml|mL|l|L|tsp|tbsp|cup|cups|piece|pieces|pc|pcs|serving|servings)\b\s*(?:of\s+)?(.+)$/i);
+  if (leadMatch) {
+    const amt = Number(leadMatch[1]);
+    const unit = leadMatch[2];
+    return {
+      name: cleanIngredientName(leadMatch[3]),
+      weightLabel: formatCompactWeight(amt, unit),
+      massScore: approxWeightMass(amt, unit),
+      state,
+    };
+  }
+
+  // Match trailing "Chicken breast — 150 g" or "Chicken breast 150g"
+  const trailMatch = withoutState.match(/^(.+?)\s*[-–—:]?\s*(\d+(?:\.\d+)?)\s*(g|kg|ml|mL|l|L|tsp|tbsp|cup|cups|piece|pieces|pc|pcs)\s*$/i);
+  if (trailMatch) {
+    const amt = Number(trailMatch[2]);
+    const unit = trailMatch[3];
+    return {
+      name: cleanIngredientName(trailMatch[1]),
+      weightLabel: formatCompactWeight(amt, unit),
+      massScore: approxWeightMass(amt, unit),
+      state,
+    };
+  }
+
+  return {
+    name: cleanIngredientName(withoutState),
+    weightLabel: "",
+    massScore: 30,
+    state,
+  };
+}

@@ -141,6 +141,10 @@ test("coach nutrition_plan filters Diary slots strictly to prescribed meals, map
     visibleMealSlotsForDay,
     makeCoachMealDiaryEntry,
     classifyMealLink,
+    macroCalorieShares,
+    formatCompactWeight,
+    cleanIngredientName,
+    parseLegacyPortionLine,
   } = load("coach-plan");
 
   const samplePlan = parseCoachNutritionPlan({
@@ -224,4 +228,18 @@ test("coach nutrition_plan filters Diary slots strictly to prescribed meals, map
   const web = classifyMealLink(resolved.meals[0].links[2]);
   assert.equal(web.kind, "web");
   assert.equal(web.embedUrl, null);
+
+  // Visual macro bar shares & compact ingredient weight pills
+  const shares = macroCalorieShares(40, 50, 10);
+  assert.ok(Math.abs(shares.pPct + shares.cPct + shares.fPct - 100) < 0.2);
+  assert.equal(formatCompactWeight(60, "g"), "60g");
+  assert.equal(formatCompactWeight(150, "ml"), "150mL");
+  assert.equal(formatCompactWeight(2, "piece"), "2 pcs");
+  assert.equal(cleanIngredientName("Chicken breast, skinless (raw)"), "Chicken breast");
+  assert.deepEqual(parseLegacyPortionLine("150 g Chicken breast (raw)"), {
+    name: "Chicken breast",
+    weightLabel: "150g",
+    massScore: 150,
+    state: "raw",
+  });
 });
