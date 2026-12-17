@@ -303,12 +303,28 @@ test("coach nutrition_plan filters Diary slots strictly to prescribed meals, map
     "Simmer in milk for 5 mins.",
   ]);
 
-  // Weekly Shopping List sums 7 days strictly in grams (7*200g = 1400g, 7*150mL = 1050g, 7*3*50g = 1050g, 7*60g = 420g)
+  // A one-day publication cannot fill earlier days in the shopping week.
   const weekly = buildWeeklyShoppingList(samplePlan, "2026-12-13");
-  assert.equal(weekly.daysCount, 7);
+  assert.equal(weekly.daysCount, 1);
   const byName = Object.fromEntries(weekly.items.map((i) => [i.name, i.quantityLabel]));
-  assert.equal(byName["Chicken breast"], "1400g");
-  assert.equal(byName["Toned Milk"], "1050g");
-  assert.equal(byName["Whole Eggs"], "1050g");
-  assert.equal(byName["Rolled Oats"], "420g");
+  assert.equal(byName["Chicken breast"], "200g");
+  assert.equal(byName["Toned Milk"], "150g");
+  assert.equal(byName["Whole Eggs"], "150g");
+  assert.equal(byName["Rolled Oats"], "60g");
+  assert.equal(resolveCoachNutritionDay(samplePlan, "2026-12-12"), null);
+  assert.equal(resolveCoachNutritionDay(samplePlan, "2026-12-14"), null);
+  assert.equal(buildWeeklyShoppingList(samplePlan, "2026-12-14").items.length, 0);
+
+  const { mealLogState, summarizeDiaryDay } = load("coach-plan");
+  const original = resolved.meals[0];
+  const second = { ...original, meal_id: "another-breakfast" };
+  assert.equal(mealLogState([entry], original), "Logged");
+  assert.equal(mealLogState([entry], second), "Planned");
+  assert.equal(mealLogState([entry], { ...original, name: "A different dish" }), "Planned");
+  const swaps = ["one", "two"].map(id => ({ ...entry, id, plannedMeal: `offplan:${second.meal_id}` }));
+  const day = summarizeDiaryDay("2026-12-13", [entry, ...swaps], { ...resolved, meals: [original, second] });
+  assert.deepEqual(day.loggedMealIDs, [original.meal_id]);
+  assert.deepEqual(day.swappedMealIDs, [second.meal_id]);
+  assert.equal(day.offplanMeals, 1);
+  assert.equal(summarizeDiaryDay(day.dayKey, [], resolved).calories, 0);
 });

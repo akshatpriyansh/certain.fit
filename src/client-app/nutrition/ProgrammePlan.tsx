@@ -64,7 +64,7 @@ function SessionEditor({ diary, changeDiary, date, close, showExamples = true }:
     <Dialog open onOpenChange={(open) => { if (!open) close(); }}>
       <DialogContent className="nt-dialog">
         <DialogTitle>Plan {formatDay(date)}</DialogTitle>
-        <DialogDescription>Set a workout, add saved meals, and leave the coach’s instructions.</DialogDescription>
+        <DialogDescription>Set a workout, add saved meals and keep a note. Edits stay on this device.</DialogDescription>
         <form className="nt-stack" onSubmit={submit}>
           <label className="nt-field">Workout
             <select value={custom ? "custom" : form.movement ?? ""} onChange={(event) => {
@@ -84,7 +84,7 @@ function SessionEditor({ diary, changeDiary, date, close, showExamples = true }:
           <label className="nt-field">Other movement
             <input maxLength={300} placeholder="e.g. 20-minute walk after lunch" value={form.movementNote ?? ""} onChange={(event) => setForm({ ...form, movementNote: event.currentTarget.value })} />
           </label>
-          <label className="nt-field">Coach directive
+          <label className="nt-field">Day note
             <textarea maxLength={500} rows={3} value={form.directive} onChange={(event) => setForm({ ...form, directive: event.currentTarget.value })} />
           </label>
           <h3 className="nt-form-heading">Meal plan</h3>
@@ -219,7 +219,7 @@ export default function ProgrammePlan({ diary, changeDiary, showExamples = true 
     <div className="nt-plan">
       <section className="nt-panel nt-stack" aria-label="Week overview">
         <div className="nt-diary-toolbar">
-          <div><h2>Training week</h2><p className="nt-muted">{formatDay(monday, { day: "numeric", month: "short" })} – {formatDay(dates[6], { day: "numeric", month: "short" })}</p></div>
+          <div><h2>Training week</h2><p className="nt-muted">{formatDay(monday, { day: "numeric", month: "short" })} – {formatDay(dates[6], { day: "numeric", month: "short" })} · On this device</p></div>
           <div className="nt-actions">
             <button className="nt-icon-button" type="button" aria-label="Previous week" onClick={() => moveWeek(-1)}><ChevronLeft size={17} aria-hidden="true" /></button>
             <button className="nt-icon-button" type="button" aria-label="Next week" onClick={() => moveWeek(1)}><ChevronRight size={17} aria-hidden="true" /></button>
@@ -256,7 +256,7 @@ export default function ProgrammePlan({ diary, changeDiary, showExamples = true 
           </div>
         )) : <p className="nt-muted">No meals planned for this day.</p>}
       </PlanDisclosure>
-      <PlanDisclosure title="Coach directive" icon={ClipboardList}>
+      <PlanDisclosure title="Day note" icon={ClipboardList}>
         {current.directive ? <p className="nt-plan-note">{current.directive}</p> : diary.plan[date] || !showExamples
           ? <p className="nt-muted">No directive for this day.</p>
           : <p className="nt-muted">{programme.directive} <strong>Example.</strong></p>}

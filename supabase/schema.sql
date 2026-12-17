@@ -60,6 +60,9 @@ CREATE TABLE IF NOT EXISTS public.app_clients (
   step_target         INTEGER NOT NULL DEFAULT 7500,
   coach_directive     TEXT,
   plan_ready          BOOLEAN NOT NULL DEFAULT false,
+  setup_completed_at  TIMESTAMPTZ,
+  review_date         DATE,
+  review_weekday      SMALLINT CHECK (review_weekday BETWEEN 0 AND 6),
   plan_json           JSONB,
   crm_client_id       INTEGER,
   created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -107,7 +110,7 @@ CREATE TABLE IF NOT EXISTS public.app_weekly_checkins (
   front_photo_path    TEXT,
   side_photo_path     TEXT,
   back_photo_path     TEXT,
-  adherence_score     INTEGER NOT NULL CHECK (adherence_score BETWEEN 1 AND 10),
+  adherence_score     INTEGER CHECK (adherence_score BETWEEN 1 AND 10),
   sleep_and_energy    TEXT,
   wins_and_obstacles  TEXT,
   metrics_snapshot    JSONB,
@@ -125,10 +128,6 @@ ALTER TABLE public.app_weekly_checkins
   ADD COLUMN IF NOT EXISTS side_photo_path TEXT,
   ADD COLUMN IF NOT EXISTS back_photo_path TEXT,
   ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
-
-CREATE UNIQUE INDEX IF NOT EXISTS ux_weekly_checkins_user_week
-  ON public.app_weekly_checkins(workos_user_id, week_start)
-  WHERE week_start IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS ix_app_weekly_checkins_user
   ON public.app_weekly_checkins(workos_user_id, created_at DESC);
@@ -189,3 +188,124 @@ ALTER TABLE public.app_weekly_checkins ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.app_client_telemetry ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.checkins ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.app_events ENABLE ROW LEVEL SECURITY;
+
+-- 10. Coaching upgrade. Run this entire section once on existing installations.
+BEGIN;
+ALTER TABLE public.app_clients
+  ADD COLUMN IF NOT EXISTS setup_completed_at TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS food_restrictions TEXT,
+  ADD COLUMN IF NOT EXISTS review_date DATE,
+  ADD COLUMN IF NOT EXISTS review_weekday SMALLINT CHECK (review_weekday BETWEEN 0 AND 6);
+ALTER TABLE public.app_weekly_checkins
+  ALTER COLUMN adherence_score DROP NOT NULL,
+  ADD COLUMN IF NOT EXISTS reflection JSONB,
+  ADD COLUMN IF NOT EXISTS reflection_id UUID;
+
+-- Preserve historical setup markers without returning them as real uploads.
+UPDATE public.app_clients c SET setup_completed_at = r.completed
+  FROM (SELECT workos_user_id, min(created_at) AS completed FROM public.app_blood_reports
+        WHERE storage_path LIKE 'crm-onboarded/%' GROUP BY workos_user_id) r
+  WHERE c.workos_user_id=r.workos_user_id AND c.setup_completed_at IS NULL;
+UPDATE public.app_blood_reports SET upload_status='setup_marker',confirmed_by_coach=false,confirmed_at=NULL
+  WHERE storage_path LIKE 'crm-onboarded/%' AND upload_status='uploaded';
+
+-- A full unique index supports PostgREST upserts. NULL legacy weeks remain distinct.
+CREATE UNIQUE INDEX IF NOT EXISTS ux_app_week_owner
+  ON public.app_weekly_checkins(workos_user_id, week_start);
+DROP INDEX IF EXISTS public.ux_weekly_checkins_user_week;
+
+CREATE TABLE IF NOT EXISTS public.app_coaching (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  workos_user_id TEXT NOT NULL REFERENCES public.app_clients(workos_user_id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('help','change','win','meal','workout','habit','weekly')),
+  activity_date DATE NOT NULL,
+  subject TEXT,
+  item_id TEXT,
+  plan_version INTEGER,
+  reason TEXT,
+  note TEXT,
+  weekly_id BIGINT UNIQUE REFERENCES public.app_weekly_checkins(id) ON DELETE CASCADE,
+  reviewed_at TIMESTAMPTZ,
+  reply TEXT,
+  replied_at TIMESTAMPTZ,
+  experiment TEXT,
+  question TEXT,
+  follow_up_date DATE,
+  choice TEXT CHECK (choice IN ('accepted','declined')),
+  choice_note TEXT,
+  choice_at TIMESTAMPTZ,
+  outcome TEXT CHECK (outcome IN ('helped','partly','not_helpful','not_tried')),
+  outcome_note TEXT,
+  outcome_at TIMESTAMPTZ,
+  decision TEXT CHECK (decision IN ('keep','adjust','retire','revisit','handled','discuss')),
+  decision_at TIMESTAMPTZ,
+  lesson TEXT,
+  lesson_shared BOOLEAN NOT NULL DEFAULT false,
+  revision INTEGER NOT NULL DEFAULT 1,
+  last_mutation UUID,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK ((kind='weekly') = (weekly_id IS NOT NULL)),
+  CHECK ((experiment IS NULL AND question IS NULL AND follow_up_date IS NULL)
+      OR (experiment IS NOT NULL AND question IS NOT NULL AND follow_up_date IS NOT NULL AND reply IS NOT NULL)),
+  CHECK (choice IS NULL OR experiment IS NOT NULL),
+  CHECK (outcome IS NULL OR choice IS NOT DISTINCT FROM 'accepted'),
+  CHECK (decision IS DISTINCT FROM 'keep' OR outcome IS NOT DISTINCT FROM 'helped'),
+  CHECK (lesson_shared = (lesson IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS ix_coaching_owner_updated ON public.app_coaching(workos_user_id,updated_at DESC);
+CREATE INDEX IF NOT EXISTS ix_coaching_updated ON public.app_coaching(updated_at DESC,id);
+ALTER TABLE public.app_coaching ENABLE ROW LEVEL SECURITY;
+
+CREATE OR REPLACE FUNCTION public.bump_coaching_revision() RETURNS trigger
+LANGUAGE plpgsql SET search_path = public AS $$
+BEGIN
+  NEW.revision := OLD.revision + 1;
+  NEW.updated_at := clock_timestamp();
+  RETURN NEW;
+END;
+$$;
+DROP TRIGGER IF EXISTS coaching_revision ON public.app_coaching;
+CREATE TRIGGER coaching_revision BEFORE UPDATE ON public.app_coaching
+  FOR EACH ROW EXECUTE FUNCTION public.bump_coaching_revision();
+
+-- Weekly answers stay on their original row. Photo-only updates never manufacture a reflection.
+CREATE OR REPLACE FUNCTION public.link_weekly_coaching() RETURNS trigger
+LANGUAGE plpgsql SET search_path = public AS $$
+BEGIN
+  IF NEW.week_start IS NULL OR (NEW.reflection IS NULL AND NEW.adherence_score IS NULL
+     AND NEW.wins_and_obstacles IS NULL AND NEW.sleep_and_energy IS NULL) THEN RETURN NEW; END IF;
+  IF TG_OP='UPDATE' AND ROW(NEW.reflection, NEW.adherence_score, NEW.wins_and_obstacles, NEW.sleep_and_energy)
+     IS NOT DISTINCT FROM ROW(OLD.reflection, OLD.adherence_score, OLD.wins_and_obstacles, OLD.sleep_and_energy)
+     THEN RETURN NEW; END IF;
+  INSERT INTO public.app_coaching(workos_user_id,kind,activity_date,weekly_id)
+    VALUES(NEW.workos_user_id,'weekly',NEW.week_start,NEW.id)
+    ON CONFLICT (weekly_id) DO UPDATE SET reviewed_at=NULL,
+      decision=CASE WHEN app_coaching.experiment IS NOT NULL THEN app_coaching.decision END,
+      decision_at=CASE WHEN app_coaching.experiment IS NOT NULL THEN app_coaching.decision_at END;
+  RETURN NEW;
+END;
+$$;
+DROP TRIGGER IF EXISTS coaching_weekly_link ON public.app_weekly_checkins;
+CREATE TRIGGER coaching_weekly_link AFTER INSERT OR UPDATE ON public.app_weekly_checkins
+  FOR EACH ROW EXECUTE FUNCTION public.link_weekly_coaching();
+INSERT INTO public.app_coaching(workos_user_id,kind,activity_date,weekly_id,created_at,updated_at)
+  SELECT workos_user_id,'weekly',week_start,id,created_at,updated_at
+  FROM public.app_weekly_checkins WHERE week_start IS NOT NULL
+    AND (reflection IS NOT NULL OR sleep_and_energy IS NOT NULL OR wins_and_obstacles IS NOT NULL
+         OR adherence_score IS NOT NULL)
+  ON CONFLICT (weekly_id) DO NOTHING;
+
+CREATE OR REPLACE VIEW public.app_coach_inbox WITH (security_invoker=true) AS
+  SELECT c.id,c.workos_user_id,c.kind,c.activity_date,c.subject,c.item_id,c.plan_version,
+         c.reason,c.note,c.weekly_id,c.reviewed_at,c.reply,c.replied_at,c.experiment,c.question,
+         c.follow_up_date,c.choice,c.choice_note,c.choice_at,c.outcome,c.outcome_note,c.outcome_at,
+         c.decision,c.decision_at,c.revision,c.created_at,c.updated_at,
+         CASE WHEN c.lesson_shared THEN c.lesson END AS shared_lesson,
+         w.reflection,w.adherence_score,w.wins_and_obstacles,w.sleep_and_energy,w.metrics_snapshot
+    FROM public.app_coaching c LEFT JOIN public.app_weekly_checkins w
+      ON w.id=c.weekly_id AND w.workos_user_id=c.workos_user_id;
+REVOKE ALL ON public.app_coach_inbox FROM anon, authenticated;
+GRANT SELECT ON public.app_coach_inbox TO service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.app_coaching TO service_role;
+COMMIT;

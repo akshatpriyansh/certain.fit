@@ -1,0 +1,189 @@
+import assert from "node:assert/strict";
+import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
+import test from "node:test";
+import { coachingRequest } from "../lib/coaching.js";
+import mobile from "../api/mobile/index.js";
+import deleteAccount from "../api/account/delete.js";
+
+const owner = "user_Fixture";
+const request = (rest, data) => coachingRequest(rest, owner, "POST", { mutation_id: randomUUID(), ...data });
+
+function fixture(t, database) {
+  const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const encode = obj => Buffer.from(JSON.stringify(obj)).toString("base64url");
+  const content = `${encode({ alg: "RS256" })}.${encode({ sub: owner, exp: Math.floor(Date.now() / 1000) + 120 })}`;
+  const authorization = `Bearer ${content}.${sign("RSA-SHA256", Buffer.from(content), privateKey).toString("base64url")}`;
+  const env = { SUPABASE_URL: "https://database.invalid", SUPABASE_SERVICE_ROLE_KEY: "fixture",
+    WORKOS_CLIENT_ID: "client_fixture10000", WORKOS_API_KEY: "fixture" };
+  for (const [key, value] of Object.entries(env)) {
+    const old = process.env[key];
+    process.env[key] = value;
+    t.after(() => { if (old === undefined) delete process.env[key]; else process.env[key] = old; });
+  }
+  t.mock.method(globalThis, "fetch", async (url, init = {}) => {
+    if (url.startsWith("https://api.workos.com/sso/jwks/")) {
+      return Response.json({ keys: [publicKey.export({ format: "jwk" })] });
+    }
+    const result = database(new URL(url), init.method || "GET", init.body && JSON.parse(init.body));
+    return result instanceof Response ? result : Response.json(result);
+  });
+  return async (route, body) => {
+    const res = {
+      setHeader() {},
+      status(code) { this.code = code; return this; },
+      json(data) { return { status: this.code, data }; },
+    };
+    const handler = route === "delete" ? deleteAccount : mobile;
+    return handler({ url: `/api/mobile/${route}`, method: body ? "POST" : "GET", body,
+      headers: { authorization, "x-user-tier": "paid" } }, res);
+  };
+}
+
+test("the hosted router checks the account tier and keeps setup, targets and labs independent", async t => {
+  const client = { workos_user_id: owner, tier: "free", setup_completed_at: "2026-12-07", plan_ready: true,
+    plan_json: { version: 1, title: "Coaching plan", macro_targets: { calories: 2100, protein_g: 130 } } };
+  const call = fixture(t, (url, method) => {
+    assert.equal(method, "GET");
+    assert.equal(url.searchParams.get("workos_user_id"), `eq.${owner}`);
+    if (url.pathname.endsWith("/app_clients")) return [client];
+    if (url.pathname.endsWith("/app_blood_reports")) return [{ storage_path: "crm-onboarded/old", confirmed_by_coach: true }];
+    return [];
+  });
+  assert.equal((await call("coaching")).status, 403);
+  client.tier = "paid";
+  assert.equal((await call("coaching")).status, 200);
+  const { data } = await call("onboarding");
+  assert.equal(data.coaching_version, 1);
+  assert.equal(data.checklist.blood_report_status, "none");
+  assert.equal(data.checklist.plan_ready, false);
+  assert.equal(data.plan, null);
+  assert.equal(data.targets.calories, 2100);
+  assert.equal((await call("onboarding/macro-targets", { calorie_target: 1700, protein_target: 90 })).status, 403);
+  client.plan_json.habits = [{ id: 1, name: "Walk" }];
+  assert.equal((await call("onboarding")).data.checklist.plan_ready, true);
+});
+
+test("weekly text and photo-only edits cannot erase each other or claim an unconfirmed save", async t => {
+  const weekly = { id: 4, week_start: "2026-12-07", uploaded_date: "2026-12-10", updated_at: "2026-12-10T12:00:00Z",
+    reflection: { confidence: "ready" }, adherence_score: 6, wins_and_obstacles: "Prep", metrics_snapshot: { sleep: 7 } };
+  const writes = [];
+  const call = fixture(t, (url, method, body) => {
+    if (url.pathname.endsWith("/app_clients")) return [{ workos_user_id: owner, tier: "paid" }];
+    if (url.pathname.endsWith("/app_weekly_checkins")) {
+      if (method === "GET") return [weekly];
+      writes.push(body);
+      return url.searchParams.get("updated_at") === `eq.${weekly.updated_at}` ? [{ ...weekly, ...body }] : [];
+    }
+    return [];
+  });
+  const { data } = await call("checkins", { week_start: weekly.week_start, sleep_and_energy: "Rested" });
+  assert.equal(data.weekly_checkin.adherence_score, 6);
+  assert.equal(data.weekly_checkin.reflection.confidence, "ready");
+  assert.equal(data.weekly_checkin.wins_and_obstacles, "Prep");
+  assert.equal(data.weekly_checkin.metrics_snapshot.sleep, 7);
+  assert.ok(!("adherence_score" in writes[0]) && !("front_photo_path" in writes[0]));
+  const conflict = await call("checkins", { week_start: weekly.week_start, previous_updated_at: "2026-12-09",
+    wins_and_obstacles: "Older response" });
+  assert.equal(conflict.status, 409);
+  assert.ok(!conflict.data.saved);
+});
+
+test("account deletion cleans standalone photos and stops before identity deletion if storage fails", async t => {
+  const calls = [];
+  let failed = true;
+  let photo = true;
+  const call = fixture(t, (url, method, body) => {
+    calls.push([method, url.pathname]);
+    if (url.pathname.includes("/list/checkin-photos")) return photo ? [{ name: "photo.jpg" }] : [];
+    if (url.pathname.endsWith("/object/checkin-photos")) {
+      assert.match(body.prefixes[0], /^[a-f0-9]{16}\/photo\.jpg$/);
+      if (failed) return new Response("", { status: 503 });
+      photo = false;
+    }
+    if (url.pathname.startsWith("/rest/v1/")) assert.equal(url.searchParams.get("workos_user_id"), `eq.${owner}`);
+    return [];
+  });
+  assert.equal((await call("delete", {})).status, 502);
+  assert.ok(!calls.some(([, path]) => path.includes("user_management")));
+  failed = false;
+  assert.equal((await call("delete", {})).data.cloudDeleted, true);
+  assert.deepEqual(calls.slice(-2), [["DELETE", "/rest/v1/app_clients"], ["DELETE", `/user_management/users/${owner}`]]);
+});
+
+test("member update retries have one identity and return only the client projection", async () => {
+  let stored;
+  const rest = async (path, options) => {
+    if (options?.method === "POST") {
+      assert.equal(options.body.workos_user_id, owner);
+      assert.match(options.headers.Prefer, /ignore-duplicates/);
+      if (stored) return [];
+      stored = { ...options.body, revision: 1, updated_at: "2026-12-07", decision: "discuss", lesson: "not shared" };
+    } else {
+      assert.match(path, /workos_user_id=eq.user_Fixture/);
+    }
+    return [stored];
+  };
+  const update = { action: "create", kind: "help", note: "Busy week", activity_date: "2026-12-07",
+    id: randomUUID(), mutation_id: randomUUID(), workos_user_id: "user_Another" };
+  const first = await request(rest, update);
+  assert.deepEqual(await request(rest, update), first);
+  assert.deepEqual((await coachingRequest(rest, owner, "GET")).items, [first.item]);
+  assert.equal(first.item.lesson, null);
+  assert.equal(first.item.closed, false);
+  for (const name of ["decision", "workos_user_id", "last_mutation"]) assert.ok(!(name in first.item));
+  await assert.rejects(request(rest, { ...update, note: "different" }), { status: 409 });
+  await assert.rejects(request(rest, { ...update, note: "x".repeat(1501) }), { status: 400 });
+  await assert.rejects(request(rest, { ...update, kind: "meal" }), { status: 400 });
+});
+
+test("parallel decisions use the same revision once; a journal requires outcome and consent", async () => {
+  const id = randomUUID();
+  let row = { id, workos_user_id: owner, revision: 2, experiment: "Try earlier lunch" };
+  const rest = async (path, options) => {
+    assert.ok(path.includes(`workos_user_id=eq.${owner}&id=eq.${id}`));
+    if (options?.method === "PATCH") {
+      if (!path.includes(`&revision=eq.${row.revision}`)) return [];
+      row = { ...row, ...options.body, revision: row.revision + 1 };
+    }
+    return [{ ...row }];
+  };
+  await assert.rejects(request(rest, { action: "outcome", id, outcome: "helped", revision: 2 }), { status: 409 });
+  const choice = { action: "choice", id, revision: 2, choice: "accepted", mutation_id: randomUUID() };
+  const results = await Promise.allSettled([request(rest, choice), request(rest, { ...choice, mutation_id: randomUUID(), choice: "declined" })]);
+  assert.equal(results[0].value.item.choice, "accepted");
+  assert.equal(results[1].reason.status, 409);
+  assert.equal((await request(rest, choice)).item.revision, 3);
+  await assert.rejects(request(rest, { id, revision: 3, action: "journal", share: true, lesson: "early" }), { status: 400 });
+  await request(rest, { id, revision: 3, action: "outcome", outcome: "partly" });
+  await request(rest, { id, revision: 4, action: "journal", share: true, lesson: "More time helped" });
+  assert.equal(row.lesson_shared, true);
+  await request(rest, { id, revision: 5, action: "journal", share: false, lesson: "private" });
+  assert.equal(row.lesson, null);
+  assert.equal(row.lesson_shared, false);
+});
+
+test("a scoreless reflection edits its own fields without rewriting a photo or a concurrent answer", async () => {
+  let row;
+  const rest = async (path, options) => {
+    if (options?.method === "POST") {
+      assert.match(path, /on_conflict=workos_user_id,week_start/);
+      assert.equal(options.body.adherence_score, undefined);
+      row = { id: 1, ...options.body };
+    } else if (options?.method === "PATCH") {
+      assert.ok(path.includes(`reflection_id=eq.${row.reflection_id}`));
+      assert.deepEqual(Object.keys(options.body).sort(), ["reflection", "reflection_id", "updated_at"]);
+      row = { ...row, ...options.body };
+    }
+    return row ? [row] : [];
+  };
+  const data = { action: "reflect", week_start: "2026-12-07", activity_date: "2026-12-09", worked: "Prep", mutation_id: randomUUID() };
+  await request(rest, data);
+  row.front_photo_path = "existing";
+  assert.equal((await request(rest, data)).saved, true);
+  await request(rest, { ...data, previous_id: data.mutation_id, mutation_id: randomUUID(), worked: "Walk" });
+  assert.equal(row.front_photo_path, "existing");
+  assert.equal(row.reflection.worked, "Walk");
+  await assert.rejects(request(rest, data), { status: 409 });
+  await assert.rejects(request(rest, { ...data, worked: "" }), { status: 400 });
+  await assert.rejects(request(rest, { ...data, week_start: "2026-02-30" }), { status: 400 });
+});

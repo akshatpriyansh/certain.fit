@@ -1,4 +1,4 @@
-import { isDayKey, mealSlots, youtubeVideoId, type DiaryEntry, type MealSlot, type Nutrients } from "./model";
+import { daysFrom, isDayKey, mealSlots, youtubeVideoId, type DiaryEntry, type MealSlot, type Nutrients } from "./model";
 
 export type CoachMealLink = {
   label: string;
@@ -77,6 +77,8 @@ export type CoachScheduledDay = {
 export type CoachNutritionEnvelope = {
   planTitle: string;
   startDate: string;
+  endDate: string;
+  repeats: boolean;
   mealsText?: string | null;
   notesText?: string | null;
   templateCount: number;
@@ -217,9 +219,8 @@ export function parseCoachNutritionPlan(rawInput: unknown): CoachNutritionEnvelo
     : null;
 
   if (npObj && Array.isArray(npObj.days) && npObj.days.length > 0) {
-    const startDate = typeof npObj.start_date === "string" && isDayKey(npObj.start_date)
-      ? npObj.start_date
-      : String((npObj.days[0] as Record<string, unknown>)?.date || "2026-01-01");
+    const startDate = String(npObj.start_date ?? (npObj.days[0] as Record<string, unknown>)?.date ?? "");
+    if (!isDayKey(startDate)) return null;
     const planTitle = String(npObj.plan_title || root.title || "Coach Meal Plan").trim();
     const rawTemplates = Array.isArray(npObj.template_days) ? npObj.template_days : [];
     const templateDays = rawTemplates
@@ -282,8 +283,12 @@ export function parseCoachNutritionPlan(rawInput: unknown): CoachNutritionEnvelo
       .filter((d): d is CoachScheduledDay => Boolean(d));
 
     if (days.length > 0) {
-      return { planTitle, startDate, mealsText, notesText, templateCount, templateDays, days };
+      const endDate = String(npObj.end_date ?? days.map(d => d.date).sort().at(-1));
+      if (!isDayKey(endDate) || endDate < startDate) return null;
+      return { planTitle, startDate, endDate, repeats: npObj.repeats_for_month === true,
+        mealsText, notesText, templateCount, templateDays, days };
     }
+    return null;
   }
 
   // Legacy dietDays / diet_days fallback
@@ -293,9 +298,8 @@ export function parseCoachNutritionPlan(rawInput: unknown): CoachNutritionEnvelo
       ? root.diet_days
       : [];
   if (legacyDaysRaw.length > 0) {
-    const startDate = typeof (root.planDate ?? root.plan_date) === "string" && isDayKey(String(root.planDate ?? root.plan_date))
-      ? String(root.planDate ?? root.plan_date)
-      : "2026-01-01";
+    const startDate = String(root.planDate ?? root.plan_date ?? "");
+    if (!isDayKey(startDate)) return null;
     const templateDays = legacyDaysRaw
       .map((ld, idx) => {
         if (!ld || typeof ld !== "object") return null;
@@ -323,6 +327,8 @@ export function parseCoachNutritionPlan(rawInput: unknown): CoachNutritionEnvelo
       return {
         planTitle: String(root.title || "Coach Meal Plan"),
         startDate,
+        endDate: daysFrom(startDate, templateDays.length - 1),
+        repeats: false,
         mealsText,
         notesText,
         templateCount: templateDays.length,
@@ -347,10 +353,11 @@ export function resolveCoachNutritionDay(
   envelope: CoachNutritionEnvelope | null,
   targetDayKey: string,
 ): CoachScheduledDay | null {
-  if (!envelope || !isDayKey(targetDayKey)) return null;
+  if (!envelope || !isDayKey(targetDayKey) || targetDayKey < envelope.startDate || targetDayKey > envelope.endDate) return null;
 
   const exact = envelope.days.find((d) => d.date === targetDayKey);
   if (exact) return exact;
+  if (envelope.days.length && !envelope.repeats) return null;
 
   const diff = dayDiffUTC(envelope.startDate, targetDayKey);
   const dt = new Date(`${targetDayKey}T12:00:00`);
@@ -359,7 +366,7 @@ export function resolveCoachNutritionDay(
 
   if (envelope.templateDays.length > 0) {
     const count = envelope.templateDays.length;
-    const idx = ((diff % count) + count) % count;
+    const idx = diff % count;
     const tmpl = envelope.templateDays[idx];
     return {
       date: targetDayKey,
@@ -369,30 +376,9 @@ export function resolveCoachNutritionDay(
       template_index: tmpl.template_index,
       template_name: tmpl.name,
       template_count: count,
-      is_repeated: true,
+      is_repeated: diff >= count,
       totals: tmpl.totals,
       meals: tmpl.meals.map((m, mIdx) => ({
-        ...m,
-        meal_id: `${targetDayKey}-${m.slot.toLowerCase()}-${mIdx}`,
-      })),
-    };
-  }
-
-  if (envelope.days.length > 0) {
-    const count = envelope.days.length;
-    const idx = ((diff % count) + count) % count;
-    const src = envelope.days[idx];
-    return {
-      date: targetDayKey,
-      day_index: diff,
-      weekday,
-      label,
-      template_index: idx,
-      template_name: src.template_name ?? null,
-      template_count: envelope.templateCount,
-      is_repeated: true,
-      totals: src.totals,
-      meals: src.meals.map((m, mIdx) => ({
         ...m,
         meal_id: `${targetDayKey}-${m.slot.toLowerCase()}-${mIdx}`,
       })),
@@ -472,6 +458,33 @@ export function makeCoachMealDiaryEntry(meal: CoachPlanMeal): DiaryEntry {
     nutrients: coachMealToNutrients(meal),
     ...(firstYt ? { videoId: firstYt } : {}),
     plannedMeal: meal.meal_id.slice(0, 70),
+  };
+}
+
+export function matchesPlannedMeal(entry: DiaryEntry, meal: CoachPlanMeal) {
+  if (entry.plannedMeal !== meal.meal_id && entry.id !== `coach-${meal.meal_id}`) return false;
+  // Older publications used only date, slot and index. Check the saved food, not just the slot.
+  const expected = coachMealToNutrients(meal);
+  return entry.slot === meal.slot && entry.name === meal.name.slice(0, 200).trim() &&
+    (["calories", "protein", "carbs", "fat"] as const).every(k => entry.nutrients[k] === expected[k]);
+}
+
+export function mealLogState(entries: DiaryEntry[], meal: CoachPlanMeal) {
+  if (entries.some(entry => matchesPlannedMeal(entry, meal))) return "Logged";
+  if (entries.some(entry => entry.plannedMeal === `offplan:${meal.meal_id}`)) return "Swapped";
+  return "Planned";
+}
+
+export function summarizeDiaryDay(dayKey: string, entries: DiaryEntry[], scheduled: CoachScheduledDay | null) {
+  const meals = scheduled?.meals ?? [];
+  const loggedMealIDs = meals.filter(meal => mealLogState(entries, meal) === "Logged").map(meal => meal.meal_id);
+  const swappedMealIDs = [...new Set(entries.flatMap(entry =>
+    entry.plannedMeal?.startsWith("offplan:") ? [entry.plannedMeal.slice(8)] : []))];
+  return {
+    dayKey, entriesCount: entries.length,
+    calories: Math.round(entries.reduce((sum, e) => sum + e.nutrients.calories, 0)),
+    protein: Math.round(entries.reduce((sum, e) => sum + (e.nutrients.protein ?? 0), 0)),
+    offplanMeals: swappedMealIDs.length, loggedMealIDs, swappedMealIDs,
   };
 }
 
@@ -853,7 +866,7 @@ export function parseRecipeSteps(rawInstructions?: string | null): string[] {
   if (!rawInstructions) return [];
   const lines = rawInstructions
     .split(/\r?\n+/)
-    .map((l) => l.trim().replace(/^(?:step\s*\d+[:.)\-]?|\d+[.)\-]|•|\-|\*)\s*/i, "").trim())
+    .map((l) => l.trim().replace(/^(?:step\s*\d+[:.)-]?|\d+[.)-]|•|-|\*)\s*/i, "").trim())
     .filter((l) => l.length >= 4);
   return lines;
 }

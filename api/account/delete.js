@@ -84,6 +84,35 @@ async function verifyWorkOSAccessToken(token, clientId) {
   return payload;
 }
 
+async function deleteAccountData(url, key, owner) {
+  const headers = { apikey: key, Authorization: `Bearer ${key}`, "Content-Type": "application/json" };
+  const request = async (path, method, body) => {
+    const response = await fetch(`${url}/${path}`, { method, headers, body: JSON.stringify(body) });
+    if (!response.ok) throw new Error("Could not remove account data.");
+    return response;
+  };
+  // Both weekly and standalone uploads (including replaced photos) live under these flat prefixes.
+  const photoOwner = crypto.createHash("sha256").update(owner).digest("hex").slice(0, 16);
+  for (const [bucket, prefix] of [["blood-reports", owner], ["checkin-photos", photoOwner]]) {
+    let last;
+    for (;;) {
+      const response = await request(`storage/v1/object/list/${bucket}`, "POST", { prefix: `${prefix}/`, limit: 100 });
+      const files = await response.json();
+      if (!Array.isArray(files)) throw new Error("Could not list account files.");
+      if (files.length === 0) break;
+      if (files[0].name === last || files.some(file => !file.name || file.name.includes("/") || file.name.includes(".."))) {
+        throw new Error("Could not confirm file deletion.");
+      }
+      last = files[0].name;
+      await request(`storage/v1/object/${bucket}`, "DELETE", { prefixes: files.map(file => `${prefix}/${file.name}`) });
+    }
+  }
+  const filter = `workos_user_id=eq.${encodeURIComponent(owner)}`;
+  await request(`rest/v1/app_consultation_leads?${filter}`, "DELETE");
+  // Deletes the member's weekly answers, coaching, events, reports, measurements and telemetry by FK.
+  await request(`rest/v1/app_clients?${filter}`, "DELETE");
+}
+
 export default async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store");
 
@@ -124,51 +153,19 @@ export default async function handler(req, res) {
   // Cascade-delete any uploaded Blood Report PDFs & client rows in Supabase (DPDP & Apple 5.1.1(v))
   const sbUrl = (process.env.SUPABASE_URL || "").trim().replace(/\/+$/, "");
   const sbKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
-  if (sbUrl && sbKey) {
-    try {
-      const repResp = await fetch(
-        `${sbUrl}/rest/v1/app_blood_reports?workos_user_id=eq.${encodeURIComponent(claims.sub)}&select=storage_path`,
-        { headers: { apikey: sbKey, Authorization: `Bearer ${sbKey}`, Accept: "application/json" } }
-      );
-      if (repResp.ok) {
-        const reports = await repResp.json();
-        for (const r of reports || []) {
-          if (r.storage_path) {
-            await fetch(`${sbUrl}/storage/v1/object/blood-reports/${r.storage_path}`, {
-              method: "DELETE",
-              headers: { apikey: sbKey, Authorization: `Bearer ${sbKey}` },
-            });
-          }
-        }
-      }
-      const chkResp = await fetch(
-        `${sbUrl}/rest/v1/app_weekly_checkins?workos_user_id=eq.${encodeURIComponent(claims.sub)}&select=front_photo_path,side_photo_path,back_photo_path`,
-        { headers: { apikey: sbKey, Authorization: `Bearer ${sbKey}`, Accept: "application/json" } }
-      );
-      if (chkResp.ok) {
-        const chkRows = await chkResp.json();
-        for (const c of chkRows || []) {
-          for (const p of [c.front_photo_path, c.side_photo_path, c.back_photo_path]) {
-            if (p) {
-              await fetch(`${sbUrl}/storage/v1/object/checkin-photos/${p}`, {
-                method: "DELETE",
-                headers: { apikey: sbKey, Authorization: `Bearer ${sbKey}` },
-              });
-            }
-          }
-        }
-      }
-      await fetch(
-        `${sbUrl}/rest/v1/app_clients?workos_user_id=eq.${encodeURIComponent(claims.sub)}`,
-        { method: "DELETE", headers: { apikey: sbKey, Authorization: `Bearer ${sbKey}` } }
-      );
-    } catch {
-      // Proceed to WorkOS user deletion even if optional storage cleanup fails
-    }
+  const apiKey = (process.env.WORKOS_API_KEY || "").trim();
+  if (!sbUrl || !sbKey) return res.status(503).json({ error: "Account deletion is unavailable." });
+  try {
+    await deleteAccountData(sbUrl, sbKey, claims.sub);
+  } catch {
+    return res.status(502).json({ error: "Could not confirm account data deletion. Please try again." });
   }
 
-  const apiKey = (process.env.WORKOS_API_KEY || "").trim();
-  if (apiKey) {
+  if (!apiKey) {
+    return res.status(200).json({ deleted: true, cloudDeleted: false });
+  }
+
+  try {
     const deleteResp = await fetch(
       `https://api.workos.com/user_management/users/${encodeURIComponent(claims.sub)}`,
       {
@@ -183,7 +180,7 @@ export default async function handler(req, res) {
       return res.status(502).json({ error: "Could not complete cloud account deletion. Please try again." });
     }
     return res.status(200).json({ deleted: true, cloudDeleted: true });
+  } catch {
+    return res.status(502).json({ error: "Could not confirm cloud account deletion. Please try again." });
   }
-
-  return res.status(200).json({ deleted: true, cloudDeleted: false });
 }

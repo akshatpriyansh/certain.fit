@@ -1,7 +1,9 @@
 import crypto from "node:crypto";
+import { coachingRequest, day } from "../../lib/coaching.js";
 
 const MAX_REPORT_BYTES = 25 * 1024 * 1024;
 const ALLOWED_MIME_TYPES = new Set(["application/pdf", "image/png", "image/jpeg"]);
+const DIETARY_PATTERNS = new Set(["Non-Vegetarian", "Eggetarian", "Vegetarian", "Vegan", "Jain / Custom"]);
 
 function base64UrlToBuffer(input) {
   let b64 = input.replace(/-/g, "+").replace(/_/g, "/");
@@ -18,7 +20,7 @@ async function verifyWorkOSAccessToken(req) {
   }
 
   const clientId = String(
-    req.headers["x-workos-client-id"] || process.env.WORKOS_CLIENT_ID || "client_01M95JJE2WP29YP24QYQNJEPY2"
+    process.env.WORKOS_CLIENT_ID || "client_01M95JJE2WP29YP24QYQNJEPY2"
   ).trim();
   if (!/^client_[A-Za-z0-9]{10,48}$/.test(clientId)) {
     throw Object.assign(new Error("Invalid WorkOS client_id."), { status: 400 });
@@ -69,12 +71,12 @@ async function verifyWorkOSAccessToken(req) {
   }
 
   const jwtTier = String(
-    payload?.metadata?.tier || payload?.["urn:certain:tier"] || req.headers["x-user-tier"] || "free"
+    payload?.metadata?.tier || payload?.["urn:certain:tier"] || "free"
   ).toLowerCase();
 
   return {
     workosUserId: payload.sub,
-    email: String(payload.email || req.headers["x-user-email"] || "").trim().toLowerCase() || null,
+    email: String(payload.email || "").trim().toLowerCase() || null,
     name: String(payload.name || req.headers["x-user-name"] || "Certain Member").trim().slice(0, 120),
     tier: ["paid", "premium", "coached"].includes(jwtTier) ? "paid" : "free",
   };
@@ -110,23 +112,10 @@ async function ensureClientRow(sb, identity) {
   const uid = encodeURIComponent(identity.workosUserId);
   const existing = await sbRest(sb, `app_clients?workos_user_id=eq.${uid}&limit=1`);
   if (Array.isArray(existing) && existing.length > 0) {
-    const row = existing[0];
-    if (identity.tier === "paid" && row.tier !== "paid") {
-      const updated = await sbRest(
-        sb,
-        `app_clients?workos_user_id=eq.${uid}`,
-        {
-          method: "PATCH",
-          body: { tier: "paid", updated_at: new Date().toISOString() },
-          headers: { Prefer: "return=representation" },
-        }
-      );
-      return updated?.[0] || row;
-    }
-    return row;
+    return existing[0];
   }
 
-  const inserted = await sbRest(sb, "app_clients", {
+  const inserted = await sbRest(sb, "app_clients?on_conflict=workos_user_id", {
     method: "POST",
     body: {
       workos_user_id: identity.workosUserId,
@@ -134,9 +123,11 @@ async function ensureClientRow(sb, identity) {
       name: identity.name || "Certain Member",
       tier: identity.tier,
     },
-    headers: { Prefer: "return=representation,resolution=merge-duplicates" },
+    headers: { Prefer: "return=representation,resolution=ignore-duplicates" },
   });
-  return inserted?.[0];
+  const client = inserted?.[0] ?? (await sbRest(sb, `app_clients?workos_user_id=eq.${uid}&limit=1`))?.[0];
+  if (!client) throw Object.assign(new Error("Could not confirm the app account."), { status: 502 });
+  return client;
 }
 
 function toFiniteNumberOrNull(val) {
@@ -186,60 +177,109 @@ async function signStorageReadUrls(sb, bucket, paths, expiresIn = 3600) {
 
 async function buildOnboardingState(sb, clientRow) {
   const uid = encodeURIComponent(clientRow.workos_user_id);
-  const reports =
+  const reports = (
     (await sbRest(
       sb,
       `app_blood_reports?workos_user_id=eq.${uid}&upload_status=eq.uploaded&order=created_at.desc`
-    )) || [];
+    )) || []).filter(r => !r.storage_path?.startsWith("crm-onboarded/"));
 
-  let dailyCheckins = [];
-  try {
-    dailyCheckins =
-      (await sbRest(
-        sb,
-        `checkins?workos_user_id=eq.${uid}&order=checkin_date.desc&limit=90`
-      )) || [];
-  } catch {
-    dailyCheckins = [];
+  const [dailyCheckins, weeklyCheckins, photoEvents] = await Promise.all([
+    sbRest(sb, `checkins?workos_user_id=eq.${uid}&order=checkin_date.desc&limit=90`),
+    sbRest(sb, `app_weekly_checkins?workos_user_id=eq.${uid}&order=week_start.desc.nullslast,created_at.desc&limit=52`),
+    sbRest(sb, `app_events?workos_user_id=eq.${uid}&event_name=in.(progress_photo.added,progress_photo.deleted)&select=event_uuid,event_name,entity_id,payload,client_ts&order=id.desc&limit=250`),
+  ]);
+  const photoPaths = weeklyCheckins.flatMap(w => [w.front_photo_path, w.side_photo_path, w.back_photo_path]);
+  for (const ev of photoEvents) {
+    if (ev.event_name === "progress_photo.added") photoPaths.push(ev.payload?.storage_path || ev.entity_id);
   }
+  const signedPhotoUrls = await signStorageReadUrls(sb, "checkin-photos", photoPaths, 3600);
 
-  let weeklyCheckins = [];
-  let signedPhotoUrls = {};
-  try {
-    weeklyCheckins =
-      (await sbRest(
-        sb,
-        `app_weekly_checkins?workos_user_id=eq.${uid}&order=created_at.desc&limit=52`
-      )) || [];
-    const photoPaths = [];
-    for (const w of weeklyCheckins) {
-      if (w.front_photo_path) photoPaths.push(w.front_photo_path);
-      if (w.side_photo_path) photoPaths.push(w.side_photo_path);
-      if (w.back_photo_path) photoPaths.push(w.back_photo_path);
+  const deletedPhotoPaths = new Set();
+  for (const ev of photoEvents) {
+    if (ev?.event_name === "progress_photo.deleted") {
+      const sp = ev?.entity_id || ev?.payload?.storage_path;
+      if (sp) deletedPhotoPaths.add(String(sp));
     }
-    signedPhotoUrls = await signStorageReadUrls(sb, "checkin-photos", photoPaths, 3600);
-  } catch {
-    weeklyCheckins = [];
   }
 
-  const anyConfirmed = reports.some((r) => r.confirmed_by_coach === true);
+  const seenPhotoPaths = new Set();
+  const progressPhotos = [];
+  for (const ev of photoEvents) {
+    if (ev?.event_name !== "progress_photo.added") continue;
+    const p = ev?.payload && typeof ev.payload === "object" ? ev.payload : {};
+    const sp = String(p.storage_path || ev?.entity_id || "").trim();
+    const rawPose = String(p.pose || "").trim();
+    const pose = rawPose.charAt(0).toUpperCase() + rawPose.slice(1).toLowerCase();
+    if (!sp || deletedPhotoPaths.has(sp) || seenPhotoPaths.has(sp)) continue;
+    if (!["Front", "Side", "Back"].includes(pose)) continue;
+    seenPhotoPaths.add(sp);
+    const capDate = String(p.captured_date || ev?.client_ts || "").slice(0, 10);
+    progressPhotos.push({
+      photo_uuid: ev.event_uuid || sp,
+      pose,
+      captured_date: capDate,
+      week_start: p.week_start || (capDate.length === 10 ? mondayIsoForDate(capDate) : null),
+      weight_kg: toFiniteNumberOrNull(p.weight_kg),
+      note: p.note ? String(p.note).slice(0, 500) : null,
+      storage_path: sp,
+      photo_url: signedPhotoUrls[sp] || null,
+      source: p.source || "whatsapp",
+    });
+  }
+
+  for (const w of [...weeklyCheckins].reverse()) {
+    const createdDay = String(w.created_at || "").slice(0, 10);
+    const capDate = String(w.uploaded_date || w.week_start || createdDay).slice(0, 10);
+    const wkStart = String(w.week_start || mondayIsoForDate(capDate)).slice(0, 10);
+    for (const [pose, spRaw] of [
+      ["Front", w.front_photo_path],
+      ["Side", w.side_photo_path],
+      ["Back", w.back_photo_path],
+    ]) {
+      const sp = String(spRaw || "").trim();
+      if (!sp || deletedPhotoPaths.has(sp) || seenPhotoPaths.has(sp)) continue;
+      seenPhotoPaths.add(sp);
+      progressPhotos.push({
+        photo_uuid: sp,
+        pose,
+        captured_date: capDate,
+        week_start: wkStart,
+        weight_kg: toFiniteNumberOrNull(w.weight_kg),
+        note: w.wins_and_obstacles ? String(w.wins_and_obstacles).slice(0, 500) : null,
+        storage_path: sp,
+        photo_url: signedPhotoUrls[sp] || null,
+        source: "weekly_checkin",
+      });
+    }
+  }
+  progressPhotos.sort((a, b) => String(a.captured_date).localeCompare(String(b.captured_date)));
+
   let bloodStatus = "none";
-  if (anyConfirmed) bloodStatus = "confirmed";
-  else if (reports.length > 0) bloodStatus = "uploaded_pending_review";
+  if (reports.some(r => !r.confirmed_by_coach)) bloodStatus = "uploaded_pending_review";
+  else if (reports.length > 0) bloodStatus = "confirmed";
   else if (clientRow.blood_report_deferred) bloodStatus = "deferred";
 
   const planObj = clientRow.plan_json || null;
-  const coachPlanOnly = planObj && typeof planObj.title === "string" ? planObj : null;
+  const coachPlanOnly = planObj?.version && planObj.title && (
+    planObj.nutrition_plan?.days?.length || planObj.workouts?.length || planObj.habits?.length ||
+    planObj.diet_days?.length || planObj.meals_text || planObj.movement_text || planObj.notes_text
+  ) ? planObj : null;
   const macroTargetsObj = planObj?.macro_targets || null;
   const targetWeightKg =
     toFiniteNumberOrNull(clientRow.target_weight_kg) ??
     toFiniteNumberOrNull(planObj?.target_weight_kg);
   const startWeightKg = toFiniteNumberOrNull(clientRow.start_weight_kg);
+  const pattern = DIETARY_PATTERNS.has(clientRow.dietary_preference) ? clientRow.dietary_preference : null;
+  const restrictions = [pattern ? null : clientRow.dietary_preference, clientRow.food_restrictions].filter(Boolean);
 
   return {
     configured: true,
     updated_at: clientRow.updated_at || null,
     tier: clientRow.tier || "free",
+    setup_completed_at: clientRow.setup_completed_at || null,
+    review_date: clientRow.review_date || null,
+    review_weekday: clientRow.review_weekday ?? null,
+    coaching_version: Object.hasOwn(clientRow, "setup_completed_at") ? 1 : 0,
     coach_directive: clientRow.coach_directive || null,
     macro_targets: macroTargetsObj,
     targets: {
@@ -267,14 +307,15 @@ async function buildOnboardingState(sb, clientRow) {
       height_in: clientRow.height_in ?? null,
       baseline_age_years: clientRow.baseline_age_years ?? null,
       primary_goal: clientRow.primary_goal || null,
-      dietary_preference: clientRow.dietary_preference || null,
+      dietary_preference: pattern,
+      food_restrictions: [...new Set(restrictions)].join("\n") || null,
       eating_context: clientRow.eating_context || null,
       medical_notes: clientRow.medical_notes || null,
     },
     checklist: {
       baseline_completed: Boolean(clientRow.baseline_completed),
       blood_report_status: bloodStatus,
-      plan_ready: Boolean(clientRow.plan_ready || coachPlanOnly),
+      plan_ready: Boolean(coachPlanOnly?.version),
     },
     reports: reports.map((r) => ({
       id: r.id,
@@ -300,7 +341,11 @@ async function buildOnboardingState(sb, clientRow) {
         week_start: weekStart,
         uploaded_date: uploadedDate,
         weight_kg: toFiniteNumberOrNull(w.weight_kg),
-        adherence_score: w.adherence_score ?? 8,
+        adherence_score: w.adherence_score ?? null,
+        metrics_snapshot: w.metrics_snapshot ?? null,
+        reflection: w.reflection || null,
+        reflection_id: w.reflection_id || null,
+        updated_at: w.updated_at,
         sleep_and_energy: w.sleep_and_energy || null,
         wins_and_obstacles: w.wins_and_obstacles || null,
         front_photo_path: w.front_photo_path || null,
@@ -312,6 +357,7 @@ async function buildOnboardingState(sb, clientRow) {
         created_at: w.created_at || null,
       };
     }),
+    progress_photos: progressPhotos,
     plan: coachPlanOnly,
     nutrition_plan: planObj?.nutrition_plan || null,
   };
@@ -385,7 +431,7 @@ function normalizeEventRow(workosUserId, raw, fallbackBuild = null) {
   };
 }
 
-async function recordServerAuditEvent(sb, workosUserId, eventObj) {
+async function recordServerAuditEvent(sb, workosUserId, eventObj, { required = false } = {}) {
   try {
     const row = normalizeEventRow(workosUserId, eventObj, "server");
     if (!row) return;
@@ -394,8 +440,9 @@ async function recordServerAuditEvent(sb, workosUserId, eventObj) {
       headers: { Prefer: "resolution=ignore-duplicates,return=minimal" },
       body: [row],
     });
-  } catch {
-    // Non-blocking audit write so primary user actions never fail if event logging hiccups
+  } catch (error) {
+    if (required) throw error;
+    console.warn("Could not record app activity", eventObj.event_name);
   }
 }
 
@@ -432,6 +479,12 @@ export default async function handler(req, res) {
   try {
     const identity = await verifyWorkOSAccessToken(req);
 
+    if (route === "coaching") {
+      const client = await ensureClientRow(sb, identity);
+      if (client.tier !== "paid") return res.status(403).json({ error: "Coaching is available to Premium members." });
+      const body = parseJsonBody(req);
+      return res.status(200).json(await coachingRequest((path, options) => sbRest(sb, path, options), identity.workosUserId, req.method, body));
+    }
     // 2. GET /api/mobile/onboarding
     if (route === "onboarding" && req.method === "GET") {
       const clientRow = await ensureClientRow(sb, identity);
@@ -464,7 +517,6 @@ export default async function handler(req, res) {
         return res.status(400).json({ error: "Weight is required." });
       }
       const weightKg = Math.round((unit === "lbs" ? rawWeight / 2.20462262 : rawWeight) * 100) / 100;
-      const displayWeight = Math.round(rawWeight * 100) / 100;
       if (weightKg < 20 || weightKg > 400) {
         return res.status(400).json({ error: "Weight must be between 20 kg and 400 kg." });
       }
@@ -501,7 +553,8 @@ export default async function handler(req, res) {
         }
       );
 
-      const finalClient = updatedRows?.[0] || { ...existingRow, ...patch };
+      const finalClient = updatedRows?.[0];
+      if (!finalClient) return res.status(409).json({ error: "Profile changes not confirmed. Refresh and retry." });
       await recordServerAuditEvent(sb, identity.workosUserId, {
         event_name: "onboarding.initial_completed",
         category: "onboarding",
@@ -523,6 +576,10 @@ export default async function handler(req, res) {
     if (route === "onboarding/macro-targets" && req.method === "POST") {
       const body = parseJsonBody(req);
       const existingRow = await ensureClientRow(sb, identity);
+      if (existingRow.tier === "paid" && (existingRow.calorie_target != null || existingRow.protein_target != null ||
+          existingRow.plan_json?.macro_targets)) {
+        return res.status(403).json({ error: "Your coach manages these targets." });
+      }
       const rawMacro = body.macro_targets && typeof body.macro_targets === "object" ? body.macro_targets : body;
 
       const calories = Math.round(Number(body.calorie_target ?? rawMacro.calories));
@@ -593,14 +650,15 @@ export default async function handler(req, res) {
 
       const updatedRows = await sbRest(
         sb,
-        `app_clients?workos_user_id=eq.${encodeURIComponent(identity.workosUserId)}`,
+        `app_clients?workos_user_id=eq.${encodeURIComponent(identity.workosUserId)}&updated_at=eq.${encodeURIComponent(existingRow.updated_at)}`,
         {
           method: "PATCH",
           body: patch,
           headers: { Prefer: "return=representation" },
         }
       );
-      const finalClient = updatedRows?.[0] || { ...existingRow, ...patch };
+      const finalClient = updatedRows?.[0];
+      if (!finalClient) return res.status(409).json({ error: "Your targets changed. Refresh and try again." });
       await recordServerAuditEvent(sb, identity.workosUserId, {
         event_name: "macro_targets.updated",
         category: "targets",
@@ -628,7 +686,22 @@ export default async function handler(req, res) {
       if (body.name) patch.name = String(body.name).trim().slice(0, 120);
       if (body.phone !== undefined) patch.phone = String(body.phone || "").trim().slice(0, 40) || null;
       if (body.primary_goal !== undefined) patch.primary_goal = String(body.primary_goal || "").trim().slice(0, 600) || null;
-      if (body.food_restrictions !== undefined) patch.dietary_preference = String(body.food_restrictions || "").trim().slice(0, 200) || null;
+      if (body.dietary_preference !== undefined) {
+        const preference = body.dietary_preference;
+        if (preference !== "" && !DIETARY_PATTERNS.has(preference)) {
+          return res.status(400).json({ error: "Choose a valid dietary preference." });
+        }
+        patch.dietary_preference = preference || null;
+        if (body.food_restrictions !== undefined) {
+          if (typeof body.food_restrictions !== "string" || body.food_restrictions.trim().length > 800) {
+            return res.status(400).json({ error: "Use at most 800 characters for food restrictions." });
+          }
+          patch.food_restrictions = body.food_restrictions.trim() || null;
+        }
+      } else if (body.food_restrictions !== undefined) {
+        // Earlier iOS builds sent only the dietary picker in this field.
+        patch.dietary_preference = String(body.food_restrictions || "").trim().slice(0, 200) || null;
+      }
       if (body.environment !== undefined) patch.eating_context = String(body.environment || "").trim().slice(0, 800) || null;
       if (body.medical_notes !== undefined) patch.medical_notes = String(body.medical_notes || "").trim().slice(0, 800) || null;
 
@@ -653,6 +726,7 @@ export default async function handler(req, res) {
         `app_clients?workos_user_id=eq.${encodeURIComponent(identity.workosUserId)}`,
         { method: "PATCH", body: patch, headers: { Prefer: "return=representation" } }
       );
+      if (!updated?.[0]) return res.status(409).json({ error: "Baseline changes not confirmed. Refresh and retry." });
       await recordServerAuditEvent(sb, identity.workosUserId, {
         event_name: "onboarding.baseline_completed",
         category: "onboarding",
@@ -748,11 +822,12 @@ export default async function handler(req, res) {
       if (!Number.isInteger(reportId) || reportId <= 0) {
         return res.status(400).json({ error: "Invalid report_id." });
       }
-      await sbRest(
+      const confirmed = await sbRest(
         sb,
-        `app_blood_reports?id=eq.${reportId}&workos_user_id=eq.${encodeURIComponent(identity.workosUserId)}`,
-        { method: "PATCH", body: { upload_status: "uploaded" } }
+        `app_blood_reports?id=eq.${reportId}&workos_user_id=eq.${encodeURIComponent(identity.workosUserId)}&upload_status=in.(pending,uploaded)&select=id`,
+        { method: "PATCH", body: { upload_status: "uploaded" }, headers: { Prefer: "return=representation" } }
       );
+      if (confirmed?.[0]?.id !== reportId) return res.status(404).json({ error: "Report not found." });
       const clientRow = await ensureClientRow(sb, identity);
       return res.status(200).json(await buildOnboardingState(sb, clientRow));
     }
@@ -811,10 +886,13 @@ export default async function handler(req, res) {
         return res.status(404).json({ error: "Report not found." });
       }
       const storagePath = rows[0].storage_path;
-      await fetch(`${sb.url}/storage/v1/object/blood-reports/${storagePath}`, {
+      const removal = await fetch(`${sb.url}/storage/v1/object/blood-reports/${storagePath}`, {
         method: "DELETE",
         headers: { apikey: sb.key, Authorization: `Bearer ${sb.key}` },
       });
+      if (!removal.ok && removal.status !== 404) {
+        return res.status(502).json({ error: "Could not confirm report deletion." });
+      }
       await sbRest(
         sb,
         `app_blood_reports?id=eq.${reportId}&workos_user_id=eq.${encodeURIComponent(identity.workosUserId)}`,
@@ -901,16 +979,17 @@ export default async function handler(req, res) {
     // 9b. POST /api/mobile/checkins (Saves/updates Paid-user weekly check-in + compressed Front/Side/Back photo paths!)
     if (route === "checkins" && req.method === "POST") {
       const body = parseJsonBody(req);
-      const score = Math.min(10, Math.max(1, Math.round(Number(body.adherence_score || 8))));
-      await ensureClientRow(sb, identity);
+      const score = body.adherence_score ?? null;
+      if (score !== null && (!Number.isInteger(score) || score < 1 || score > 10)) {
+        return res.status(400).json({ error: "Choose a score from 1 to 10 or leave it blank." });
+      }
+      const client = await ensureClientRow(sb, identity);
+      if (client.tier !== "paid") return res.status(403).json({ error: "Check-ins require Premium coaching." });
 
       const nowIso = new Date().toISOString();
-      const uploadedDate = /^\d{4}-\d{2}-\d{2}$/.test(String(body.uploaded_date || ""))
-        ? String(body.uploaded_date)
-        : nowIso.slice(0, 10);
-      const weekStart = /^\d{4}-\d{2}-\d{2}$/.test(String(body.week_start || ""))
-        ? String(body.week_start)
-        : mondayIsoForDate(uploadedDate);
+      const uploadedDate = day(body.uploaded_date ?? nowIso.slice(0, 10));
+      const weekStart = day(body.week_start ?? mondayIsoForDate(uploadedDate));
+      if (weekStart !== mondayIsoForDate(weekStart)) return res.status(400).json({ error: "Choose the Monday starting this week." });
 
       const metricsSnapshot =
         body.metrics_snapshot && typeof body.metrics_snapshot === "object"
@@ -925,52 +1004,65 @@ export default async function handler(req, res) {
       const existing = Array.isArray(existingRows) && existingRows.length > 0 ? existingRows[0] : null;
 
       const userPrefix = `${crypto.createHash("sha256").update(identity.workosUserId).digest("hex").slice(0, 16)}/`;
-      const cleanPath = (val, fallback) => {
-        if (typeof val === "string" && val.startsWith(userPrefix) && !val.includes("..")) {
-          return val;
-        }
-        return fallback || null;
-      };
-
       const rowPayload = {
         workos_user_id: identity.workosUserId,
         week_start: weekStart,
-        uploaded_date: uploadedDate,
-        weight_kg: weightKg !== null && weightKg >= 20 && weightKg <= 400 ? Math.round(weightKg * 100) / 100 : (existing?.weight_kg ?? null),
-        front_photo_path: cleanPath(body.front_photo_path, existing?.front_photo_path),
-        side_photo_path: cleanPath(body.side_photo_path, existing?.side_photo_path),
-        back_photo_path: cleanPath(body.back_photo_path, existing?.back_photo_path),
-        adherence_score: score,
-        sleep_and_energy: String(body.sleep_and_energy || "").trim().slice(0, 1000) || null,
-        wins_and_obstacles: String(body.wins_and_obstacles || "").trim().slice(0, 1500) || null,
-        metrics_snapshot: metricsSnapshot,
-        updated_at: nowIso,
       };
+      for (const key of ["front_photo_path", "side_photo_path", "back_photo_path"]) {
+        if (!body[key]) continue;
+        if (typeof body[key] !== "string" || !body[key].startsWith(userPrefix) || body[key].includes("..")) {
+          return res.status(400).json({ error: "Invalid check-in photo." });
+        }
+        rowPayload[key] = body[key];
+      }
+      if (score !== null) rowPayload.adherence_score = score;
+      for (const [key, limit] of [["sleep_and_energy", 1000], ["wins_and_obstacles", 1500]]) {
+        if (body[key] == null) continue;
+        if (typeof body[key] !== "string" || body[key].trim().length > limit) {
+          return res.status(400).json({ error: `Use at most ${limit} characters.` });
+        }
+        rowPayload[key] = body[key].trim() || null;
+      }
 
+      if (score === null && !rowPayload.sleep_and_energy && !rowPayload.wins_and_obstacles &&
+          !rowPayload.front_photo_path && !rowPayload.side_photo_path && !rowPayload.back_photo_path) {
+        return res.status(400).json({ error: "Add a check-in response or a photo." });
+      }
+      if (weightKg !== null && weightKg >= 20 && weightKg <= 400) rowPayload.weight_kg = Math.round(weightKg * 100) / 100;
+      if (metricsSnapshot) rowPayload.metrics_snapshot = metricsSnapshot;
+      if (!existing || rowPayload.front_photo_path || rowPayload.side_photo_path || rowPayload.back_photo_path) {
+        rowPayload.uploaded_date = uploadedDate;
+      }
+      const unchanged = existing && Object.entries(rowPayload).every(([key, value]) =>
+        key === "weight_kg" ? Number(existing[key]) === value : JSON.stringify(existing[key]) === JSON.stringify(value));
       let saved;
-      if (existing) {
+      if (unchanged) {
+        saved = existing;
+      } else if (existing) {
+        const stamp = encodeURIComponent(body.previous_updated_at ?? existing.updated_at);
         const updated = await sbRest(
           sb,
-          `app_weekly_checkins?id=eq.${existing.id}&workos_user_id=eq.${encodeURIComponent(identity.workosUserId)}`,
+          `app_weekly_checkins?id=eq.${existing.id}&workos_user_id=eq.${encodeURIComponent(identity.workosUserId)}&updated_at=eq.${stamp}`,
           {
             method: "PATCH",
-            body: rowPayload,
+            body: { ...rowPayload, updated_at: nowIso },
             headers: { Prefer: "return=representation" },
           }
         );
-        saved = updated?.[0] || { ...existing, ...rowPayload };
+        saved = updated?.[0];
       } else {
-        const inserted = await sbRest(sb, "app_weekly_checkins", {
+        const inserted = await sbRest(sb, "app_weekly_checkins?on_conflict=workos_user_id,week_start", {
           method: "POST",
           body: rowPayload,
-          headers: { Prefer: "return=representation" },
+          headers: { Prefer: "resolution=ignore-duplicates,return=representation" },
         });
-        saved = inserted?.[0] || rowPayload;
+        saved = inserted?.[0];
       }
+      if (!saved) return res.status(409).json({ error: "Your check-in changed. Refresh and try again." });
 
       const signPaths = [saved.front_photo_path, saved.side_photo_path, saved.back_photo_path].filter(Boolean);
       const signedMap = await signStorageReadUrls(sb, "checkin-photos", signPaths, 3600);
-      await recordServerAuditEvent(sb, identity.workosUserId, {
+      if (!unchanged) await recordServerAuditEvent(sb, identity.workosUserId, {
         event_name: "weekly_checkin.submitted",
         category: "checkin",
         entity_type: "app_weekly_checkins",
@@ -990,9 +1082,13 @@ export default async function handler(req, res) {
         weekly_checkin: {
           id: saved.id || null,
           week_start: weekStart,
-          uploaded_date: uploadedDate,
+          reflection: saved.reflection || null,
+          reflection_id: saved.reflection_id || null,
+          updated_at: saved.updated_at,
+          uploaded_date: saved.uploaded_date ?? uploadedDate,
           weight_kg: toFiniteNumberOrNull(saved.weight_kg),
           adherence_score: saved.adherence_score ?? score,
+          metrics_snapshot: saved.metrics_snapshot ?? null,
           sleep_and_energy: saved.sleep_and_energy || null,
           wins_and_obstacles: saved.wins_and_obstacles || null,
           front_photo_path: saved.front_photo_path || null,
@@ -1026,10 +1122,7 @@ export default async function handler(req, res) {
       const body = parseJsonBody(req);
       await ensureClientRow(sb, identity);
 
-      const rawDate = String(body.checkin_date || new Date().toISOString().slice(0, 10)).trim();
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(rawDate) || Number.isNaN(Date.parse(`${rawDate}T00:00:00Z`))) {
-        return res.status(400).json({ error: "Invalid checkin_date (expected YYYY-MM-DD)." });
-      }
+      const rawDate = day(body.checkin_date ?? new Date().toISOString().slice(0, 10));
 
       const unit = String(body.weight_unit || "kg").toLowerCase() === "lbs" ? "lbs" : "kg";
       const rawWeight = Number(body.weight);
@@ -1045,38 +1138,31 @@ export default async function handler(req, res) {
 
       const nowIso = new Date().toISOString();
       const upserted = await sbRest(sb, "checkins?on_conflict=workos_user_id,checkin_date", {
-        method: "POST",
-        headers: { Prefer: "resolution=merge-duplicates,return=representation" },
-        body: {
-          workos_user_id: identity.workosUserId,
-          checkin_date: rawDate,
-          weight_kg: weightKg,
-          display_weight: displayWeight,
-          weight_unit: unit,
-          updated_at: nowIso,
-        },
+          method: "POST",
+          headers: { Prefer: "resolution=merge-duplicates,return=representation" },
+          body: {
+            workos_user_id: identity.workosUserId,
+            checkin_date: rawDate,
+            weight_kg: weightKg,
+            display_weight: displayWeight,
+            weight_unit: unit,
+            updated_at: nowIso,
+          },
       });
-
-      const saved = upserted?.[0] || {
-        workos_user_id: identity.workosUserId,
-        checkin_date: rawDate,
-        weight_kg: weightKg,
-        display_weight: displayWeight,
-        weight_unit: unit,
-        updated_at: nowIso,
-      };
-
+      const saved = upserted?.[0];
+      if (!saved) return res.status(502).json({ error: "Could not confirm the daily check-in." });
       await recordServerAuditEvent(sb, identity.workosUserId, {
-        event_name: "weight.daily_checkin_saved",
-        category: "weight",
-        entity_type: "checkins",
-        entity_id: rawDate,
-        payload: {
-          checkin_date: rawDate,
-          weight_kg: Number(saved.weight_kg),
-          display_weight: Number(saved.display_weight ?? displayWeight),
-          weight_unit: unit,
-        },
+          event_uuid: body.mutation_id,
+          event_name: "weight.daily_checkin_saved",
+          category: "weight",
+          entity_type: "checkins",
+          entity_id: rawDate,
+          payload: {
+            checkin_date: rawDate,
+            weight_kg: weightKg,
+            display_weight: displayWeight,
+            weight_unit: unit,
+          },
       });
 
       return res.status(200).json({
@@ -1191,6 +1277,7 @@ export default async function handler(req, res) {
         }
       );
 
+      if (!updatedRows?.[0]) return res.status(409).json({ error: "Preference changes not confirmed. Refresh and retry." });
       await recordServerAuditEvent(sb, identity.workosUserId, {
         event_name: "profile.preferences_updated",
         category: "settings",
@@ -1199,11 +1286,67 @@ export default async function handler(req, res) {
         payload: { before, after },
       });
 
-      const finalClient = updatedRows?.[0] || { ...existingRow, ...patch };
-      return res.status(200).json(await buildOnboardingState(sb, finalClient));
+      return res.status(200).json(await buildOnboardingState(sb, updatedRows[0]));
     }
 
     // 13. POST / GET /api/mobile/events (Append-only idempotent user event log in public.app_events)
+    if (route === "photos" && req.method === "POST") {
+      const body = parseJsonBody(req);
+      await ensureClientRow(sb, identity);
+
+      const userPrefix = `${crypto.createHash("sha256").update(identity.workosUserId).digest("hex").slice(0, 16)}/`;
+      const storagePath = String(body.storage_path || "").trim();
+      if (!storagePath.startsWith(userPrefix) || storagePath.includes("..")) {
+        return res.status(400).json({ error: "Invalid photo storage_path." });
+      }
+      const rawPose = String(body.pose || "Front").trim();
+      const pose = rawPose.charAt(0).toUpperCase() + rawPose.slice(1).toLowerCase();
+      if (!["Front", "Side", "Back"].includes(pose)) {
+        return res.status(400).json({ error: "Pose must be Front, Side, or Back." });
+      }
+      const capturedDate = /^\d{4}-\d{2}-\d{2}$/.test(String(body.captured_date || ""))
+        ? String(body.captured_date)
+        : new Date().toISOString().slice(0, 10);
+      const weekStart = mondayIsoForDate(capturedDate);
+      const weightKg = toFiniteNumberOrNull(body.weight_kg);
+      const note = String(body.note || "").trim().slice(0, 500) || null;
+      const photoUuid = UUID_V4_RE.test(String(body.photo_uuid || "")) ? String(body.photo_uuid).toLowerCase() : crypto.randomUUID();
+
+      await recordServerAuditEvent(sb, identity.workosUserId, {
+        event_uuid: photoUuid,
+        event_name: "progress_photo.added",
+        category: "progress_photo",
+        entity_type: "progress_photo",
+        entity_id: storagePath,
+        client_ts: `${capturedDate}T12:00:00Z`,
+        payload: {
+          photo_uuid: photoUuid,
+          pose,
+          captured_date: capturedDate,
+          week_start: weekStart,
+          weight_kg: weightKg,
+          note,
+          storage_path: storagePath,
+          source: "ios_app",
+        },
+      }, { required: true });
+
+      const signedMap = await signStorageReadUrls(sb, "checkin-photos", [storagePath], 3600);
+      return res.status(200).json({
+        saved: true,
+        photo: {
+          photo_uuid: photoUuid,
+          pose,
+          captured_date: capturedDate,
+          week_start: weekStart,
+          weight_kg: weightKg,
+          note,
+          storage_path: storagePath,
+          photo_url: signedMap[storagePath] || null,
+        },
+      });
+    }
+
     if (route === "events" && req.method === "POST") {
       const body = parseJsonBody(req);
       await ensureClientRow(sb, identity);

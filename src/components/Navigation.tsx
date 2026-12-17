@@ -25,6 +25,7 @@ const Navigation = () => (
                 Our programmes <ChevronDown aria-hidden="true" size={13} />
               </DropdownMenu.Trigger>
               <DropdownMenu.Content className="nav-programme-menu" align="start" alignOffset={-20} sideOffset={16}>
+                <DropdownMenu.Item asChild><Link to="/our-process">Our process</Link></DropdownMenu.Item>
                 <DropdownMenu.Item asChild><Link to="/#certain-nutrition">Certain Nutrition</Link></DropdownMenu.Item>
                 <DropdownMenu.Item asChild><Link to="/#certain-360">Certain 360</Link></DropdownMenu.Item>
                 <DropdownMenu.Item asChild><Link to="/programme">Programme overview</Link></DropdownMenu.Item>
@@ -51,6 +52,7 @@ const Navigation = () => (
       </button>
     </div>
     <nav className="mobile-menu" id="mobile-menu" aria-label="Mobile" hidden>
+      <NavLink to="/our-process">Our process</NavLink>
       <Link to="/#certain-nutrition">Certain Nutrition</Link>
       <Link to="/#certain-360">Certain 360</Link>
       <NavLink to="/programme">Programme overview</NavLink>

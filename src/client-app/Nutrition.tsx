@@ -3,10 +3,10 @@ import { ArrowDownRight, ArrowUpRight, Barcode, BookOpen, CalendarDays, Check, C
 import { useLocation, useSearchParams } from "react-router-dom";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { loadCatalog } from "./nutrition/catalog";
-import { publishNativeEvent } from "./app-host";
+import { memberFeatures, openMealFeedback, publishNativeEvent, publishNativeTargets } from "./app-host";
 import {
   approxWeightMass, buildWeeklyShoppingList, classifyMealLink, cleanIngredientName, flattenMealIngredients,
-  formatCompactWeight, formatScaledTotal, macroCalorieShares, makeCoachMealDiaryEntry, mondayOfWeek,
+  formatCompactWeight, formatScaledTotal, formatTime12h, macroCalorieShares, makeCoachMealDiaryEntry, matchesPlannedMeal, mealLogState, mondayOfWeek,
   parseRecipeSteps, resolveCoachNutritionDay, visibleMealSlotsForDay,
   type CoachMealItem, type CoachMealLink, type CoachNutritionEnvelope, type CoachPlanMeal, type WeeklyShoppingItem,
 } from "./nutrition/coach-plan";
@@ -50,7 +50,7 @@ function readingLabel(rows: Nutrients[], key: Nutrient) {
     `${!reading.complete ? "≥ " : ""}${number(reading.amount, 2)} ${nutrientInfo[key].unit}`;
 }
 
-function NutritionSummary({ entries, targets, isCoachPlan = false }: { entries: DiaryEntry[]; targets: Diary["targets"]; isCoachPlan?: boolean }) {
+function NutritionSummary({ entries, targets }: { entries: DiaryEntry[]; targets: Diary["targets"] }) {
   const rows = entries.map((entry) => entry.nutrients);
   const calories = rows.reduce((total, row) => total + row.calories, 0);
   const percentage = Math.min(1, calories / targets.calories);
@@ -65,15 +65,13 @@ function NutritionSummary({ entries, targets, isCoachPlan = false }: { entries: 
           </svg>
           <div className="nt-ring-copy">
             <strong>{number(calories, 0)}</strong>
-            <span>{isCoachPlan ? "kcal plan" : "kcal logged"}</span>
+            <span>kcal logged</span>
           </div>
         </div>
         <div>
           <p className="nt-kicker"><Flame size={15} aria-hidden="true" /> Daily energy</p>
           <h2>
-            {isCoachPlan
-              ? `${number(calories, 0)} kcal daily plan`
-              : remaining > 0 ? `${number(remaining, 0)} kcal left` : remaining < 0 ? `${number(-remaining, 0)} kcal over target` : "At your calorie target"}
+            {remaining > 0 ? `${number(remaining, 0)} kcal left` : remaining < 0 ? `${number(-remaining, 0)} kcal over target` : "At your calorie target"}
           </h2>
           <p className="nt-muted">Target: {number(targets.calories, 0)} kcal</p>
         </div>
@@ -302,6 +300,7 @@ function CoachMealModal({
   onToggleAteAsPlanned,
   onSwapOffPlan,
   onRemoveSwap,
+  onFeedback,
 }: {
   slot: MealSlot;
   meals: CoachPlanMeal[];
@@ -312,6 +311,7 @@ function CoachMealModal({
   onToggleAteAsPlanned: () => void;
   onSwapOffPlan: () => void;
   onRemoveSwap: (id: string) => void;
+  onFeedback?: () => void;
 }) {
   const [modalTab, setModalTab] = useState<"Ingredients" | "Recipe">("Ingredients");
   const combinedName = meals.map((m) => m.name).join(" + ");
@@ -518,7 +518,7 @@ function CoachMealModal({
             onClick={onToggleAteAsPlanned}
           >
             <Check size={16} aria-hidden="true" />
-            {isAteAsPlanned ? "Ate as planned" : "Ate as planned"}
+            {isAteAsPlanned ? "Undo meal log" : swappedEntries.length ? "Replace swap with plan" : "Ate as planned"}
           </button>
           <button
             type="button"
@@ -528,6 +528,9 @@ function CoachMealModal({
             <Utensils size={15} aria-hidden="true" /> Had something else
           </button>
         </div>
+        {onFeedback && <button type="button" className="nt-feedback-link" onClick={onFeedback}>
+          Give meal feedback <ChevronRight size={16} aria-hidden="true" />
+        </button>}
       </DialogContent>
     </Dialog>
   );
@@ -547,7 +550,7 @@ function WeeklyShoppingPanel({
   // Fallback for Free users who planned meals in diary.plan
   const monday = coachShopping.monday || mondayOfWeek(day);
   const sunday = coachShopping.sunday || daysFrom(monday, 6);
-  const items: WeeklyShoppingItem[] = coachShopping.items.length > 0
+  const items: WeeklyShoppingItem[] = coachPlan
     ? coachShopping.items
     : (() => {
         const agg = new Map<string, WeeklyShoppingItem>();
@@ -645,7 +648,7 @@ function WeeklyShoppingPanel({
           <p className="nt-kicker"><ShoppingBag size={15} aria-hidden="true" /> Shopping list</p>
           <h2>{formatDay(monday)} – {formatDay(sunday)}</h2>
           {items.length > 0 && (
-            <p className="nt-muted">{doneCount} of {items.length} checked</p>
+            <p className="nt-muted">{doneCount} of {items.length} checked{coachPlan ? ` · ${coachShopping.daysCount} planned days` : ""}</p>
           )}
         </div>
         {items.length > 0 && (
@@ -660,7 +663,7 @@ function WeeklyShoppingPanel({
 
       {items.length === 0 ? (
         <p className="nt-muted">
-          Once your weekly meal plan is published, every ingredient and exact weight in grams appears here automatically.
+          No shopping ingredients for this week. Choose a week with planned meals.
         </p>
       ) : (
         <ul className="nt-shopping-list" role="list">
@@ -697,7 +700,27 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null }: Prop
   const location = useLocation();
   const [view, setView] = useState<Panel>("Diary");
   const [picker, setPicker] = useState<{ slot: MealSlot; mode: "Foods" | "Recipes" | "Barcode"; offplanTag?: string }>();
-  const [activeModalSlot, setActiveModalSlot] = useState<MealSlot | null>(null);
+  const [selectedMeal, setSelectedMeal] = useState<string>();
+  const [features, setFeatures] = useState(memberFeatures);
+  useEffect(() => {
+    const openDay = (event: Event) => {
+      const date = (event as CustomEvent<string>).detail;
+      if (!isDayKey(date)) return;
+      const updated = new URLSearchParams(params);
+      updated.set("day", date);
+      setParams(updated, { replace: true });
+      setView("Diary");
+      setSelectedMeal(undefined);
+      setStatus("");
+    };
+    window.addEventListener("certain:open-day", openDay);
+    return () => window.removeEventListener("certain:open-day", openDay);
+  }, [params, setParams]);
+  useEffect(() => {
+    const refresh = () => setFeatures(memberFeatures());
+    window.addEventListener("certain:member-features", refresh);
+    return () => window.removeEventListener("certain:member-features", refresh);
+  }, []);
   const [editingTargets, setEditingTargets] = useState(false);
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
@@ -707,96 +730,34 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null }: Prop
   const data = diary.days[day] ?? blankDay;
   const coachDay = resolveCoachNutritionDay(coachPlan, day);
   const isCoachMode = Boolean(coachDay && coachDay.meals.length > 0);
-  const activeSlots = visibleMealSlotsForDay(coachDay, isCoachMode ? [] : data.entries);
+  const activeSlots = visibleMealSlotsForDay(coachDay, data.entries);
   const defaultPickerSlot: MealSlot = activeSlots[0] ?? "Lunch";
-  const coachPlannedEntries = isCoachMode && coachDay
-    ? coachDay.meals.map(makeCoachMealDiaryEntry)
-    : [];
-  // Summary tracks logged meals (filled via 1-tap "Ate as planned" or "Had something else"); Nutrients falls back to planned meals if none logged yet
-  const summaryEntries = data.entries;
-  const nutrientEntries = data.entries.length > 0 ? data.entries : coachPlannedEntries;
+  const modalMeal = coachDay?.meals.find(meal => meal.meal_id === selectedMeal);
+  const canEditTargets = !features.managedTargets && !coachPlan;
   const transferred = location.state?.mealAdded as { day?: string; name?: string } | null;
   const transferMessage = transferred?.day === day && typeof transferred.name === "string" ? `${transferred.name} added to this day's diary.` : "";
   const alertCount = !isCoachMode
     ? nutrientTrends(diary.days, day > today ? today : day).metrics.filter((item) => item.low).length
     : 0;
 
-  function openMealModal(slot: MealSlot, slotMeals: CoachPlanMeal[]) {
-    setActiveModalSlot(slot);
-    if (slotMeals[0]) {
-      const m = slotMeals[0];
-      publishNativeEvent(
-        "nutrition.meal_opened",
-        { day, slot, meal_name: m.name },
-        "coach_meal",
-        m.meal_id,
-      );
-    }
-  }
-
-  function isSlotAteAsPlanned(slotMeals: CoachPlanMeal[]): boolean {
-    return slotMeals.length > 0 && slotMeals.every((m) =>
-      data.entries.some((e) => e.plannedMeal === m.meal_id || e.id === `coach-${m.meal_id}`),
-    );
-  }
-
-  function toggleSlotAteAsPlanned(slot: MealSlot, slotMeals: CoachPlanMeal[]) {
-    if (slotMeals.length === 0) return;
-    const alreadyDone = isSlotAteAsPlanned(slotMeals);
-    const mealIds = new Set(slotMeals.map((m) => m.meal_id));
-    const coachIds = new Set(slotMeals.map((m) => `coach-${m.meal_id}`));
-    const offplanTags = new Set(slotMeals.map((m) => `offplan:${m.meal_id}`));
-
-    if (alreadyDone) {
-      const err = changeDiary((current) => ({
-        ...current,
-        days: {
-          ...current.days,
-          [day]: {
-            complete: false,
-            entries: (current.days[day]?.entries ?? []).filter(
-              (e) => !coachIds.has(e.id) && (!e.plannedMeal || !mealIds.has(e.plannedMeal)),
-            ),
-          },
-        },
-      }));
-      if (err) setError(err);
-      else {
-        setError("");
-        setStatus(`${slot} unchecked.`);
-        for (const m of slotMeals) {
-          publishNativeEvent("nutrition.meal_uncompleted", { day, slot, meal_name: m.name }, "coach_meal", m.meal_id);
-        }
+  function togglePlannedMeal(meal: CoachPlanMeal) {
+    const undo = mealLogState(data.entries, meal) === "Logged";
+    const err = changeDiary(current => {
+      const entries = (current.days[day]?.entries ?? []).filter(entry =>
+        !matchesPlannedMeal(entry, meal) && (undo || entry.plannedMeal !== `offplan:${meal.meal_id}`));
+      if (!undo) {
+        const entry = makeCoachMealDiaryEntry(meal);
+        if (entries.some(saved => saved.id === entry.id)) entry.id = crypto.randomUUID();
+        entries.push(entry);
       }
-    } else {
-      const newEntries = slotMeals.map(makeCoachMealDiaryEntry);
-      const err = changeDiary((current) => {
-        const cleaned = (current.days[day]?.entries ?? []).filter(
-          (e) => !coachIds.has(e.id) && (!e.plannedMeal || (!mealIds.has(e.plannedMeal) && !offplanTags.has(e.plannedMeal))),
-        );
-        return {
-          ...current,
-          days: {
-            ...current.days,
-            [day]: { complete: false, entries: [...cleaned, ...newEntries] },
-          },
-        };
-      });
-      if (err) setError(err);
-      else {
-        setError("");
-        setStatus(`${slot} logged as planned.`);
-        for (const m of slotMeals) {
-          publishNativeEvent(
-            "nutrition.meal_completed",
-            { day, slot, meal_name: m.name, kcal: m.totals.kcal },
-            "coach_meal",
-            m.meal_id,
-          );
-        }
-        setActiveModalSlot(null);
-      }
-    }
+      return { ...current, days: { ...current.days, [day]: { complete: false, entries } } };
+    });
+    setError(err ?? "");
+    if (err) return;
+    setSelectedMeal(undefined);
+    setStatus(undo ? `${meal.name} removed.` : `${meal.name} logged as planned.`);
+    publishNativeEvent(undo ? "nutrition.meal_uncompleted" : "nutrition.meal_completed",
+      { day, slot: meal.slot, meal_name: meal.name, kcal: meal.totals.kcal }, "coach_meal", meal.meal_id);
   }
 
   function selectDay(next: string) {
@@ -809,13 +770,14 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null }: Prop
   }
 
   function addEntry(entry: DiaryEntry, offplanTag?: string) {
+    const replacing = coachDay?.meals.find(meal => `offplan:${meal.meal_id}` === offplanTag);
+    if (offplanTag && !replacing) return "Your plan changed. Reopen the meal before adding a swap.";
     const taggedEntry: DiaryEntry = offplanTag
       ? { ...entry, plannedMeal: offplanTag.slice(0, 70) }
       : entry;
     const result = changeDiary((current) => {
       let base = current;
-      if (offplanTag) {
-        const targetMealId = offplanTag.replace(/^offplan:/, "");
+      if (replacing) {
         base = {
           ...current,
           days: {
@@ -823,7 +785,7 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null }: Prop
             [day]: {
               complete: false,
               entries: (current.days[day]?.entries ?? []).filter(
-                (e) => e.plannedMeal !== targetMealId && e.id !== `coach-${targetMealId}`,
+                (e) => !matchesPlannedMeal(e, replacing),
               ),
             },
           },
@@ -852,15 +814,11 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null }: Prop
     return result;
   }
 
-  const modalSlotMeals = activeModalSlot && coachDay
-    ? coachDay.meals.filter((m) => m.slot === activeModalSlot)
-    : [];
-
   return (
     <div className="nt-page">
       <header className="nt-page-head">
-        <div><p className="ca-kicker">Food diary</p><h1>Nutrition</h1></div>
-        {!isCoachMode && (
+        <div><p className="nt-kicker">{day === today ? "Today · " : ""}{formatDay(day)}</p><h1>Nutrition</h1></div>
+        {canEditTargets && (
           <button className="nt-icon-button" type="button" onClick={() => setEditingTargets(true)} aria-label="Edit daily targets"><SlidersHorizontal size={19} aria-hidden="true" /></button>
         )}
       </header>
@@ -874,7 +832,7 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null }: Prop
         <button className="nt-icon-button" type="button" aria-label="Next day" onClick={() => selectDay(daysFrom(day, 1))}><ChevronRight size={18} aria-hidden="true" /></button>
       </div>
 
-      <NutritionSummary entries={summaryEntries} targets={diary.targets} isCoachPlan={false} />
+      <NutritionSummary entries={data.entries} targets={diary.targets} />
       {view === "Diary" && alertCount > 0 && (
         <button type="button" className="nt-trend-alert" onClick={() => setView("Nutrients")}>
           <ArrowDownRight size={17} aria-hidden="true" />
@@ -893,67 +851,59 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null }: Prop
       {view === "Shopping" ? (
         <WeeklyShoppingPanel coachPlan={coachPlan} diary={diary} day={day} />
       ) : view === "Nutrients" ? (
-        <NutrientBreakdown diary={diary} day={day} entries={nutrientEntries} />
+        <>
+          <p className="nt-muted">From logged meals only. Planned food is not counted until you log it.</p>
+          <NutrientBreakdown diary={diary} day={day} entries={data.entries} />
+        </>
       ) : <>
-        {!isCoachMode && (
-          <div className="nt-diary-toolbar">
-            <h2>Meals</h2>
+        {coachPlan && !coachDay && <p className="nt-muted">No coach meals scheduled for this date.</p>}
+        <div className="nt-diary-toolbar">
+            <h2>{coachDay ? "Your meals" : "Meals"}</h2>
             <div className="nt-actions">
+              {isCoachMode && <button type="button" className="nt-chip" onClick={() => setPicker({ slot: defaultPickerSlot, mode: "Foods" })}><Plus size={16} aria-hidden="true" /> Food</button>}
               <button type="button" className="nt-chip" onClick={() => setPicker({ slot: defaultPickerSlot, mode: "Recipes" })}><BookOpen size={16} aria-hidden="true" /> Recipes</button>
               <button type="button" className="nt-chip" onClick={() => setPicker({ slot: defaultPickerSlot, mode: "Barcode" })}><Barcode size={17} aria-hidden="true" /> Scan</button>
             </div>
-          </div>
-        )}
+        </div>
 
         <div className="nt-meal-grid">
+          {coachDay?.meals.map(meal => {
+            const Icon = mealIcons[meal.slot];
+            const state = mealLogState(data.entries, meal);
+            const label = [meal.slot, formatTime12h(meal.time), `${meal.totals.kcal} kcal`].filter(Boolean).join(" · ");
+            return (
+              <section className="nt-panel nt-meal nt-meal-coached" key={meal.meal_id} aria-label={meal.slot}>
+                <button type="button" className="nt-slot-trigger" onClick={() => {
+                  setSelectedMeal(meal.meal_id);
+                  publishNativeEvent("nutrition.meal_opened", { day, slot: meal.slot, meal_name: meal.name }, "coach_meal", meal.meal_id);
+                }}>
+                  <span className={`nt-icon ${state === "Logged" ? "is-ate-planned" : ""}`}>
+                    {state === "Logged" ? <Check size={18} aria-hidden="true" /> : <Icon size={18} aria-hidden="true" />}
+                  </span>
+                  <span className="nt-slot-heading">
+                    <span className="nt-meal-headline">{meal.name}</span>
+                    <span className="nt-muted">{label}</span>
+                    {state === "Swapped" && <span className="nt-muted">Logged: {data.entries
+                      .filter(e => e.plannedMeal === `offplan:${meal.meal_id}`).map(e => e.name).join(", ")}</span>}
+                  </span>
+                  <span className="nt-meal-status" data-state={state}>{state}</span>
+                  <ChevronRight className="nt-slot-chevron" size={16} aria-hidden="true" />
+                </button>
+              </section>
+            );
+          })}
           {activeSlots.map((slot) => {
             const Icon = mealIcons[slot];
-            const slotPlanMeals = coachDay ? coachDay.meals.filter((m) => m.slot === slot) : [];
-            const hasCoachMeal = slotPlanMeals.length > 0;
-            const entries = data.entries.filter((entry) => entry.slot === slot);
+            const entries = data.entries.filter(entry => entry.slot === slot && !coachDay?.meals.some(meal =>
+              matchesPlannedMeal(entry, meal) || entry.plannedMeal === `offplan:${meal.meal_id}`));
+            if (isCoachMode && !entries.length) return null;
             const loggedKcal = Math.round(entries.reduce((total, entry) => total + entry.nutrients.calories, 0));
-
-            if (hasCoachMeal) {
-              const combinedName = slotPlanMeals.map((m) => m.name).join(" + ");
-              const slotProt = slotPlanMeals.reduce((s, m) => s + m.totals.protein_g, 0);
-              const slotCarbs = slotPlanMeals.reduce((s, m) => s + m.totals.carbs_g, 0);
-              const slotFat = slotPlanMeals.reduce((s, m) => s + m.totals.fat_g, 0);
-              const atePlanned = isSlotAteAsPlanned(slotPlanMeals);
-              const swappedEntries = entries.filter(
-                (e) => !slotPlanMeals.some((m) => e.plannedMeal === m.meal_id || e.id === `coach-${m.meal_id}`),
-              );
-
-              return (
-                <section className="nt-panel nt-meal nt-meal-coached" key={slot} aria-label={slot}>
-                  <button
-                    type="button"
-                    className="nt-slot-trigger"
-                    onClick={() => openMealModal(slot, slotPlanMeals)}
-                  >
-                    <span className={`nt-icon ${atePlanned ? "is-ate-planned" : ""}`}>
-                      {atePlanned ? <Check size={18} strokeWidth={2.6} aria-hidden="true" /> : <Icon size={18} aria-hidden="true" />}
-                    </span>
-                    <div className="nt-slot-heading">
-                      <span className="nt-slot-tag">
-                        {slot}
-                        {swappedEntries.length > 0 ? ` · Swapped (${swappedEntries.map((s) => s.name).join(", ")})` : ""}
-                      </span>
-                      <h3 className="nt-meal-headline">{combinedName}</h3>
-                      <VisualMacroStrip proteinG={slotProt} carbsG={slotCarbs} fatG={slotFat} />
-                    </div>
-                    <span className="nt-slot-chevron" aria-hidden="true">
-                      <ChevronRight size={17} />
-                    </span>
-                  </button>
-                </section>
-              );
-            }
 
             return (
               <section className="nt-panel nt-meal" key={slot} aria-label={slot}>
                 <div className="nt-meal-title">
                   <span className="nt-icon"><Icon size={18} aria-hidden="true" /></span>
-                  <div><h3>{slot}</h3><span>{number(loggedKcal, 0)} kcal</span></div>
+                  <div><h3>{isCoachMode ? `Other ${slot.toLowerCase()} entries` : slot}</h3><span>{number(loggedKcal, 0)} kcal</span></div>
                   <button type="button" className="nt-add" aria-label={`Add food to ${slot.toLowerCase()}`} onClick={() => setPicker({ slot, mode: "Foods" })}><Plus size={19} aria-hidden="true" /></button>
                 </div>
 
@@ -989,39 +939,38 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null }: Prop
             );
           })}
         </div>
-        {!isCoachMode && <p className="nt-muted nt-local-note">Your diary is saved on this device.</p>}
+        <p className="nt-muted nt-local-note">Your diary is saved on this device.</p>
       </>}
 
-      {activeModalSlot && modalSlotMeals.length > 0 && (
+      {modalMeal && (
         <CoachMealModal
-          slot={activeModalSlot}
-          meals={modalSlotMeals}
+          slot={modalMeal.slot}
+          meals={[modalMeal]}
           day={day}
-          isAteAsPlanned={isSlotAteAsPlanned(modalSlotMeals)}
-          swappedEntries={data.entries.filter(
-            (e) => e.slot === activeModalSlot && !modalSlotMeals.some((m) => e.plannedMeal === m.meal_id || e.id === `coach-${m.meal_id}`),
-          )}
-          onClose={() => setActiveModalSlot(null)}
-          onToggleAteAsPlanned={() => toggleSlotAteAsPlanned(activeModalSlot, modalSlotMeals)}
+          isAteAsPlanned={mealLogState(data.entries, modalMeal) === "Logged"}
+          swappedEntries={data.entries.filter(entry => entry.plannedMeal === `offplan:${modalMeal.meal_id}`)}
+          onClose={() => setSelectedMeal(undefined)}
+          onFeedback={features.mealFeedback ? () => openMealFeedback(day, modalMeal.meal_id) : undefined}
+          onToggleAteAsPlanned={() => togglePlannedMeal(modalMeal)}
           onSwapOffPlan={() => {
-            const targetSlot = activeModalSlot;
-            const firstMealId = modalSlotMeals[0].meal_id;
-            setActiveModalSlot(null);
-            setPicker({ slot: targetSlot, mode: "Foods", offplanTag: `offplan:${firstMealId}` });
+            setSelectedMeal(undefined);
+            setPicker({ slot: modalMeal.slot, mode: "Foods", offplanTag: `offplan:${modalMeal.meal_id}` });
           }}
           onRemoveSwap={(entryId) => {
-            changeDiary((current) => ({
+            const result = changeDiary((current) => ({
               ...current,
               days: {
                 ...current.days,
                 [day]: { complete: false, entries: (current.days[day]?.entries ?? []).filter((e) => e.id !== entryId) },
               },
             }));
+            setError(result ?? "");
+            if (result) setSelectedMeal(undefined);
           }}
         />
       )}
 
-      {picker && <FoodPicker catalog={catalog} recipes={diary.recipes} initialMode={picker.mode} initialSlot={picker.slot} availableSlots={activeSlots}
+      {picker && <FoodPicker catalog={catalog} recipes={diary.recipes} initialMode={picker.mode} initialSlot={picker.slot} availableSlots={picker.offplanTag ? [picker.slot] : [...mealSlots]}
         close={() => setPicker(undefined)} addFood={(food, amount, slot) => addEntry(makeFoodEntry(food, amount, slot), picker.offplanTag)}
         addRecipe={(recipe, servings, slot) => addEntry(makeRecipeEntry(recipe, servings, slot), picker.offplanTag)}
         saveRecipe={(recipe) => {
@@ -1030,9 +979,10 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null }: Prop
           if (!err) publishNativeEvent("nutrition.recipe_saved", { name: recipe.name, servings: recipe.servings }, "recipe", recipe.id);
           return err;
         }} />}
-      {editingTargets && <TargetsEditor targets={diary.targets} close={() => setEditingTargets(false)}
+      {canEditTargets && editingTargets && <TargetsEditor targets={diary.targets} close={() => setEditingTargets(false)}
         save={(targets) => {
-          const err = changeDiary((current) => ({ ...current, targets }));
+          const err = changeDiary((current) => ({ ...current, targets: { ...current.targets, ...targets } }));
+          if (!err) publishNativeTargets(targets.calories, targets.protein);
           if (!err) publishNativeEvent("nutrition.diary_targets_edited", { calories: targets.calories, protein: targets.protein, fat: targets.fat ?? null, carbs: targets.carbs ?? null }, "targets", day);
           return err;
         }} />}

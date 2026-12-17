@@ -89,19 +89,29 @@ planner save entries locally. The coaching offer remains at `/programme`.
 
 ### Certain native workout tracker
 
-The existing SwiftUI project is a sibling of this website in the combined workspace:
-`../StrongClone/StrongClone.xcodeproj`. Open it in Xcode and run the **StrongClone**
+The SwiftUI iOS project is a sibling of this website in the combined workspace:
+`../CertainApp/Certain.xcodeproj`. Open it in Xcode and run the **Certain**
 scheme on an iPhone or iOS simulator. The installed app is named **Certain**.
-After editing `../StrongClone/project.yml` or adding or removing Swift files,
-run `xcodegen generate --spec project.yml` from `../StrongClone` before building
+After editing `../CertainApp/project.yml` or adding or removing Swift files,
+run `xcodegen generate --spec project.yml` from `../CertainApp` before building
 so the generated Xcode project includes the current files. Keep the bundle ID
 used by the installed app so it keeps the same workout data container.
 
-The native app has Home, Workouts, Programme, and Nutrition tabs. Home shows
-the latest completed workout for the local day below the greeting; tap the
-compact card for details. Workouts uses
+The native app has Home, Workouts, Programme, Nutrition, and Coaching tabs, and
+supports swiping left or right across root tab screens (including the embedded
+Nutrition diary) without unmounting open tabs.
+Home shows the latest completed workout for the local day below the greeting;
+tap the compact card for details. Programme opens directly into **My programme**
+(Week, Habits, Body, Lifts) with a top-right **Get Certain** pill that switches
+to the **Coaching** tab. Workouts uses
 the existing `WorkoutStore`, active logger, routines, history, and exercise
-library. Open a built-in exercise's **About** page from the library or by
+library, and publishes a **Dynamic Island & Lock Screen Live Activity**
+(`CertainWorkoutWidgets`) showing live workout elapsed time in warm Ember Orange
+and rest countdowns in cool Ice Cyan (tapping opens `certainfitness://workouts/active`
+straight into the active logger). When a rest timer is running, Certain also
+schedules a local notification (`rest_bell.wav` cast-brass bell "tong") so rest
+completion alerts sound even when the app is in the background or locked. Open
+a built-in exercise's **About** page from the library or by
 tapping its name during a workout to see its written cues and form video or guide.
 Open the gear on **Home**, then **Settings → Appearance**, to choose Ember,
 Glacier, Orchid, or Grove. The choice is applied immediately and saved on this
@@ -109,29 +119,63 @@ installation. The native app uses the same palette for the hosted Nutrition and
 Programme views without reloading open forms. The browser preview and public
 site keep their default look.
 
-**Adaptive Theme** is an opt-in switch in the same Appearance screen. Allow
-Music access, then play a song with cover art in the iOS Music app. Certain
-uses a dimmed version of the cover behind its main screens, without changing
-your selected base theme. The workout logger dims the cover further and keeps
-set rows opaque. The app follows track changes while open and refreshes when
-you return. It can fetch the cover from Apple but does not store it, send it
-to the hosted pages, record listening history, or change playback. Only the
-switch and your selected base theme are saved.
-If playback stops, artwork is unavailable, or permission is denied, the app
-uses your selected Ember, Glacier, Orchid, or Grove theme. Spotify and other
-players aren't supported by the iOS Music app integration.
+**Adaptive Theme** is an opt-in switch in the same Appearance screen that uses
+the currently playing **Apple Music** song's album cover (via
+`MPMusicPlayerController` and `SystemMusicPlayer`, with tokenless
+`itunes.apple.com/lookup` fallback) as wallpaper.
+
+Certain shows the cover behind its main screens with a translucent gradient rather
+than blur, without changing your selected base theme. It asks for up to
+2,048 pixels on the longest edge when artwork is available at that size.
+The outgoing cover stays visible while its replacement loads, then the new
+cover fades in and settles. Reduce Motion applies it immediately. The workout
+logger dims the cover further and keeps set rows opaque. The app follows track
+changes while open and refreshes when you return. It does not store covers on
+disk, send them to the hosted pages, record listening history, or change playback.
+If playback stops, artwork is unavailable, or no source is active, the app uses
+your selected Ember, Glacier, Orchid, or Grove theme.
 
 For a device check, keep the `NSAppleMusicUsageDescription` from
-`../StrongClone/project.yml` when building the **StrongClone** scheme. Enable
+`../CertainApp/project.yml` when building the **Certain** scheme. Enable
 the [MusicKit App Service](https://developer.apple.com/documentation/musickit/using-automatic-token-generation-for-apple-music-api)
-for the signed App ID in the Apple developer portal so MusicKit can look up an
-exact track when neither player provides the cover directly. On iPhone, turn on
-Adaptive Theme and switch between a downloaded track and a streamed track
-that isn't in the library, preferably with contrasting covers.
-Check Home, Workouts, Programme, and Nutrition, then pause or turn the switch
-off to confirm the wallpaper clears without reloading an open form. Reduce
-Transparency uses a solid background. The simulator tests use generated covers;
-an iPhone is needed to verify the real Music handoff.
+for the signed App ID in the Apple developer portal when available; if the
+local provisioning profile lacks a MusicKit developer token
+(`.developerTokenRequestFailed`), Certain automatically falls back to Apple's
+first-party `https://itunes.apple.com/lookup?id=<catalogID>` endpoint using only
+the numeric catalog ID and upsizes the returned `*.mzstatic.com` cover URL.
+
+Architecture invariants to preserve when touching `AdaptiveThemeController`:
+- `MPMediaItemArtwork.bounds` and `image(at:)` use **points** (multiplied by
+  display scale by MediaPlayer), whereas `MusicKit.Artwork` uses **pixels**.
+  Convert `coverPixelLimit` (`2048` px) by display scale (`~683` pt at `3x`) so
+  MediaPlayer never rasterizes `6144×6144` px (`151 MB`) bitmaps, and check the
+  decoded `UIImage` pixel dimensions rather than `bounds` points.
+- `MusicKit.Artwork.url(width:height:)` can return internal `musicKit://` URLs
+  for library items; filter with `isAppleArtworkURL` (`https` + `*.mzstatic.com`)
+  before selecting `.url(...)` so library tracks fall back cleanly to local
+  `MPMediaItemArtwork` or `PlayParameters` catalog IDs instead of failing.
+- Keep observation active while `scenePhase != .background` (not just `.active`)
+  so Control Center and Dynamic Island skips (`scenePhase == .inactive`) do not
+  cancel in-flight downloads or miss notifications.
+- `PlaybackArtworkTracks` tracks bounded `leftBehind` history across multi-song
+  skips so a lagging player catching up one or two tracks behind cannot reclaim
+  selection from the leading player.
+
+Physical-iPhone verification checklist (simulator tests use generated covers,
+not live Apple Music IPC):
+1. On a signed iPhone build, turn on Adaptive Theme and queue at least five
+   songs with visibly contrasting covers mixing downloaded library tracks,
+   streamed library tracks (`i.*` IDs), and non-library Apple Music tracks.
+2. Leave Certain on Home and skip forward across all five songs via Control
+   Center or Dynamic Island (`scenePhase == .inactive`). Verify every song
+   settles smoothly with no solid-canvas flash and does not stall after the
+   third skip. Tap Previous to return to an earlier track, then skip twice
+   quickly; only the final track's cover should settle on screen.
+3. Switch songs while Certain is in the background and return to it. Verify the
+   current cover on Home, Workouts, Programme, and Nutrition. With a Nutrition
+   form open, pause Music or turn off Adaptive Theme; the cover should dissolve
+   back to the base theme without closing or reloading the form. Verify Reduce
+   Motion skips the animation and Reduce Transparency keeps a solid background.
 
 The native app keeps its existing workout, habits and measurement stores.
 Nutrition and the **Coach's week** view show the hosted Certain diary and planner
@@ -163,8 +207,8 @@ to the native self-guided training library. Selecting a day in the web preview s
 Workouts detail page. The native app resolves these names against saved routines;
 it does not recreate a removed routine. Accept iOS's **Open** prompt if it appears.
 With the app installed on a booted simulator, the equivalent library check is
-`xcrun simctl openurl booted certainfitness://workouts`. No third-party Strong
-app, template, or API is used, and the website doesn't store workout logs.
+`xcrun simctl openurl booted certainfitness://workouts`. No third-party workout
+tracker, template, or API is used, and the website doesn't store workout logs.
 
 #### Coached and self-guided programmes
 
@@ -242,7 +286,7 @@ app, template, or API is used, and the website doesn't store workout logs.
    The intake questions are not stored; the programme saves only its exercise
    prescriptions and conservative progression settings.
 
-The market reference points are [StrongLifts' progression rules](https://stronglifts.com/stronglifts-5x5/progress/),
+The progression design draws on standard linear 5×5 progression principles,
 [RP Hypertrophy's volume and effort feedback](https://help.rpstrength.com/hc/en-us/articles/43864744488599-Hypertrophy-App-Progressions),
 and [Fitbod's logged performance and RIR](https://help.fitbod.me/hc/en-us/articles/43489869175063-How-does-Fitbod-decide-my-sets-reps-and-weight).
 Certain uses a rep-first progression and no max-effort testing. The

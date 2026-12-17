@@ -7,10 +7,10 @@
   ],
   "routes": [
     { "src": "^/index\\.html$", "status": 308, "headers": { "Location": "/" } },
-    { "src": "^/(certain-app|coach|how-it-works|journal|timeline|programme|start-journey|faq|app|privacy|terms)\\.html$", "status": 308, "headers": { "Location": "/$1" } },
+    { "src": "^/(certain-app|coach|how-it-works|journal|timeline|programme|our-process|start-journey|faq|app|privacy|terms)\\.html$", "status": 308, "headers": { "Location": "/$1" } },
     { "src": "^/life-happens/?$", "status": 308, "headers": { "Location": "/programme" } },
-    { "src": "^/(certain-app|coach|how-it-works|journal|timeline|programme|start-journey|faq|privacy|terms)/$", "status": 308, "headers": { "Location": "/$1" } },
-    { "src": "^/(certain-app|coach|how-it-works|journal|timeline|programme|start-journey|faq)$", "dest": "/$1.html" },
+    { "src": "^/(certain-app|coach|how-it-works|journal|timeline|programme|our-process|start-journey|faq|privacy|terms)/$", "status": 308, "headers": { "Location": "/$1" } },
+    { "src": "^/(certain-app|coach|how-it-works|journal|timeline|programme|our-process|start-journey|faq)$", "dest": "/$1.html" },
     { "src": "^/\\.well-known/apple-app-site-association$", "dest": "/.well-known/apple-app-site-association", "headers": { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=3600" } },
     { "src": "^/api/account/(delete|profile)/?$", "dest": "/api/account/$1.js", "headers": { "Cache-Control": "no-store" } },
     { "src": "^/api/mobile/(.*)$", "dest": "/api/mobile/index.js?route=$1", "headers": { "Cache-Control": "no-store" } },

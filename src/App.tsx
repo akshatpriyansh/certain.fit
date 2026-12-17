@@ -13,6 +13,7 @@ import HowItWorks from "./pages/HowItWorks";
 import Journal from "./pages/Journal";
 import Timeline from "./pages/Timeline";
 import Programme from "./pages/Programme";
+import OurProcess from "./pages/OurProcess";
 import Journey from "./pages/Journey";
 import FAQ from "./pages/FAQ";
 import { certainAppPath } from "./lib/site-pages";
@@ -45,6 +46,7 @@ export const AppContent = () => (
           <Route path="/life-happens" element={<Navigate to="/programme" replace />} />
           <Route path="/timeline" element={<Timeline />} />
           <Route path="/programme" element={<Programme />} />
+          <Route path="/our-process" element={<OurProcess />} />
           <Route path="/start-journey" element={<Journey />} />
           <Route path="/faq" element={<FAQ />} />
           <Route path="*" element={<NotFound />} />

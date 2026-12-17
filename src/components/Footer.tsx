@@ -15,6 +15,7 @@ const Footer = () => (
       <nav className="footer-links" aria-label="Footer">
         <div>
           <h2>Explore</h2>
+          <Link to="/our-process">Our process</Link>
           <Link to="/coach">Before and after</Link>
           <Link to="/how-it-works">How coaching works</Link>
           <Link to="/journal">Growth Journal</Link>

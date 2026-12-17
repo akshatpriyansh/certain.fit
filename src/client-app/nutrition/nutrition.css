@@ -72,9 +72,9 @@ html[data-certain-ios-wallpaper-panels] .ca-app-native .nt-summary {
   border-radius: 11px;
   background: var(--certain-ios-canvas, #101010);
 }
-.nt-protein { --nt-macro: #ff8750; }
-.nt-carbs { --nt-macro: #a0dec5; }
-.nt-fat { --nt-macro: #ffc96e; }
+.nt-protein { --nt-macro: var(--certain-ios-accent, #ff6b1a); }
+.nt-carbs { --nt-macro: var(--certain-ios-companion, #f5c469); }
+.nt-fat { --nt-macro: var(--certain-ios-spark, #58d5c9); }
 .nt-macros dt { display: flex; align-items: center; gap: 5px; color: var(--nt-muted); font-size: 0.7rem; }
 .nt-macros dt span { flex: 0 0 6px; height: 6px; border-radius: 50%; background: var(--nt-macro); }
 .nt-macros dd { overflow-wrap: anywhere; font-weight: 800; font-variant-numeric: tabular-nums; }
@@ -122,8 +122,8 @@ html[data-certain-ios-wallpaper-panels] .ca-app-native .nt-summary {
 .nt-end { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 16px; }
 .nt-muted { color: var(--nt-muted); font-size: 0.78rem; line-height: 1.5; }
 .nt-muted a, a.nt-muted { color: var(--certain-ios-bright, #ffa068); text-decoration: underline; text-underline-offset: 2px; }
-.nt-notice { margin: 0 0 10px; padding: 9px 11px; border: 1px solid #5b3e29; border-radius: 9px; background: #261b14; color: #ffbc93; font-size: 0.82rem; }
-.nt-page .nt-trend-alert { display: flex; align-items: center; gap: 7px; width: 100%; min-height: 44px; margin-top: 11px; padding: 8px 11px; border: 1px solid #68452b; border-radius: 10px; background: #261b14; color: #ffbc93; text-align: left; font-size: 0.81rem; }
+.nt-notice { margin: 0 0 10px; padding: 9px 11px; border: 1px solid var(--certain-ios-line, #5b3e29); border-radius: 9px; background: var(--certain-ios-glow, #261b14); color: var(--certain-ios-companion, #f5c469); font-size: 0.82rem; }
+.nt-page .nt-trend-alert { display: flex; align-items: center; gap: 7px; width: 100%; min-height: 44px; margin-top: 11px; padding: 8px 11px; border: 1px solid var(--certain-ios-line, #68452b); border-radius: 10px; background: var(--certain-ios-glow, #261b14); color: var(--certain-ios-companion, #f5c469); text-align: left; font-size: 0.81rem; }
 .nt-trend-alert svg { flex: none; }
 .nt-alert-arrow { margin-left: auto; }
 .nt-page .nt-local-note { margin-top: 9px; }
@@ -223,7 +223,36 @@ html[data-certain-ios-wallpaper-panels] .ca-app-native .nt-summary {
 .nt-plan .nt-disclosure { padding: 6px 12px; background: var(--nt-surface); }
 
 /* Sleek Minimalist Visual Coach Meal & Recipe Cards */
-.nt-meal-coached { padding: 13px 14px; border-radius: 15px; }
+.nt-meal-coached { padding: 15px 12px; border-radius: 18px; overflow-wrap: anywhere; }
+.nt-meal-status {
+  border-radius: 99px;
+  padding: 5px 8px;
+  background: color-mix(in srgb, var(--nt-orange) 12%, var(--nt-surface));
+  color: var(--certain-ios-bright, #ff9a5d);
+  font-size: .72rem;
+  font-weight: 700;
+}
+.nt-meal-status:not([data-state="Planned"]) {
+  background: color-mix(in srgb, var(--certain-ios-spark, #58d5c9) 12%, var(--nt-surface));
+  color: var(--nt-text);
+}
+.nt-dialog .nt-feedback-link {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  gap: 6px;
+  color: var(--certain-ios-bright, #ff9a5d);
+  font-size: .9rem;
+  font-weight: 700;
+}
+.nt-page .nt-diary-toolbar, .nt-diary-toolbar .nt-actions { flex-wrap: wrap; }
+.ca-app-native .nt-summary, .ca-app-native .nt-switch { border-radius: 20px; }
+.ca-app-native .nt-macros > div { background: transparent; padding: 4px 0; }
+.ca-app-native .nt-macros progress { width: 100%; height: 6px; }
+.ca-app-native .nt-calorie-ring { flex-basis: min(28%, 108px); }
+.ca-app-native .nt-date-bar { margin-top: 12px; }
+.ca-app-native .nt-switch button { border-radius: 16px; min-height: 42px; }
 .nt-slot-trigger {
   display: flex;
   width: 100%;
@@ -265,9 +294,9 @@ html[data-certain-ios-wallpaper-panels] .ca-app-native .nt-summary {
   border-radius: 999px;
   background: var(--certain-ios-raised, #242424);
 }
-.nt-seg-p { background: #ff8750; border-radius: 999px; }
-.nt-seg-c { background: #a0dec5; border-radius: 999px; }
-.nt-seg-f { background: #ffc96e; border-radius: 999px; }
+.nt-seg-p { background: var(--certain-ios-accent, #ff6b1a); border-radius: 999px; }
+.nt-seg-c { background: var(--certain-ios-companion, #f5c469); border-radius: 999px; }
+.nt-seg-f { background: var(--certain-ios-spark, #58d5c9); border-radius: 999px; }
 .nt-macro-dots { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .nt-dot-pill {
   display: inline-flex;
@@ -280,9 +309,9 @@ html[data-certain-ios-wallpaper-panels] .ca-app-native .nt-summary {
 }
 .nt-dot-pill strong { color: var(--nt-text); font-weight: 800; }
 .nt-dot-pill i { width: 6px; height: 6px; border-radius: 50%; }
-.nt-dot-pill.is-p i { background: #ff8750; }
-.nt-dot-pill.is-c i { background: #a0dec5; }
-.nt-dot-pill.is-f i { background: #ffc96e; }
+.nt-dot-pill.is-p i { background: var(--certain-ios-accent, #ff6b1a); }
+.nt-dot-pill.is-c i { background: var(--certain-ios-companion, #f5c469); }
+.nt-dot-pill.is-f i { background: var(--certain-ios-spark, #58d5c9); }
 
 /* Expanded Drawer: Compact Visual Weight Chips & Sleek Recipe Box */
 .nt-coach-drawer {
@@ -331,9 +360,9 @@ html[data-certain-ios-wallpaper-panels] .ca-app-native .nt-summary {
   overflow: hidden;
   border-radius: 999px;
 }
-.nt-recipe-prop-bar > span { border-radius: 999px; background: color-mix(in srgb, var(--nt-orange) 72%, #fff 12%); }
-.nt-recipe-prop-bar > span:nth-child(2n) { background: color-mix(in srgb, #a0dec5 78%, transparent); }
-.nt-recipe-prop-bar > span:nth-child(3n) { background: color-mix(in srgb, #ffc96e 78%, transparent); }
+.nt-recipe-prop-bar > span { border-radius: 999px; background: color-mix(in srgb, var(--certain-ios-accent, #ff6b1a) 78%, #fff 10%); }
+.nt-recipe-prop-bar > span:nth-child(2n) { background: color-mix(in srgb, var(--certain-ios-companion, #f5c469) 82%, transparent); }
+.nt-recipe-prop-bar > span:nth-child(3n) { background: color-mix(in srgb, var(--certain-ios-spark, #58d5c9) 82%, transparent); }
 
 .nt-recipe-chip-grid, .nt-food-chip-grid {
   display: grid;

@@ -94,6 +94,23 @@ test("trailing slashes resolve to the same canonical and head values are HTML-es
   assert.ok(head.includes("Nutrition &amp; &quot;Fitness&quot; &lt;Coaching&gt;"));
 });
 
+test("the process page exposes five accessible starting points and deployable chapter links", async () => {
+  const html = await readFile(new URL("../dist/our-process.html", import.meta.url), "utf8");
+  const choices = html.match(/<button\b[^>]*class="process-choice"[^>]*>/g) || [];
+  assert.equal(choices.length, 5);
+  assert.equal(choices.filter(button => button.includes('aria-pressed="true"')).length, 1);
+  assert.ok(choices.every(button => button.includes('type="button"') && button.includes('aria-controls="process-recognition-detail"')));
+  assert.ok(html.includes('id="process-recognition-detail" aria-live="polite"'));
+  for (const match of html.matchAll(/href="#(process-[^"]+)"/g)) {
+    assert.ok(html.includes(`id="${match[1]}"`), `Missing chapter: ${match[1]}`);
+  }
+  const config = JSON.parse(await readFile(new URL("../vercel.json", import.meta.url), "utf8"));
+  const routeFor = path => config.routes.find(route => route.src && new RegExp(route.src).test(path));
+  assert.equal(routeFor("/our-process")?.dest, "/$1.html");
+  assert.equal(routeFor("/our-process/")?.headers?.Location, "/$1");
+  assert.equal(routeFor("/our-process.html")?.headers?.Location, "/$1");
+});
+
 test("account API endpoints enforce WORKOS_CLIENT_ID precedence and safe JSON parsing", async () => {
   const { default: profileHandler } = await import("../api/account/profile.js");
   const { default: deleteHandler } = await import("../api/account/delete.js");

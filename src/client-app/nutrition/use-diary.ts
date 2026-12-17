@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { diarySchema, emptyDiary, type Diary } from "./model";
 
 const storageKey = "certain:nutrition:v1";
@@ -27,19 +27,23 @@ export function useDiary() {
     return () => window.removeEventListener("storage", refresh);
   }, []);
 
-  function change(update: (current: Diary) => Diary): string | null {
+  const change = useCallback((update: (current: Diary) => Diary): string | null => {
     const latest = restore();
     if (latest.error) return latest.error;
-    const result = diarySchema.safeParse(update(latest.diary));
+    const next = update(latest.diary);
+    if (next === latest.diary) return null;
+    const result = diarySchema.safeParse(next);
     if (!result.success) return "This change exceeds the diary's limits. Check the portions and the number of items.";
     try {
-      localStorage.setItem(storageKey, JSON.stringify(result.data));
+      const serialized = JSON.stringify(result.data);
+      if (serialized === JSON.stringify(latest.diary)) return null;
+      localStorage.setItem(storageKey, serialized);
       setSaved({ diary: result.data, error: null });
       return null;
     } catch {
       return "Couldn't save to this browser. Check storage permissions or available space.";
     }
-  }
+  }, []);
 
   return { diary: saved.diary, storageError: saved.error, change };
 }

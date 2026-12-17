@@ -103,7 +103,12 @@ export const diarySchema = z.object({
   recipes: z.array(recipeSchema).max(120),
   plan: z.record(dateKey, planDaySchema),
   coachWeekStart: dateKey.optional(),
-  targets: z.object({ calories: z.number().int().min(1).max(10000), protein: z.number().int().min(1).max(1000) }),
+  targets: z.object({
+    calories: z.number().int().min(1).max(10000),
+    protein: z.number().int().min(1).max(1000),
+    fat: z.number().int().min(1).max(600).optional(),
+    carbs: z.number().int().min(0).max(2000).optional(),
+  }),
 });
 export type Diary = z.infer<typeof diarySchema>;
 export const emptyDiary: Diary = { version: 1, days: {}, recipes: [], plan: {}, targets: { calories: 2100, protein: 130 } };

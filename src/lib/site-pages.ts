@@ -8,6 +8,7 @@ export const sitePages = [
   { path: "/journal", label: "Journal", title: "The Growth Journal", inHeader: false },
   { path: "/timeline", label: "How long will it take me?", title: "How long will it take me?" },
   { path: "/programme", label: "Programme", title: "The CERTAIN programme", inHeader: false },
+  { path: "/our-process", label: "Our process", title: "Our process", inHeader: false },
   { path: "/faq", label: "FAQs", title: "Your questions answered" },
 ];
 

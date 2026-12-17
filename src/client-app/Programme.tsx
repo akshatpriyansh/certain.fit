@@ -124,7 +124,7 @@ export default function Programme({ checked, onToggleHabit, photos, onChangePhot
   const [section, setSection] = useState<"Week" | "Habits" | "Body" | "Lifts">("Week");
   const [params] = useSearchParams();
   const showExamples = params.get("coach") !== "1" && !diary.coachWeekStart;
-  if (isEmbeddedClient) return <ProgrammePlan diary={diary} changeDiary={changeDiary} showExamples={showExamples} />;
+  if (isEmbeddedClient) return <ProgrammePlan diary={diary} changeDiary={changeDiary} showExamples={false} />;
   if (params.get("view") !== "plan") {
     return (
       <>

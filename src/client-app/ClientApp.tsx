@@ -9,8 +9,8 @@ import Workouts from "./Workouts";
 import { PageHeader } from "./shared";
 import { useDiary } from "./nutrition/use-diary";
 import { dayKey } from "./nutrition/model";
-import { isEmbeddedClient, publishNativeDailySummary, publishNativeTargets, type NativeDayNutritionSummary } from "./app-host";
-import { parseCoachNutritionPlan, type CoachNutritionEnvelope } from "./nutrition/coach-plan";
+import { isEmbeddedClient, nativePlan, publishNativeDailySummary } from "./app-host";
+import { parseCoachNutritionPlan, resolveCoachNutritionDay, summarizeDiaryDay } from "./nutrition/coach-plan";
 import "./client-app.css";
 import "./nutrition/nutrition.css";
 
@@ -75,26 +75,23 @@ function ClientLayout({ storageError }: { storageError: string | null }) {
 }
 
 export default function ClientApp() {
-  const location = useLocation();
-  const [checked, setChecked] = useState<HabitId[]>(["walk"]);
+  const [checked, setChecked] = useState<HabitId[]>([]);
   const [photos, setPhotos] = useState<Partial<Record<PhotoView, File>>>({});
   const { diary, storageError, change } = useDiary();
-  const [coachPlan, setCoachPlan] = useState<CoachNutritionEnvelope | null>(() => {
-    if (typeof window === "undefined") return null;
-    const injected = (window as Window & { __certainCoachNutritionPlan?: unknown }).__certainCoachNutritionPlan;
-    return parseCoachNutritionPlan(injected);
-  });
+  const [coachPlan, setCoachPlan] = useState(() => parseCoachNutritionPlan(nativePlan()));
+  const [bridgeError, setBridgeError] = useState<string | null>(null);
+  const didSeedTargets = useRef(false);
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    const syncFromGlobal = () => {
-      const injected = (window as Window & { __certainCoachNutritionPlan?: unknown }).__certainCoachNutritionPlan;
-      setCoachPlan(parseCoachNutritionPlan(injected));
-    };
-    syncFromGlobal();
+    if (!isEmbeddedClient) return;
+    // The signed-in app already caches the plan. Never resurrect a previous account's browser copy.
+    try {
+      window.localStorage.removeItem("certain.coachNutritionPlan.v1");
+    } catch {
+      setBridgeError("Couldn't clear the old plan cache. Check device storage.");
+    }
     const onPlanEvent = (event: Event) => {
-      const detail = (event as CustomEvent<unknown>).detail;
-      setCoachPlan(parseCoachNutritionPlan(detail));
+      setCoachPlan(parseCoachNutritionPlan((event as CustomEvent<unknown>).detail));
     };
     window.addEventListener("certain:coach-nutrition-plan", onPlanEvent);
     return () => window.removeEventListener("certain:coach-nutrition-plan", onPlanEvent);
@@ -110,12 +107,12 @@ export default function ClientApp() {
       ) {
         const cleanFat = fat !== undefined && Number.isInteger(fat) && fat >= 15 && fat <= 600 ? fat : undefined;
         const cleanCarbs = carbs !== undefined && Number.isInteger(carbs) && carbs >= 0 && carbs <= 2000 ? carbs : undefined;
-        change((current) => {
+        const error = change((current) => {
           const next = {
             calories: cal,
             protein: pro,
-            ...(cleanFat !== undefined ? { fat: cleanFat } : (current.targets.fat !== undefined ? { fat: current.targets.fat } : {})),
-            ...(cleanCarbs !== undefined ? { carbs: cleanCarbs } : (current.targets.carbs !== undefined ? { carbs: current.targets.carbs } : {})),
+            ...(cleanFat !== undefined ? { fat: cleanFat } : {}),
+            ...(cleanCarbs !== undefined ? { carbs: cleanCarbs } : {}),
           };
           if (
             current.targets.calories === next.calories &&
@@ -125,18 +122,16 @@ export default function ClientApp() {
           ) return current;
           return { ...current, targets: next };
         });
+        setBridgeError(error);
       }
     };
 
-    const params = new URLSearchParams(location.search || window.location.search);
-    const nativeCal = Number(params.get("calories") || "");
-    const nativePro = Number(params.get("protein") || "");
-    const rawFat = params.get("fat");
-    const rawCarbs = params.get("carbs");
-    const nativeFat = rawFat ? Number(rawFat) : undefined;
-    const nativeCarbs = rawCarbs ? Number(rawCarbs) : undefined;
-    if (nativeCal && nativePro) {
-      applyTargets(nativeCal, nativePro, nativeFat, nativeCarbs);
+    if (!didSeedTargets.current) {
+      didSeedTargets.current = true;
+      const params = new URLSearchParams(window.location.search);
+      applyTargets(Number(params.get("calories")), Number(params.get("protein")),
+        params.has("fat") ? Number(params.get("fat")) : undefined,
+        params.has("carbs") ? Number(params.get("carbs")) : undefined);
     }
 
     const onNativeTargets = (event: Event) => {
@@ -152,48 +147,22 @@ export default function ClientApp() {
     };
     window.addEventListener("certain:native-targets", onNativeTargets);
     return () => window.removeEventListener("certain:native-targets", onNativeTargets);
-  }, [change, location.search, storageError]);
-
-  useEffect(() => {
-    if (storageError) return;
-    if (isEmbeddedClient) {
-      const params = new URLSearchParams(window.location.search);
-      const urlCal = Number(params.get("calories") || "");
-      const urlPro = Number(params.get("protein") || "");
-      // Avoid echoing stale localStorage targets back over native prescribed targets during initial hydration
-      if (
-        Number.isInteger(urlCal) && urlCal >= 800 && urlCal <= 10000 &&
-        Number.isInteger(urlPro) && urlPro >= 25 && urlPro <= 1000 &&
-        (diary.targets.calories !== urlCal || diary.targets.protein !== urlPro)
-      ) {
-        return;
-      }
-    }
-    publishNativeTargets(diary.targets.calories, diary.targets.protein);
-  }, [diary.targets.calories, diary.targets.protein, storageError]);
+  }, [change, storageError]);
 
   useEffect(() => {
     if (storageError || !isEmbeddedClient) return;
-    const today = dayKey();
-    const todayEntries = diary.days[today]?.entries ?? [];
-    const todayCalories = todayEntries.reduce((sum, e) => sum + (e.nutrients.calories || 0), 0);
-    const todayProtein = todayEntries.reduce((sum, e) => sum + (e.nutrients.protein || 0), 0);
+    const emitSummary = () => {
+      const today = dayKey();
+      const recent = Object.keys(diary.days).filter(d => d <= today).sort().slice(-14)
+        .map(d => summarizeDiaryDay(d, diary.days[d].entries, resolveCoachNutritionDay(coachPlan, d)));
+      const logged = recent.find(d => d.dayKey === today);
+      publishNativeDailySummary(today, logged?.calories ?? 0, logged?.protein ?? 0, recent);
+    };
 
-    const sortedDays = Object.keys(diary.days).sort().slice(-14);
-    const recent: NativeDayNutritionSummary[] = sortedDays.map((dk) => {
-      const entries = diary.days[dk]?.entries ?? [];
-      const offplanMeals = entries.filter((e) => typeof e.plannedMeal === "string" && e.plannedMeal.startsWith("offplan:")).length;
-      return {
-        dayKey: dk,
-        calories: Math.round(entries.reduce((s, e) => s + (e.nutrients.calories || 0), 0)),
-        protein: Math.round(entries.reduce((s, e) => s + (e.nutrients.protein || 0), 0)),
-        entriesCount: entries.length,
-        ...(offplanMeals > 0 ? { offplanMeals } : {}),
-      };
-    }).filter((d) => d.entriesCount > 0);
-
-    publishNativeDailySummary(today, todayCalories, todayProtein, recent);
-  }, [diary.days, storageError]);
+    emitSummary();
+    window.addEventListener("certain:request-daily-summary", emitSummary);
+    return () => window.removeEventListener("certain:request-daily-summary", emitSummary);
+  }, [coachPlan, diary.days, storageError]);
 
   function toggleHabit(id: HabitId) {
     setChecked((previous) => previous.includes(id) ? previous.filter((item) => item !== id) : [...previous, id]);
@@ -205,7 +174,7 @@ export default function ClientApp() {
 
   return (
     <Routes>
-      <Route element={<ClientLayout storageError={storageError} />}>
+      <Route element={<ClientLayout storageError={storageError ?? bridgeError} />}>
         <Route index element={<Home targets={diary.targets} />} />
         <Route path="workouts" element={<Workouts />} />
         <Route

@@ -56,6 +56,12 @@ export const seoPages: Page[] = [
     description: "Learn how Certain connects nutrition, movement, mindset and habits in a personalised coaching programme built around your health and everyday life.",
   },
   {
+    path: "/our-process",
+    label: "Our process",
+    title: "Our Process for Lasting Weight Loss | Certain Health",
+    description: "Find your starting point with Certain's weight-loss coaching. Explore clarity, consistency, sustainable habits, informed adjustments and self-trust.",
+  },
+  {
     path: "/start-journey",
     label: "Start your journey",
     title: "Start Your Coaching Journey | Certain Health",
