@@ -4,6 +4,7 @@ export const certainAppPath = "/certain-app";
 export const sitePages = [
   { path: certainAppPath, label: "Certain App", title: "Certain App" },
   { path: "/coach", label: "Before and after", title: "Before and after · Akshat’s story" },
+  { path: "/editorials", label: "Editorials", title: "Editorials & Essays" },
   { path: "/how-it-works", label: "How it works", title: "How CERTAIN works", inHeader: false },
   { path: "/journal", label: "Journal", title: "The Growth Journal", inHeader: false },
   { path: "/timeline", label: "How long will it take me?", title: "How long will it take me?" },

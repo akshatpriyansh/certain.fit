@@ -189,6 +189,30 @@ ALTER TABLE public.app_client_telemetry ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.checkins ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.app_events ENABLE ROW LEVEL SECURITY;
 
+-- 10. First-Party Cookie-Free Editorial Analytics
+CREATE TABLE IF NOT EXISTS public.editorial_events (
+  id              BIGSERIAL PRIMARY KEY,
+  event_uuid      UUID NOT NULL UNIQUE,
+  slug            TEXT NOT NULL,
+  visitor_hash    TEXT NOT NULL,
+  session_id      TEXT NOT NULL,
+  event_type      TEXT NOT NULL,
+  source_channel  TEXT NOT NULL DEFAULT 'direct',
+  device_type     TEXT NOT NULL DEFAULT 'desktop',
+  country         TEXT,
+  scroll_pct      INTEGER,
+  active_seconds  INTEGER,
+  copied_text     TEXT,
+  cta_target      TEXT,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS ix_editorial_events_slug_ts
+  ON public.editorial_events(slug, created_at DESC);
+
+ALTER TABLE public.editorial_events ENABLE ROW LEVEL SECURITY;
+
+
 -- 10. Coaching upgrade. Run this entire section once on existing installations.
 BEGIN;
 ALTER TABLE public.app_clients

@@ -30,11 +30,11 @@ const Navigation = () => (
                 <DropdownMenu.Item asChild><Link to="/#certain-360">Certain 360</Link></DropdownMenu.Item>
                 <DropdownMenu.Item asChild><Link to="/programme">Programme overview</Link></DropdownMenu.Item>
                 <DropdownMenu.Item asChild><Link to="/how-it-works">How coaching works</Link></DropdownMenu.Item>
-                <DropdownMenu.Item asChild><Link to="/journal">Growth Journal</Link></DropdownMenu.Item>
               </DropdownMenu.Content>
             </DropdownMenu.Root>
           </li>
           <li><NavLink to="/coach" className={({ isActive }) => isActive ? "is-current" : undefined}>Our story</NavLink></li>
+          <li><NavLink to="/editorials" className={({ isActive }) => isActive ? "is-current" : undefined}>Editorials</NavLink></li>
           <li><NavLink to="/timeline" className={({ isActive }) => isActive ? "is-current" : undefined}>How long will it take me?</NavLink></li>
         </ul>
       </nav>
@@ -57,7 +57,6 @@ const Navigation = () => (
       <Link to="/#certain-360">Certain 360</Link>
       <NavLink to="/programme">Programme overview</NavLink>
       <NavLink to="/how-it-works">How coaching works</NavLink>
-      <NavLink to="/journal">Growth Journal</NavLink>
       {navigationPages.map((page) => (
         <NavLink key={page.path} to={page.path}>
           {page.label}

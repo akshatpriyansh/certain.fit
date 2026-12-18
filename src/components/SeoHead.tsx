@@ -16,22 +16,24 @@ export default function SeoHead() {
       }
       element.content = content;
     };
+    const ogImg = page.ogImage || socialImage;
+    const ogType = page.ogType || "website";
     meta("name", "description", page.description);
     meta("name", "robots", page.robots);
     meta("property", "og:site_name", siteName);
-    meta("property", "og:type", "website");
+    meta("property", "og:type", ogType);
     meta("property", "og:title", page.title);
     meta("property", "og:description", page.description);
     meta("property", "og:url", siteOrigin + page.path);
-    meta("property", "og:image", socialImage);
+    meta("property", "og:image", ogImg);
     meta("property", "og:image:width", "1200");
     meta("property", "og:image:height", "630");
-    meta("property", "og:image:alt", "Certain Health: personalised online nutrition and fitness coaching");
+    meta("property", "og:image:alt", page.title);
     meta("name", "twitter:card", "summary_large_image");
     meta("name", "twitter:title", page.title);
     meta("name", "twitter:description", page.description);
-    meta("name", "twitter:image", socialImage);
-    meta("name", "twitter:image:alt", "Certain Health: personalised online nutrition and fitness coaching");
+    meta("name", "twitter:image", ogImg);
+    meta("name", "twitter:image:alt", page.title);
 
     let canonical = document.head.querySelector<HTMLLinkElement>('link[rel="canonical"]');
     if (page.canonical) {

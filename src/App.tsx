@@ -16,6 +16,8 @@ import Programme from "./pages/Programme";
 import OurProcess from "./pages/OurProcess";
 import Journey from "./pages/Journey";
 import FAQ from "./pages/FAQ";
+import Editorials from "./pages/Editorials";
+import EditorialPost from "./pages/EditorialPost";
 import { certainAppPath } from "./lib/site-pages";
 import SeoHead from "./components/SeoHead";
 
@@ -49,6 +51,8 @@ export const AppContent = () => (
           <Route path="/our-process" element={<OurProcess />} />
           <Route path="/start-journey" element={<Journey />} />
           <Route path="/faq" element={<FAQ />} />
+          <Route path="/editorials" element={<Editorials />} />
+          <Route path="/editorials/:slug" element={<EditorialPost />} />
           <Route path="*" element={<NotFound />} />
         </Route>
       </Routes>

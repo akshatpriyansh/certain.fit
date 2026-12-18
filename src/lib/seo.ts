@@ -1,4 +1,5 @@
 import { coachCredentials } from "./coach-credentials";
+import { publishedEditorials } from "./editorials";
 import heroImage from "@/assets/akshat-hero-seo.webp";
 
 export const siteOrigin = "https://www.certain.fit";
@@ -10,9 +11,13 @@ type Page = {
   label: string;
   title: string;
   description: string;
+  ogImage?: string;
+  ogType?: "website" | "article";
+  publishedAt?: string;
+  updatedAt?: string;
 };
 
-export const seoPages: Page[] = [
+const baseSeoPages: Page[] = [
   {
     path: "/",
     label: "Home",
@@ -73,6 +78,26 @@ export const seoPages: Page[] = [
     title: "Nutrition & Weight-Loss Coaching FAQs | Certain Health",
     description: "Get answers about Certain's coaching, check-ins, food plans, WhatsApp support and getting started with a personalised nutrition and fitness programme.",
   },
+  {
+    path: "/editorials",
+    label: "Editorials",
+    title: "Editorials & Essays | Certain Health",
+    description: "Long-form editorials and essays by Akshat on metabolism, bloodwork, sustainable fat loss, and nutrition habits built around everyday life.",
+  },
+];
+
+export const seoPages: Page[] = [
+  ...baseSeoPages,
+  ...publishedEditorials.map(post => ({
+    path: `/editorials/${post.slug}`,
+    label: post.title,
+    title: `${post.title} | ${siteName}`,
+    description: post.summary || post.subtitle || `An editorial by ${post.author} on Certain Health.`,
+    ogImage: post.ogImage ? `${siteOrigin}${post.ogImage}` : socialImage,
+    ogType: "article" as const,
+    publishedAt: post.publishedAt,
+    updatedAt: post.updatedAt,
+  })),
 ];
 
 export type PageSeo = Page & { canonical?: string; robots: string; heroImage?: string };
@@ -139,6 +164,31 @@ export function structuredData(page: PageSeo) {
       { "@type": "Service", "@id": `${siteOrigin}/#certain-nutrition`, name: "Certain Nutrition", serviceType: "Personalised nutrition coaching", url: `${siteOrigin}/#certain-nutrition`, provider: { "@id": organization } },
       { "@type": "Service", "@id": `${siteOrigin}/#certain-360`, name: "Certain 360", serviceType: "Nutrition, movement, sleep, stress and recovery coaching", url: `${siteOrigin}/#certain-360`, provider: { "@id": organization } },
     );
+  } else if (page.path.startsWith("/editorials/")) {
+    graph.push(
+      {
+        "@type": "BlogPosting",
+        "@id": `${page.canonical}#editorial`,
+        headline: page.label,
+        description: page.description,
+        url: page.canonical,
+        image: page.ogImage || socialImage,
+        datePublished: page.publishedAt,
+        dateModified: page.updatedAt || page.publishedAt,
+        author: { "@type": "Person", "@id": founder, name: "Akshat", url: `${siteOrigin}/coach` },
+        publisher: { "@id": organization },
+        mainEntityOfPage: { "@id": `${page.canonical}#webpage` },
+        inLanguage: "en",
+      },
+      {
+        "@type": "BreadcrumbList",
+        itemListElement: [
+          { "@type": "ListItem", position: 1, name: "Home", item: `${siteOrigin}/` },
+          { "@type": "ListItem", position: 2, name: "Editorials", item: `${siteOrigin}/editorials` },
+          { "@type": "ListItem", position: 3, name: page.label, item: page.canonical },
+        ],
+      },
+    );
   } else {
     graph.push({
       "@type": "BreadcrumbList",
@@ -157,26 +207,29 @@ export function serializeStructuredData(data: ReturnType<typeof structuredData>)
 
 export function renderSeoHead(page: PageSeo) {
   const escape = (value: string) => value.replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]!);
+  const ogImg = page.ogImage || socialImage;
+  const ogType = page.ogType || "website";
   const metadata = [
     `<title>${escape(page.title)}</title>`,
     `<meta name="description" content="${escape(page.description)}" />`,
     `<meta name="robots" content="${escape(page.robots)}" />`,
     ...(page.canonical ? [`<link rel="canonical" href="${escape(page.canonical)}" />`] : []),
     ...(page.heroImage ? [`<link id="seo-hero-preload" rel="preload" as="image" href="${escape(page.heroImage)}" fetchpriority="high" />`] : []),
+    `<link rel="alternate" type="application/rss+xml" title="Certain Health Editorials" href="${siteOrigin}/rss.xml" />`,
     `<meta property="og:site_name" content="${siteName}" />`,
-    `<meta property="og:type" content="website" />`,
+    `<meta property="og:type" content="${ogType}" />`,
     `<meta property="og:title" content="${escape(page.title)}" />`,
     `<meta property="og:description" content="${escape(page.description)}" />`,
     `<meta property="og:url" content="${escape(siteOrigin + page.path)}" />`,
-    `<meta property="og:image" content="${socialImage}" />`,
+    `<meta property="og:image" content="${escape(ogImg)}" />`,
     `<meta property="og:image:width" content="1200" />`,
     `<meta property="og:image:height" content="630" />`,
-    `<meta property="og:image:alt" content="Certain Health: personalised online nutrition and fitness coaching" />`,
+    `<meta property="og:image:alt" content="${escape(page.title)}" />`,
     `<meta name="twitter:card" content="summary_large_image" />`,
     `<meta name="twitter:title" content="${escape(page.title)}" />`,
     `<meta name="twitter:description" content="${escape(page.description)}" />`,
-    `<meta name="twitter:image" content="${socialImage}" />`,
-    `<meta name="twitter:image:alt" content="Certain Health: personalised online nutrition and fitness coaching" />`,
+    `<meta name="twitter:image" content="${escape(ogImg)}" />`,
+    `<meta name="twitter:image:alt" content="${escape(page.title)}" />`,
   ];
   const data = serializeStructuredData(structuredData(page));
   if (data) metadata.push(`<script id="seo-structured-data" type="application/ld+json">${data}</script>`);

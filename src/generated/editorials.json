@@ -1,0 +1,38 @@
+{
+  "generatedAt": "2026-12-18T07:52:07+00:00",
+  "tags": [
+    {
+      "tag": "Metabolism",
+      "count": 1
+    },
+    {
+      "tag": "Sustainable Fat Loss",
+      "count": 1
+    }
+  ],
+  "posts": [
+    {
+      "slug": "seeded-editorial",
+      "title": "Seeded Editorial",
+      "subtitle": "",
+      "summary": "Seed section Seed body.",
+      "author": "Akshat",
+      "publishedAt": "2026-12-18",
+      "updatedAt": "2026-12-18",
+      "tags": [
+        "Metabolism",
+        "Sustainable Fat Loss"
+      ],
+      "readingMinutes": 1,
+      "wordCount": 4,
+      "toc": [
+        {
+          "id": "sec-seed-section",
+          "text": "Seed section"
+        }
+      ],
+      "html": "<h2 id=\"sec-seed-section\">Seed section</h2>\n<p class=\"ed-lead-para\">Seed body.</p>",
+      "ogImage": "/social-preview.png"
+    }
+  ]
+}
