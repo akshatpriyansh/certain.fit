@@ -55,7 +55,7 @@ python3 skills/deploy-certain-platform/scripts/backup_supabase_cloud.py
 
 This exports every `public.*` table (`app_clients`, `app_blood_reports`,
 `app_weekly_checkins`, `checkins`, `app_client_telemetry`, `app_events`,
-`app_consultation_leads`, `app_coaching`) as JSON and downloads every binary
+`app_consultation_leads`, `app_coaching`, `app_coaching_days` when present) as JSON and downloads every binary
 object from `blood-reports` and `checkin-photos` into a `0700`-protected folder
 under `/Users/mayankvarma/Downloads/certain-crm/backups/supabase-cloud-<timestamp>/`
 with byte-size verification in `manifest.json`.
@@ -75,6 +75,14 @@ sleep 3
 ---
 
 ## 3. Web & Serverless API Deployment (`certain.fit` → Vercel + GitHub)
+
+**Landscape / build 39 prerequisite:** Follow the release checklist at the top of
+`certain.fit/docs/software-gaps-audit.md` before deploying the app or coaching
+handler. Apply the complete section 10 transaction in `supabase/schema.sql` after
+backup. Verify the `app_coaching_days` relationship, `record_coaching_day` RPC
+and expanded inbox view. Keep `coaching_version = 1` for older apps; new actions
+use the GET coaching feed's capabilities. Deploy API and diary before restarting
+the CRM and distributing iOS. This checklist is not a record of deployment.
 
 ### Step 3.1 — Run All Web & API Tests
 ```bash

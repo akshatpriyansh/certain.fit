@@ -25,6 +25,29 @@ const { nutrientTrends } = load("trends");
 const { findFoods, validBarcode, canonicalBarcode, productFood } = load("catalog");
 const catalog = JSON.parse(readFileSync(join(root, "public/foods/indian-foods.json"), "utf8")).map((item) => foodSchema.parse(item));
 
+test("a cold meal request is consumed once and later requests use the current native bridge", t => {
+  const host = new EventTarget();
+  const cold = { day: "2026-12-17", mealID: "lunch-1", planVersion: 3 };
+  host.location = { search: "?native=1" };
+  host.__certainPendingDiaryDestination = cold;
+  globalThis.window = host;
+  t.after(() => { delete globalThis.window; });
+  const { listenForDiaryDestination } = load("../app-host");
+  const received = [];
+  host.webkit = { messageHandlers: { certainDiary: { postMessage() {} } } };
+  const listen = () => listenForDiaryDestination(value => received.push(value));
+  listen()();
+  const stop = listen();
+  assert.deepEqual(received, [cold]);
+  const next = { ...cold, mealID: "lunch-2" };
+  const send = () => host.dispatchEvent(Object.assign(new Event("certain:open-diary", { cancelable: true }), { detail: next }));
+  assert.equal(send(), false);
+  delete host.webkit;
+  assert.equal(send(), true);
+  stop();
+  assert.deepEqual(received, [cold, next]);
+});
+
 test("catalogue finds Indian names and aliases and scales a portion from 100 g", () => {
   assert.equal(new Set(catalog.map((food) => food.id)).size, catalog.length);
   assert.ok(catalog.length > 50);

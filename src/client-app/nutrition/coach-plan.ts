@@ -75,6 +75,7 @@ export type CoachScheduledDay = {
 };
 
 export type CoachNutritionEnvelope = {
+  version?: number;
   planTitle: string;
   startDate: string;
   endDate: string;
@@ -204,6 +205,7 @@ function normalizeMeal(raw: Record<string, unknown>, datePrefix: string, index: 
 export function parseCoachNutritionPlan(rawInput: unknown): CoachNutritionEnvelope | null {
   if (!rawInput || typeof rawInput !== "object") return null;
   const root = rawInput as Record<string, unknown>;
+  const version = typeof root.version === "number" && Number.isSafeInteger(root.version) ? root.version : undefined;
 
   const npObj = (
     (root.nutritionPlan && typeof root.nutritionPlan === "object" ? root.nutritionPlan : null) ||
@@ -285,7 +287,7 @@ export function parseCoachNutritionPlan(rawInput: unknown): CoachNutritionEnvelo
     if (days.length > 0) {
       const endDate = String(npObj.end_date ?? days.map(d => d.date).sort().at(-1));
       if (!isDayKey(endDate) || endDate < startDate) return null;
-      return { planTitle, startDate, endDate, repeats: npObj.repeats_for_month === true,
+      return { version, planTitle, startDate, endDate, repeats: npObj.repeats_for_month === true,
         mealsText, notesText, templateCount, templateDays, days };
     }
     return null;
@@ -325,6 +327,7 @@ export function parseCoachNutritionPlan(rawInput: unknown): CoachNutritionEnvelo
 
     if (templateDays.length > 0) {
       return {
+        version,
         planTitle: String(root.title || "Coach Meal Plan"),
         startDate,
         endDate: daysFrom(startDate, templateDays.length - 1),

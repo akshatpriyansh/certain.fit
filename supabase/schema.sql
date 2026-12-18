@@ -257,9 +257,36 @@ CREATE INDEX IF NOT EXISTS ix_coaching_owner_updated ON public.app_coaching(work
 CREATE INDEX IF NOT EXISTS ix_coaching_updated ON public.app_coaching(updated_at DESC,id);
 ALTER TABLE public.app_coaching ENABLE ROW LEVEL SECURITY;
 
+-- An unscheduled proposal keeps its review date without creating daily tasks.
+ALTER TABLE public.app_coaching
+  ADD COLUMN IF NOT EXISTS action_label TEXT CHECK (length(action_label) BETWEEN 1 AND 48),
+  ADD COLUMN IF NOT EXISTS action_time TEXT CHECK (action_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'),
+  ADD COLUMN IF NOT EXISTS action_timezone TEXT,
+  ADD COLUMN IF NOT EXISTS action_dates DATE[] NOT NULL DEFAULT '{}',
+  ADD COLUMN IF NOT EXISTS response_changed BOOLEAN NOT NULL DEFAULT false;
+
+CREATE TABLE IF NOT EXISTS public.app_coaching_days (
+  coaching_id UUID NOT NULL REFERENCES public.app_coaching(id) ON DELETE CASCADE,
+  action_date DATE NOT NULL,
+  response TEXT NOT NULL CHECK (response IN ('done','skipped')),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (coaching_id,action_date)
+);
+ALTER TABLE public.app_coaching_days ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.app_coaching_days FROM anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.app_coaching_days TO service_role;
+
 CREATE OR REPLACE FUNCTION public.bump_coaching_revision() RETURNS trigger
 LANGUAGE plpgsql SET search_path = public AS $$
 BEGIN
+  IF NEW.action_dates IS DISTINCT FROM OLD.action_dates AND cardinality(NEW.action_dates)>0 THEN
+    IF NEW.experiment IS NULL OR cardinality(NEW.action_dates)>31
+       OR NOT EXISTS (SELECT FROM pg_timezone_names WHERE name=NEW.action_timezone)
+       OR EXISTS (SELECT FROM unnest(NEW.action_dates) d WHERE d IS NULL OR d>=NEW.follow_up_date)
+       OR cardinality(NEW.action_dates)<>(SELECT count(DISTINCT d) FROM unnest(NEW.action_dates) d) THEN
+      RAISE EXCEPTION 'Invalid coaching schedule';
+    END IF;
+  END IF;
   NEW.revision := OLD.revision + 1;
   NEW.updated_at := clock_timestamp();
   RETURN NEW;
@@ -268,6 +295,43 @@ $$;
 DROP TRIGGER IF EXISTS coaching_revision ON public.app_coaching;
 CREATE TRIGGER coaching_revision BEFORE UPDATE ON public.app_coaching
   FOR EACH ROW EXECUTE FUNCTION public.bump_coaching_revision();
+
+-- Serialize daily answers with decisions and closures. Bump the same revision
+-- the mobile outbox and the coach's SQLite cache already reconcile.
+CREATE OR REPLACE FUNCTION public.record_coaching_day(
+  owner_id TEXT, item_id UUID, expected_revision INTEGER, mutation_id UUID,
+  scheduled_day DATE, answer TEXT
+) RETURNS BOOLEAN LANGUAGE plpgsql SECURITY INVOKER SET search_path = public AS $$
+DECLARE
+  thread public.app_coaching%ROWTYPE;
+BEGIN
+  SELECT c.* INTO thread FROM public.app_coaching c
+    WHERE c.id=record_coaching_day.item_id AND c.workos_user_id=owner_id
+      AND EXISTS (SELECT FROM public.app_clients a WHERE a.workos_user_id=owner_id AND a.tier='paid')
+    FOR UPDATE;
+  IF NOT FOUND OR mutation_id IS NULL THEN RETURN false; END IF;
+  IF thread.last_mutation=mutation_id THEN RETURN true; END IF;
+  IF thread.revision IS DISTINCT FROM expected_revision OR thread.choice IS DISTINCT FROM 'accepted'
+     OR thread.outcome IS NOT NULL OR thread.decision IN ('handled','keep','adjust','retire')
+     OR scheduled_day IS NULL OR NOT (scheduled_day=ANY(thread.action_dates))
+     OR thread.action_timezone IS NULL OR answer IS NULL OR answer NOT IN ('done','skipped','undo')
+     OR scheduled_day>(now() AT TIME ZONE thread.action_timezone)::date
+     OR scheduled_day<(thread.choice_at AT TIME ZONE thread.action_timezone)::date THEN
+    RETURN false;
+  END IF;
+  IF answer='undo' THEN
+    DELETE FROM public.app_coaching_days WHERE coaching_id=thread.id AND action_date=scheduled_day;
+  ELSE
+    INSERT INTO public.app_coaching_days (coaching_id,action_date,response)
+      VALUES (thread.id,scheduled_day,answer)
+      ON CONFLICT (coaching_id,action_date) DO UPDATE SET response=EXCLUDED.response,updated_at=now();
+  END IF;
+  UPDATE public.app_coaching SET last_mutation=mutation_id WHERE id=thread.id;
+  RETURN true;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.record_coaching_day(TEXT,UUID,INTEGER,UUID,DATE,TEXT) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.record_coaching_day(TEXT,UUID,INTEGER,UUID,DATE,TEXT) TO service_role;
 
 -- Weekly answers stay on their original row. Photo-only updates never manufacture a reflection.
 CREATE OR REPLACE FUNCTION public.link_weekly_coaching() RETURNS trigger
@@ -302,10 +366,14 @@ CREATE OR REPLACE VIEW public.app_coach_inbox WITH (security_invoker=true) AS
          c.follow_up_date,c.choice,c.choice_note,c.choice_at,c.outcome,c.outcome_note,c.outcome_at,
          c.decision,c.decision_at,c.revision,c.created_at,c.updated_at,
          CASE WHEN c.lesson_shared THEN c.lesson END AS shared_lesson,
-         w.reflection,w.adherence_score,w.wins_and_obstacles,w.sleep_and_energy,w.metrics_snapshot
+         w.reflection,w.adherence_score,w.wins_and_obstacles,w.sleep_and_energy,w.metrics_snapshot,
+         c.action_dates,c.action_label,c.action_time,c.action_timezone,c.response_changed,
+         COALESCE((SELECT jsonb_agg(jsonb_build_object('action_date',d.action_date,'response',d.response)
+                   ORDER BY d.action_date) FROM public.app_coaching_days d WHERE d.coaching_id=c.id),'[]'::jsonb) AS trial_days
     FROM public.app_coaching c LEFT JOIN public.app_weekly_checkins w
       ON w.id=c.weekly_id AND w.workos_user_id=c.workos_user_id;
 REVOKE ALL ON public.app_coach_inbox FROM anon, authenticated;
 GRANT SELECT ON public.app_coach_inbox TO service_role;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.app_coaching TO service_role;
+NOTIFY pgrst, 'reload schema';
 COMMIT;

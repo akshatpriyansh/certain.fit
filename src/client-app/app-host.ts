@@ -3,6 +3,7 @@ type NativeWindow = Window & {
   webkit?: { messageHandlers?: { certainDiary?: NativeMessageBridge } };
   __certainMemberFeatures?: { mealFeedback: boolean; managedTargets: boolean };
   __certainCoachNutritionPlan?: unknown;
+  __certainPendingDiaryDestination?: DiaryDestination;
 };
 
 function getBridge(): NativeMessageBridge | undefined {
@@ -19,6 +20,27 @@ export function openNativeDiary(day: string) {
   if (!isEmbeddedClient || !bridge) return false;
   bridge.postMessage({ action: "open", day });
   return true;
+}
+
+export type DiaryDestination = { day: string; mealID?: string; planVersion?: number };
+
+export function listenForDiaryDestination(open: (destination: DiaryDestination) => void) {
+  function receive(event: Event) {
+    const data: unknown = (event as CustomEvent).detail;
+    if (!getBridge() || !data || typeof data !== "object" || !("day" in data) || typeof data.day !== "string") return;
+    const mealID = "mealID" in data && typeof data.mealID === "string" ? data.mealID : undefined;
+    const planVersion = "planVersion" in data && typeof data.planVersion === "number" ? data.planVersion : undefined;
+    event.preventDefault();
+    open({ day: data.day, mealID, planVersion });
+  }
+  window.addEventListener("certain:open-diary", receive);
+  const host = window as NativeWindow;
+  if (getBridge() && host.__certainPendingDiaryDestination) {
+    const pending = host.__certainPendingDiaryDestination;
+    delete host.__certainPendingDiaryDestination;
+    open(pending);
+  }
+  return () => window.removeEventListener("certain:open-diary", receive);
 }
 
 export function publishNativeTargets(calories: number, protein: number) {

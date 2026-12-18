@@ -4,12 +4,36 @@ import { coachingRequest } from "../lib/coaching.js";
 
 const owner = "user_uitest";
 const now = new Date();
-const today = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
-const totals = { kcal: 400, protein_g: 20, fat_g: 12, carbs_g: 50 };
-const plan = { title: "Fixture plan", version: 3, plan_date: today, nutrition_plan: {
-  start_date: today, end_date: today, days: [{ date: today, day_index: 0, weekday: "Today", label: today, totals,
-    meals: [{ meal_id: "fixture-lunch", slot: "Lunch", name: "Lunch bowl", totals, time: "13:00", links: [] }] }],
-} };
+const localDate = offset => new Date(now.getTime() - now.getTimezoneOffset() * 60000 + offset * 86400000).toISOString().slice(0, 10);
+const today = localDate(0);
+const totals = { kcal: 540, protein_g: 30, fat_g: 20, carbs_g: 60 };
+const lunch = { meal_id: "fixture-lunch", slot: "Lunch", name: "Paneer rice bowl", totals, time: "13:00", links: [],
+  items: [{ name: "Paneer rice bowl", kind: "recipe", amount: 1, unit: "bowl", display: "1 bowl", ...totals,
+    prep_minutes: 25, difficulty: "Easy", instructions: "Combine the prepared ingredients.",
+    components: [["Paneer", 100], ["Rice", 150], ["Cucumber & tomatoes", 80]].map(([name, amount]) =>
+      ({ name, amount, unit: "g", display: `${amount} g` })) }] };
+const meals = [
+  { meal_id: "fixture-breakfast", slot: "Breakfast", name: "Idli & sambar", links: [],
+    totals: { kcal: 420, protein_g: 27, carbs_g: 48, fat_g: 12 } },
+  { meal_id: "fixture-snack", slot: "Snack", name: "Fruit & curd", links: [],
+    totals: { kcal: 200, protein_g: 15, carbs_g: 20, fat_g: 8 } },
+  lunch,
+  { meal_id: "fixture-dinner", slot: "Dinner", name: "Dal, roti & sabzi", links: [],
+    totals: { kcal: 600, protein_g: 28, carbs_g: 75, fat_g: 24 } },
+];
+const plan = { title: "Sample week", version: 3, plan_date: today,
+  habits: ["Take a walk before work", "Pack tomorrow’s lunch", "Take a quiet break", "Wind down without screens"]
+    .map((name, i) => ({ id: i + 11, name })),
+  workouts: [{ id: "cb654987-e786-43e7-a1fb-849568a13457", name: "Upper body", notes: "", minutes: 35,
+    weekday: (now.getDay() + 6) % 7, time: "18:00", day: "Today at 18:00",
+    exercises: ["Chest Press", "Seated Row", "Lateral Raise", "Cable Curl"].map((name, i) => ({
+      name, unit: "kg", rest_seconds: 60, prescription: Array(3).fill({ reps: 10, load: i < 2 ? 20 : 10 }),
+    })) }],
+  nutrition_plan: { start_date: today, end_date: today, days: [{
+    date: today, day_index: 0, weekday: "Today", label: today, day_context: "Office", meals,
+    totals: { kcal: 1760, protein_g: 100, carbs_g: 203, fat_g: 64 },
+  }] },
+};
 let item;
 let week;
 const server = createServer(async (req, res) => {
@@ -20,7 +44,10 @@ const server = createServer(async (req, res) => {
   if (req.headers.authorization !== "Bearer uitest_token") return respond(403, { error: "Use the isolated UI test." });
   if (req.url === "/api/mobile/onboarding") {
     return respond(200, { tier: "paid", coaching_version: 1, setup_completed_at: today, plan,
-      weekly_checkins: week ? [week] : [], targets: { calories: 2000, protein: 110, steps: 8000 },
+      coach_directive: "Keep office lunches simple. Tell me if a morning feels rushed.",
+      daily_checkins: [72.4, 72.6, 72.7, 72.5, 72.9, 73.0, 72.8, 73.1, 73.3, 73.1]
+        .map((weight_kg, i) => ({ checkin_date: localDate(-i-1), weight_kg, weight_unit: "kg" })),
+      weekly_checkins: week ? [week] : [], targets: { calories: 2100, protein: 100, fat: 80, carbs: 245, steps: 7500 },
       checklist: { baseline_completed: true, blood_report_status: "none", plan_ready: true } });
   }
   if (req.url === "/api/mobile/sync/telemetry") return respond(200, { has_backup: false, synced: true });
@@ -32,10 +59,20 @@ const server = createServer(async (req, res) => {
       if (options.body) week = { id: 1, ...week, ...options.body };
       return week ? [week] : [];
     }
+    if (path === "rpc/record_coaching_day") {
+      const { item_id, expected_revision, mutation_id, scheduled_day, answer } = options.body;
+      if (item?.id !== item_id || item.revision !== expected_revision) return false;
+      const days = item.trial_days.filter(d => d.action_date !== scheduled_day);
+      if (answer !== "undo") days.push({ action_date: scheduled_day, response: answer });
+      item = { ...item, revision: item.revision + 1, last_mutation: mutation_id, trial_days: days, updated_at: now };
+      return true;
+    }
     if (options.method === "POST") {
-      item = { ...options.body, revision: 2, reviewed_at: now, reply: "Let's try one small change.",
-        replied_at: now, experiment: "Pack lunch the night before", question: "Was that easier?",
-        follow_up_date: options.body.activity_date, updated_at: now, lesson_shared: false };
+      item = { ...options.body, revision: 2, reviewed_at: now, reply: "Let’s keep the bowl. Set aside a portion while you clear up dinner.",
+        replied_at: now, experiment: "Pack lunch after dinner", question: "Did packing lunch at night make mornings easier?",
+        action_dates: [today, localDate(2)], action_timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        action_time: "20:00", action_label: "Lunch packed", trial_days: [],
+        follow_up_date: localDate(7), updated_at: now, lesson_shared: false };
     } else if (options.method === "PATCH") {
       if (!path.includes(`revision=eq.${item.revision}`)) return [];
       item = { ...item, ...options.body, revision: item.revision + 1, updated_at: now };

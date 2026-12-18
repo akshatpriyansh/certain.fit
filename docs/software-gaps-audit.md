@@ -1,10 +1,68 @@
 # Certain Health — End-to-End Software Gap Audit & Remediation Runbook
 
-**Last updated:** December 17, 2026 (coaching and app redesign addenda; original audit December 8)
+**Last updated:** December 18, 2026 (coaching and app redesign addenda; original audit December 8)
 
 **Scope:** Native iOS App (`../CertainApp/Certain.xcodeproj`), Web & Serverless API (`certain.fit` on Vercel at `https://www.certain.fit`), and Python Coach CRM (`../app.py` & `../certain/`).
 
 ---
+
+## Landscape and scheduled changes: build 39 release checklist
+
+This describes the implementation, **not a production deployment**. Build 38 compares
+`coaching_version` to `1` for both messages and scoreless reflections. Keep that value.
+New controls depend on the `capabilities` array on **GET `/api/mobile/coaching`**
+(`trial_days`, `edit_choice`, `edit_outcome`), not a new membership tier.
+
+1. Use a disposable database and synthetic members for rehearsal. Back up the CRM
+   and cloud before a live rollout, following the platform deployment skill. Pause
+   writes and check both the row counts and restore of the backup. On the first
+   upgrade `app_coaching_days` does not yet exist. On subsequent upgrades back it
+   up **and** restore it after `app_coaching`. Its primary key is
+   `(coaching_id, action_date)`. Never restore an older empty snapshot over live answers.
+2. Apply **the entire transaction in section 10** of `supabase/schema.sql` first.
+   It adds the schedule columns, revisioned day RPC, child table and the expanded
+   `app_coach_inbox` projection. The child table cascades with its parent. Check
+   `SELECT to_regclass('public.app_coaching_days'), to_regprocedure('public.record_coaching_day(text,uuid,integer,uuid,date,text)');`
+   and `SELECT action_dates, trial_days, response_changed FROM public.app_coach_inbox LIMIT 0;`.
+   Both object names must resolve, the view must be selectable by the service role,
+   and neither anonymous nor signed-in browser roles may call the RPC directly.
+   Confirm PostgREST sees the relationship before deploying the handler that embeds
+   `trial_days:app_coaching_days(action_date,response)`.
+3. Ship the authenticated router, `lib/coaching.js`, hosted Nutrition and its assets
+   together. Verify a paid fixture sees the three capabilities and a free one is
+   denied. A day submission supplies the coaching ID, expected revision, unique
+   mutation ID, local `activity_date` and `day_response` (`done`, `skipped`, `undo`).
+   Replay a successful submission and race a stale revision. Expect one parent revision
+   increase for the first answer, a single day row, and no silent stale overwrite.
+4. Restart the local CRM with its configured environment. The schema-23 cache already
+   stores a revisioned payload; no new local table is needed. Refresh Today. From a
+   linked Premium fixture with coaching unlocked, propose a change with two local
+   dates, an IANA zone, a reminder time and a later review. Preview, edit, then send.
+   Accept in the app, skip, undo and complete an action. Refresh Today and check the
+   same thread, not separate tasks for each tick. Correct the choice before an outcome;
+   correct an outcome before closing the trial. Check that a changed answer resurfaces.
+   Completion never marks food eaten or promotes an experiment into future planning.
+5. Run the isolated member journey described below. Set `CERTAIN_CAPTURE_THEME` on
+   the **UI test runner** to one of `ember`, `glacier`, `orchid`, `grove`, `crimson`,
+   `gold`, `cobalt`, `rose` to attach 21 `landscape-<theme>-<scene>` screenshots.
+   Restart the loopback fixture for each run. Export with `xcrun xcresulttool export
+   attachments --path <run.xcresult> --output-path <empty-directory>`. Compare to
+   `strategy/Certain-app-themes.html#all/today/landscape/compare` in the combined
+   workspace. Use the same test states; OS controls, live dates, unavailable Health
+   data and member-specific content are not design constants.
+6. Check the installed beta on a physical phone before wider release. Verify the cold
+   and prewarmed meal links, an edited or expired plan, offline retry, reminder opt-in,
+   a day boundary in the member's time zone, paused rest through backgrounding, and
+   private vs shared vs withdrawn journal text. Test an older app against the new
+   service and a new app without capabilities. Reply badges arrive on sync; local
+   scheduled notifications are separate and do not contain personal coaching text.
+
+**Rollback:** stop authoring scheduled actions first. Keep the additive schema,
+history and compatible API available to installed clients with unsent updates.
+Withdraw new capabilities from the feed if new writes must be paused. Restore the
+last compatible web and CRM versions, retain the previous TestFlight builds, and
+confirm the older app can still send feedback. Do not erase the member's private
+store, pending updates, or saved diary to troubleshoot an upgrade.
 
 ## Coaching experience: what reaches the coach and what reaches the client
 
@@ -72,7 +130,7 @@ Replies are refreshed in-app, **not** delivered through APNs. Do not enable a pu
 ### Reproduce the client journey without production services
 
 1. From `certain.fit/` run `node --test scripts/test-coaching.mjs scripts/test-nutrition.cjs`, then start the web app with `npm run dev -- --host 127.0.0.1 --port 4217 --strictPort`. If the port is busy, choose another unused port; never stop an unknown process. In a second terminal run `node scripts/coaching-fixture.mjs`. It prints an ephemeral loopback URL and supplies a synthetic member, meal and coach proposal in memory. Restart the fixture between runs. It is not an alternative production API.
-2. Open `CertainApp/Certain.xcodeproj` on a disposable iPhone simulator. In the **Test** action pass `CERTAIN_APP_ORIGIN` (the Vite origin, including port) and `CERTAIN_COACHING_FIXTURE_URL` (the second URL) to the UI test runner. Run `ClientTabsTests/testMemberFeedbackAndFollowUpWithLocalFixture`; a skipped test means the fixture variable did not reach the runner. The test itself passes the fixture URL into the isolated app as `CERTAIN_CRM_API_URL`. Verify that meal feedback does not log a dish, help receives a proposal, acceptance and outcome are separate, journal sharing starts off and a scoreless reflection can be reopened. Stop both servers and remove temporary scheme variables.
+2. Open `CertainApp/Certain.xcodeproj` on a disposable iPhone simulator. In the **Test** action pass `CERTAIN_APP_ORIGIN` (the Vite origin, including port) and `CERTAIN_COACHING_FIXTURE_URL` (the second URL) to the UI test runner. Run `ClientTabsTests/testMemberFeedbackAndFollowUpWithLocalFixture`; a skipped test means the fixture variable did not reach the runner. The test itself passes the fixture URL into the isolated app as `CERTAIN_CRM_API_URL`. Verify that the exact lunch opens, feedback does not log it, the reply opens above the fold, a daily action can be undone, journal sharing starts off and a scoreless reflection can be reopened. Stop both servers and remove temporary scheme variables.
 3. From the combined workspace run `SUPABASE_URL='' SUPABASE_SERVICE_ROLE_KEY='' python3 -B -m unittest test_app test_mobile_api test_diet_plan test_blood_reports`. With Playwright and local Chrome installed, include `test_coach_ui.CoachBrowserTests.test_today_filters_preview_and_sends_one_client_reply`. The disposable UI fixture does not replace the separate Postgres migration and authenticated staging checks.
 4. Check **App schedule** in the CRM. `dates` uses only authored dates, `weekdays` repeats the first week with explicit date exceptions, and `rotate` retains the former 30-day cycling behaviour for existing plans. Release the native and web resolvers before publishing sparse or weekday-only schedules: old clients can still rotate meals past the end date. Confirm corrected meals retain their old diary history and one swap is counted per replaced meal, not per ingredient. Verify a newly entered must-avoid item blocks both fresh app publication and PDF delivery; **Today** can flag matches against the last local publication but cannot detect unsynced changes or cross-contact.
 

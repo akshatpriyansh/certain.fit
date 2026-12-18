@@ -1,3 +1,6 @@
+@font-face { font-family: "Certain DM"; font-weight: 400; font-display: swap; src: url("./assets/DMSans-400.ttf") format("truetype"); }
+@font-face { font-family: "Certain DM"; font-weight: 600; font-display: swap; src: url("./assets/DMSans-600.ttf") format("truetype"); }
+@font-face { font-family: "Certain DM"; font-weight: 700; font-display: swap; src: url("./assets/DMSans-700.ttf") format("truetype"); }
 .nt-page, .nt-dialog, .nt-plan {
   --nt-surface: var(--certain-ios-surface, #161616);
   --nt-line: var(--certain-ios-line, #333);
@@ -6,15 +9,21 @@
   --nt-orange: var(--certain-ios-accent, #ff6a12);
   --nt-on-accent: var(--certain-ios-on-accent, #15100c);
   color: var(--nt-text);
+  font-family: "Certain DM", system-ui, sans-serif;
 }
-.nt-page { max-width: 860px; margin-inline: auto; }
+.nt-page { display: flex; flex-direction: column; max-width: 860px; margin-inline: auto; }
+.nt-page-head { margin-bottom: 18px; }
+.nt-page-head > div { margin-right: auto; }
+.nt-page-head .nt-kicker { color: var(--nt-text); text-transform: uppercase; font-size: .66rem; letter-spacing: .1em; }
+.nt-page-head .nt-icon-button { border-radius: 50%; background: color-mix(in srgb, var(--nt-surface) 72%, transparent); }
+.nt-page-head .nt-icon-button svg { color: var(--nt-text); }
 .nt-page-head, .nt-date-bar, .nt-diary-toolbar, .nt-meal-title,
 .nt-log-row, .nt-actions, .nt-choice, .nt-plan-row { display: flex; align-items: center; gap: 12px; }
 .nt-page-head, .nt-diary-toolbar, .nt-log-row { justify-content: space-between; }
 .nt-page-head h1 {
   margin: 3px 0 0;
   color: var(--nt-text);
-  font-size: clamp(2.15rem, 5vw, 3.5rem);
+  font-size: clamp(1.85rem, 5vw, 3.5rem);
   font-weight: 800;
   line-height: 1.12;
   letter-spacing: -0.055em;
@@ -32,7 +41,7 @@
 }
 .nt-icon-button { flex: 0 0 44px; }
 .nt-icon-button:hover, .nt-chip:hover, .nt-choice:hover { background: var(--certain-ios-raised, #232323); }
-.nt-date-bar { gap: 6px; margin: 20px 0 12px; }
+.nt-date-bar { gap: 6px; margin-bottom: 12px; }
 .nt-date { position: relative; flex: 1; cursor: pointer; font-size: 0.88rem; font-weight: 700; }
 .nt-date input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 .nt-date input::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: auto; height: auto; cursor: pointer; }
@@ -247,12 +256,22 @@ html[data-certain-ios-wallpaper-panels] .ca-app-native .nt-summary {
   font-weight: 700;
 }
 .nt-page .nt-diary-toolbar, .nt-diary-toolbar .nt-actions { flex-wrap: wrap; }
-.ca-app-native .nt-summary, .ca-app-native .nt-switch { border-radius: 20px; }
-.ca-app-native .nt-macros > div { background: transparent; padding: 4px 0; }
-.ca-app-native .nt-macros progress { width: 100%; height: 6px; }
-.ca-app-native .nt-calorie-ring { flex-basis: min(28%, 108px); }
-.ca-app-native .nt-date-bar { margin-top: 12px; }
-.ca-app-native .nt-switch button { border-radius: 16px; min-height: 42px; }
+.nt-page .nt-after-plan { order: 1; margin: 14px 0; }
+.nt-page .nt-local-note { order: 2; }
+.nt-meal-grid.nt-planned-list { grid-template-columns: 1fr; gap: 0; border: 1px solid var(--nt-line); border-radius: 17px; overflow: hidden; }
+.nt-planned-list .nt-meal { border: none; border-radius: 0; padding: 11px 13px; }
+.nt-planned-list .nt-meal + .nt-meal { border-top: 1px solid var(--nt-line); }
+.nt-planned-list .nt-meal-status { display: inline-flex; align-items: center; gap: 4px; }
+.nt-planned-list .nt-meal-status[data-state="Logged"] { color: var(--certain-ios-spark, #58d5c9); }
+.nt-planned-list .nt-icon img { width: 38px; }
+.nt-page .nt-summary { border-radius: 20px; }
+.nt-summary .nt-kicker { text-transform: uppercase; letter-spacing: .08em; font-size: .66rem; }
+.nt-macros progress { appearance: none; width: 100%; height: 5px; border: 0; margin-top: 5px; }
+.nt-macros progress::-webkit-progress-bar { background: var(--nt-line); border-radius: 6px; }
+.nt-macros progress::-webkit-progress-value { background: var(--nt-macro); border-radius: 6px; }
+.nt-macros dd + .nt-muted { font-size: .65rem; }
+.nt-macros progress::-moz-progress-bar { background: var(--nt-macro); }
+.nt-page .nt-switch { border: 1px solid var(--nt-line); margin: 14px 0; }
 .nt-slot-trigger {
   display: flex;
   width: 100%;
@@ -282,7 +301,6 @@ html[data-certain-ios-wallpaper-panels] .ca-app-native .nt-summary {
   line-height: 1.24;
   letter-spacing: -0.02em;
 }
-.nt-slot-chevron { display: grid; flex: none; place-items: center; color: var(--nt-muted); }
 
 /* Visual P / C / F Proportion Bar + Compact Number Dots */
 .nt-visual-macros { display: grid; gap: 5px; margin-top: 2px; max-width: 280px; }
@@ -506,9 +524,28 @@ html[data-certain-ios-wallpaper-panels] .ca-app-native .nt-summary {
 }
 .nt-icon.is-ate-planned svg { color: var(--nt-on-accent); }
 
-.nt-meal-modal { gap: 14px; }
-.nt-modal-head { display: grid; gap: 5px; padding-right: 28px; }
-.nt-modal-title { margin: 0; font-size: 1.22rem; font-weight: 800; line-height: 1.22; letter-spacing: -0.03em; }
+.nt-dialog.nt-meal-modal {
+  gap: 14px;
+  align-content: start;
+  background: linear-gradient(var(--certain-ios-glow, #261b14), var(--certain-ios-canvas, #101010) 40%);
+}
+.nt-modal-head { display: grid; gap: 14px; }
+.nt-modal-head > .nt-muted { padding-right: 38px; }
+.nt-dish-heading { display: flex; gap: 14px; align-items: center; }
+.nt-dish-heading > :first-child { width: 32%; max-width: 135px; flex: none; color: var(--nt-orange); }
+.nt-modal-title { margin: 4px 0; font-size: clamp(1.35rem, 6vw, 1.85rem); font-weight: 700; line-height: 1.1; letter-spacing: -0.04em; overflow-wrap: anywhere; }
+.nt-dish-macros { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); border-radius: 17px; padding: 14px 5px; }
+.nt-dish-macros, .nt-meal-modal .nt-modal-body { background: var(--nt-surface); border: 1px solid var(--nt-line); }
+.nt-dish-macros div { text-align: center; }
+.nt-dish-macros dt { color: var(--nt-macro, var(--nt-muted)); font-size: .75rem; }
+.nt-dish-macros dd { font-size: .86rem; font-weight: 700; margin: 4px 0 0; }
+.nt-meal-modal .nt-modal-body { border-radius: 16px; padding: 12px; }
+.nt-meal-modal .nt-recipe-chip-grid { grid-template-columns: 1fr; }
+.nt-meal-modal .nt-ing-name { white-space: normal; overflow-wrap: anywhere; }
+.nt-meal-modal .nt-ing-fill { display: none; }
+@media (max-width: 640px) {
+  .nt-dialog.nt-meal-modal { width: 100%; max-width: none; max-height: 100dvh; height: 100dvh; border: none; border-radius: 0; padding: 18px 16px 28px; }
+}
 .nt-modal-links { margin-top: 2px; }
 .nt-modal-tabs {
   display: grid;

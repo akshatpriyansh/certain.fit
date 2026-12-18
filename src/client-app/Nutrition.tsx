@@ -3,7 +3,8 @@ import { ArrowDownRight, ArrowUpRight, Barcode, BookOpen, CalendarDays, Check, C
 import { useLocation, useSearchParams } from "react-router-dom";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { loadCatalog } from "./nutrition/catalog";
-import { memberFeatures, openMealFeedback, publishNativeEvent, publishNativeTargets } from "./app-host";
+import { type DiaryDestination, listenForDiaryDestination, memberFeatures, openMealFeedback, publishNativeEvent, publishNativeTargets } from "./app-host";
+import bowlImage from "./nutrition/assets/meal-bowl.webp";
 import {
   approxWeightMass, buildWeeklyShoppingList, classifyMealLink, cleanIngredientName, flattenMealIngredients,
   formatCompactWeight, formatScaledTotal, formatTime12h, macroCalorieShares, makeCoachMealDiaryEntry, matchesPlannedMeal, mealLogState, mondayOfWeek,
@@ -24,6 +25,7 @@ type Panel = "Diary" | "Shopping" | "Nutrients";
 
 const mealIcons = { Breakfast: Coffee, Lunch: Sun, Dinner: Soup, Snack: Leaf };
 const macroClass = { protein: "nt-protein", carbs: "nt-carbs", fat: "nt-fat" };
+const showsBowl = (name: string) => /\b(bowl|rice|pulao|khichdi|biryani)\b/i.test(name);
 
 function useCatalog() {
   const [foods, setFoods] = useState<Food[]>([]);
@@ -137,10 +139,16 @@ function NutrientBreakdown({ diary, day, entries }: { diary: Diary; day: string;
   );
 }
 
-function TargetsEditor({ targets, close, save }: { targets: Diary["targets"]; close: () => void; save: (value: Diary["targets"]) => string | null }) {
+function TargetsEditor({ targets, editable, close, save }: {
+  targets: Diary["targets"];
+  editable: boolean;
+  close: () => void;
+  save: (value: Diary["targets"]) => string | null;
+}) {
   const [error, setError] = useState("");
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!editable) return;
     const data = new FormData(event.currentTarget);
     const result = save({ calories: Number(data.get("calories")), protein: Number(data.get("protein")) });
     if (result) setError(result);
@@ -150,12 +158,13 @@ function TargetsEditor({ targets, close, save }: { targets: Diary["targets"]; cl
     <Dialog open onOpenChange={(open) => { if (!open) close(); }}>
       <DialogContent className="nt-dialog">
         <DialogTitle>Daily targets</DialogTitle>
-        <DialogDescription>Enter the targets you use for your diary.</DialogDescription>
+        <DialogDescription>{editable ? "Enter the targets you use for your diary." :
+          "Your coach now manages these targets. You can review this draft, but it can no longer be saved. Close to continue."}</DialogDescription>
         <form className="nt-stack" onSubmit={submit}>
-          <label className="nt-field">Calories (kcal)<input type="number" name="calories" min={1} max={10000} step={1} defaultValue={targets.calories} required /></label>
-          <label className="nt-field">Protein (g)<input type="number" name="protein" min={1} max={1000} step={1} defaultValue={targets.protein} required /></label>
+          <label className="nt-field">Calories (kcal)<input type="number" name="calories" min={1} max={10000} step={1} defaultValue={targets.calories} readOnly={!editable} required /></label>
+          <label className="nt-field">Protein (g)<input type="number" name="protein" min={1} max={1000} step={1} defaultValue={targets.protein} readOnly={!editable} required /></label>
           {error && <p className="nt-error" role="alert">{error}</p>}
-          <button type="submit" className="ca-button">Save targets</button>
+          <button type="submit" className="ca-button" disabled={!editable}>Save targets</button>
         </form>
       </DialogContent>
     </Dialog>
@@ -351,15 +360,31 @@ function CoachMealModal({
   const recipeItems: CoachMealItem[] = meals.flatMap((m) =>
     (m.items ?? []).filter((it) => it.kind === "recipe"),
   );
+  const recipe = recipeItems.length === 1 ? recipeItems[0] : undefined;
+  const time = formatTime12h(meals[0]?.time);
+  const energy = meals.reduce((sum, m) => sum + m.totals.kcal, 0);
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
       <DialogContent className="nt-dialog nt-meal-modal">
         <div className="nt-modal-head">
-          <span className="nt-slot-tag">{slot}</span>
-          <DialogTitle className="nt-modal-title">{combinedName}</DialogTitle>
+          <span className="nt-muted">{formatDay(day)}{time && ` · ${time}`}</span>
+          <div className="nt-dish-heading">
+            {showsBowl(combinedName) ? <img src={bowlImage} alt="" /> : <Soup size={62} aria-hidden="true" />}
+            <div>
+              <span className="nt-slot-tag">{slot}</span>
+              <DialogTitle className="nt-modal-title">{combinedName}</DialogTitle>
+              <span className="nt-muted">{[recipe?.prep_minutes ? `${recipe.prep_minutes} min` : "", recipe?.difficulty].filter(Boolean).join(" · ")}</span>
+            </div>
+          </div>
           <DialogDescription className="sr-only">Ingredients, recipe preparation, and meal check-in actions.</DialogDescription>
-          <VisualMacroStrip proteinG={totalProt} carbsG={totalCarbs} fatG={totalFat} />
+          <dl className="nt-dish-macros">
+            <div><dt>Energy</dt><dd>{number(energy, 0)} kcal</dd></div>
+            {macros.map(key => <div className={macroClass[key]} key={key}>
+              <dt>{nutrientInfo[key].label}</dt>
+              <dd>{number({ protein: totalProt, carbs: totalCarbs, fat: totalFat }[key], 0)} g</dd>
+            </div>)}
+          </dl>
         </div>
 
         {allLinks.length > 0 && (
@@ -409,6 +434,7 @@ function CoachMealModal({
           </div>
         ) : (
           <div className="nt-modal-body nt-recipe-tab-body">
+            <VisualMacroStrip proteinG={totalProt} carbsG={totalCarbs} fatG={totalFat} />
             {recipeItems.length > 0 ? (
               recipeItems.map((rec, rIdx) => {
                 const steps = parseRecipeSteps(rec.instructions);
@@ -528,8 +554,8 @@ function CoachMealModal({
             <Utensils size={15} aria-hidden="true" /> Had something else
           </button>
         </div>
-        {onFeedback && <button type="button" className="nt-feedback-link" onClick={onFeedback}>
-          Give meal feedback <ChevronRight size={16} aria-hidden="true" />
+        {onFeedback && <button type="button" className="nt-feedback-link" aria-label="Give meal feedback" onClick={onFeedback}>
+          This meal isn’t working for me <ChevronRight size={16} aria-hidden="true" />
         </button>}
       </DialogContent>
     </Dialog>
@@ -702,20 +728,17 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null }: Prop
   const [picker, setPicker] = useState<{ slot: MealSlot; mode: "Foods" | "Recipes" | "Barcode"; offplanTag?: string }>();
   const [selectedMeal, setSelectedMeal] = useState<string>();
   const [features, setFeatures] = useState(memberFeatures);
+  const [destination, setDestination] = useState<DiaryDestination>();
+  const [showDates, setShowDates] = useState(false);
+  useEffect(() => listenForDiaryDestination(setDestination), []);
   useEffect(() => {
     const openDay = (event: Event) => {
       const date = (event as CustomEvent<string>).detail;
-      if (!isDayKey(date)) return;
-      const updated = new URLSearchParams(params);
-      updated.set("day", date);
-      setParams(updated, { replace: true });
-      setView("Diary");
-      setSelectedMeal(undefined);
-      setStatus("");
+      if (isDayKey(date)) setDestination({ day: date });
     };
     window.addEventListener("certain:open-day", openDay);
     return () => window.removeEventListener("certain:open-day", openDay);
-  }, [params, setParams]);
+  }, []);
   useEffect(() => {
     const refresh = () => setFeatures(memberFeatures());
     window.addEventListener("certain:member-features", refresh);
@@ -733,6 +756,26 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null }: Prop
   const activeSlots = visibleMealSlotsForDay(coachDay, data.entries);
   const defaultPickerSlot: MealSlot = activeSlots[0] ?? "Lunch";
   const modalMeal = coachDay?.meals.find(meal => meal.meal_id === selectedMeal);
+  useEffect(() => {
+    if (!destination || picker || editingTargets) return;
+    setDestination(undefined);
+    if (!isDayKey(destination.day)) {
+      setError("That diary date is unavailable. Choose a day.");
+      return;
+    }
+    const { day: date, mealID, planVersion } = destination;
+    const updated = new URLSearchParams(params);
+    updated.set("day", date);
+    setParams(updated, { replace: true });
+    setView("Diary");
+    setShowDates(false);
+    const match = mealID && planVersion !== undefined && coachPlan?.version === planVersion &&
+      resolveCoachNutritionDay(coachPlan, date)?.meals.some(meal => meal.meal_id === mealID);
+    setSelectedMeal(match ? mealID : undefined);
+    setStatus(mealID && !match ? "Your plan has changed. Select a meal from this day." : "");
+    setError("");
+    window.scrollTo(0, 0);
+  }, [destination, picker, editingTargets, coachPlan, params, setParams]);
   const canEditTargets = !features.managedTargets && !coachPlan;
   const transferred = location.state?.mealAdded as { day?: string; name?: string } | null;
   const transferMessage = transferred?.day === day && typeof transferred.name === "string" ? `${transferred.name} added to this day's diary.` : "";
@@ -818,19 +861,21 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null }: Prop
     <div className="nt-page">
       <header className="nt-page-head">
         <div><p className="nt-kicker">{day === today ? "Today · " : ""}{formatDay(day)}</p><h1>Nutrition</h1></div>
+        <button className="nt-icon-button" type="button" aria-label="Choose diary date" aria-expanded={showDates}
+          onClick={() => setShowDates(!showDates)}><CalendarDays size={18} aria-hidden="true" /></button>
         {canEditTargets && (
           <button className="nt-icon-button" type="button" onClick={() => setEditingTargets(true)} aria-label="Edit daily targets"><SlidersHorizontal size={19} aria-hidden="true" /></button>
         )}
       </header>
 
-      <div className="nt-date-bar">
+      {showDates && <div className="nt-date-bar">
         <button className="nt-icon-button" type="button" aria-label="Previous day" onClick={() => selectDay(daysFrom(day, -1))}><ChevronLeft size={18} aria-hidden="true" /></button>
         <label className="nt-date" aria-label="Diary date"><CalendarDays size={16} aria-hidden="true" />
           <span>{day === today ? "Today" : formatDay(day)}</span>
           <input type="date" aria-label="Diary date" value={day} onChange={(event) => selectDay(event.currentTarget.value)} />
         </label>
         <button className="nt-icon-button" type="button" aria-label="Next day" onClick={() => selectDay(daysFrom(day, 1))}><ChevronRight size={18} aria-hidden="true" /></button>
-      </div>
+      </div>}
 
       <NutritionSummary entries={data.entries} targets={diary.targets} />
       {view === "Diary" && alertCount > 0 && (
@@ -857,7 +902,7 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null }: Prop
         </>
       ) : <>
         {coachPlan && !coachDay && <p className="nt-muted">No coach meals scheduled for this date.</p>}
-        <div className="nt-diary-toolbar">
+        <div className={isCoachMode ? "nt-diary-toolbar nt-after-plan" : "nt-diary-toolbar"}>
             <h2>{coachDay ? "Your meals" : "Meals"}</h2>
             <div className="nt-actions">
               {isCoachMode && <button type="button" className="nt-chip" onClick={() => setPicker({ slot: defaultPickerSlot, mode: "Foods" })}><Plus size={16} aria-hidden="true" /> Food</button>}
@@ -866,7 +911,7 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null }: Prop
             </div>
         </div>
 
-        <div className="nt-meal-grid">
+        <div className={isCoachMode ? "nt-meal-grid nt-planned-list" : "nt-meal-grid"}>
           {coachDay?.meals.map(meal => {
             const Icon = mealIcons[meal.slot];
             const state = mealLogState(data.entries, meal);
@@ -878,7 +923,7 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null }: Prop
                   publishNativeEvent("nutrition.meal_opened", { day, slot: meal.slot, meal_name: meal.name }, "coach_meal", meal.meal_id);
                 }}>
                   <span className={`nt-icon ${state === "Logged" ? "is-ate-planned" : ""}`}>
-                    {state === "Logged" ? <Check size={18} aria-hidden="true" /> : <Icon size={18} aria-hidden="true" />}
+                    {showsBowl(meal.name) ? <img src={bowlImage} alt="" /> : <Icon size={18} aria-hidden="true" />}
                   </span>
                   <span className="nt-slot-heading">
                     <span className="nt-meal-headline">{meal.name}</span>
@@ -886,8 +931,9 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null }: Prop
                     {state === "Swapped" && <span className="nt-muted">Logged: {data.entries
                       .filter(e => e.plannedMeal === `offplan:${meal.meal_id}`).map(e => e.name).join(", ")}</span>}
                   </span>
-                  <span className="nt-meal-status" data-state={state}>{state}</span>
-                  <ChevronRight className="nt-slot-chevron" size={16} aria-hidden="true" />
+                  <span className="nt-meal-status" data-state={state}>
+                    {state === "Logged" && <Check size={12} aria-hidden="true" />}{state}
+                  </span>
                 </button>
               </section>
             );
@@ -979,7 +1025,7 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null }: Prop
           if (!err) publishNativeEvent("nutrition.recipe_saved", { name: recipe.name, servings: recipe.servings }, "recipe", recipe.id);
           return err;
         }} />}
-      {canEditTargets && editingTargets && <TargetsEditor targets={diary.targets} close={() => setEditingTargets(false)}
+      {editingTargets && <TargetsEditor targets={diary.targets} editable={canEditTargets} close={() => setEditingTargets(false)}
         save={(targets) => {
           const err = changeDiary((current) => ({ ...current, targets: { ...current.targets, ...targets } }));
           if (!err) publishNativeTargets(targets.calories, targets.protein);

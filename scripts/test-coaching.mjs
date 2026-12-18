@@ -162,6 +162,50 @@ test("parallel decisions use the same revision once; a journal requires outcome 
   assert.equal(row.lesson_shared, false);
 });
 
+test("a scheduled day is scoped, reversible and independent from agreement and benefit", async () => {
+  const id = randomUUID();
+  const date = "2026-01-05";
+  let row = { id, revision: 4, workos_user_id: owner, experiment: "Pack lunch", choice: "accepted",
+    updated_at: date, action_dates: [date], action_timezone: "Asia/Kolkata", trial_days: [] };
+  let writes = 0;
+  const rest = async (path, options = {}) => {
+    if (path === "rpc/record_coaching_day") {
+      const { owner_id, item_id, scheduled_day, answer, mutation_id, expected_revision } = options.body;
+      assert.deepEqual([owner_id, item_id, scheduled_day], [owner, id, date]);
+      if (expected_revision !== row.revision) return false;
+      writes++;
+      row = { ...row, revision: row.revision + 1, last_mutation: mutation_id,
+        trial_days: answer === "undo" ? [] : [{ action_date: date, response: answer, coaching_id: id }] };
+      return true;
+    }
+    assert.match(path, /trial_days:app_coaching_days/);
+    if (options.method === "PATCH") row = { ...row, ...options.body, revision: row.revision + 1 };
+    return [row];
+  };
+  const answer = { id, mutation_id: randomUUID(), action: "day", activity_date: date, revision: 4, day_response: "done" };
+  await assert.rejects(request(rest, { ...answer, activity_date: "2026-01-06" }), { status: 409 });
+  const done = await request(rest, answer);
+  assert.deepEqual(await request(rest, answer), done);
+  assert.equal(writes, 1);
+  assert.deepEqual(done.item.trial_days, [{ action_date: date, response: "done" }]);
+  assert.ok(!done.item.outcome);
+  const mark = day_response => request(rest, { ...answer, mutation_id: randomUUID(), revision: row.revision, day_response });
+  assert.equal((await mark("skipped")).item.trial_days.length, 1);
+  assert.deepEqual((await mark("undo")).item.trial_days, []);
+  const choose = choice => request(rest, { id, action: "choice", choice, revision: row.revision });
+  await choose("declined");
+  assert.equal(row.response_changed, true);
+  await assert.rejects(mark("done"), { status: 409 });
+  await choose("accepted");
+  const result = outcome => request(rest, { id, action: "outcome", outcome, revision: row.revision });
+  await result("partly");
+  await assert.rejects(choose("declined"), { status: 409 });
+  await assert.rejects(mark("done"), { status: 409 });
+  await result("helped");
+  row.decision = "keep";
+  await assert.rejects(result("not_tried"), { status: 409 });
+});
+
 test("a scoreless reflection edits its own fields without rewriting a photo or a concurrent answer", async () => {
   let row;
   const rest = async (path, options) => {
