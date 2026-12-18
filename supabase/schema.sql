@@ -213,8 +213,14 @@ CREATE INDEX IF NOT EXISTS ix_editorial_events_slug_ts
 ALTER TABLE public.editorial_events ENABLE ROW LEVEL SECURITY;
 
 
--- 10. Coaching upgrade. Run this entire section once on existing installations.
+-- 10. Coaching upgrade. Run this entire transaction on existing installations.
 BEGIN;
+INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+VALUES ('coaching-voice', 'coaching-voice', false, 1048576, ARRAY['audio/mp4'])
+ON CONFLICT (id) DO UPDATE SET
+  public = false, file_size_limit = EXCLUDED.file_size_limit,
+  allowed_mime_types = EXCLUDED.allowed_mime_types;
+
 ALTER TABLE public.app_clients
   ADD COLUMN IF NOT EXISTS setup_completed_at TIMESTAMPTZ,
   ADD COLUMN IF NOT EXISTS food_restrictions TEXT,
@@ -287,7 +293,19 @@ ALTER TABLE public.app_coaching
   ADD COLUMN IF NOT EXISTS action_time TEXT CHECK (action_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'),
   ADD COLUMN IF NOT EXISTS action_timezone TEXT,
   ADD COLUMN IF NOT EXISTS action_dates DATE[] NOT NULL DEFAULT '{}',
-  ADD COLUMN IF NOT EXISTS response_changed BOOLEAN NOT NULL DEFAULT false;
+  ADD COLUMN IF NOT EXISTS response_changed BOOLEAN NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS voice_path TEXT,
+  ADD COLUMN IF NOT EXISTS voice_duration_ms INTEGER;
+
+-- The server builds the object key. The inbox and app projections expose only duration.
+ALTER TABLE public.app_coaching DROP CONSTRAINT IF EXISTS coaching_voice_metadata;
+ALTER TABLE public.app_coaching ADD CONSTRAINT coaching_voice_metadata CHECK (
+  (voice_path IS NULL AND voice_duration_ms IS NULL) OR
+  (kind <> 'weekly' AND voice_path IS NOT NULL AND voice_duration_ms IS NOT NULL
+   AND voice_duration_ms BETWEEN 1 AND 120000
+   AND voice_path ~ ('^' || substr(encode(sha256(convert_to(workos_user_id, 'UTF8')), 'hex'), 1, 16)
+                     || '/' || id::text || '-[a-f0-9]{64}[.]m4a$'))
+);
 
 CREATE TABLE IF NOT EXISTS public.app_coaching_days (
   coaching_id UUID NOT NULL REFERENCES public.app_coaching(id) ON DELETE CASCADE,
@@ -393,7 +411,8 @@ CREATE OR REPLACE VIEW public.app_coach_inbox WITH (security_invoker=true) AS
          w.reflection,w.adherence_score,w.wins_and_obstacles,w.sleep_and_energy,w.metrics_snapshot,
          c.action_dates,c.action_label,c.action_time,c.action_timezone,c.response_changed,
          COALESCE((SELECT jsonb_agg(jsonb_build_object('action_date',d.action_date,'response',d.response)
-                   ORDER BY d.action_date) FROM public.app_coaching_days d WHERE d.coaching_id=c.id),'[]'::jsonb) AS trial_days
+                   ORDER BY d.action_date) FROM public.app_coaching_days d WHERE d.coaching_id=c.id),'[]'::jsonb) AS trial_days,
+         c.voice_duration_ms
     FROM public.app_coaching c LEFT JOIN public.app_weekly_checkins w
       ON w.id=c.weekly_id AND w.workos_user_id=c.workos_user_id;
 REVOKE ALL ON public.app_coach_inbox FROM anon, authenticated;

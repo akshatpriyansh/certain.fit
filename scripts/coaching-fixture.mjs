@@ -1,6 +1,6 @@
 // Loopback-only XCUITest fixture. Uses the real member request handler and no external services.
 import { createServer } from "node:http";
-import { coachingRequest } from "../lib/coaching.js";
+import { coachingRequest, readCoachingVoice } from "../lib/coaching.js";
 
 const owner = "user_uitest";
 const now = new Date();
@@ -36,6 +36,12 @@ const plan = { title: "Sample week", version: 3, plan_date: today,
 };
 let item;
 let week;
+const voiceFiles = new Map();
+const voiceStorage = {
+  put: (path, bytes) => voiceFiles.set(path, bytes),
+  read: path => voiceFiles.get(path),
+  remove: path => voiceFiles.delete(path),
+};
 const server = createServer(async (req, res) => {
   const respond = (status, body) => {
     res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
@@ -52,7 +58,8 @@ const server = createServer(async (req, res) => {
   }
   if (req.url === "/api/mobile/sync/telemetry") return respond(200, { has_backup: false, synced: true });
   if (req.url === "/api/mobile/events") return respond(200, { saved: true });
-  if (req.url !== "/api/mobile/coaching") return respond(404, { error: "Unknown fixture route." });
+  const url = new URL(req.url, "http://127.0.0.1");
+  if (!["/api/mobile/coaching","/api/mobile/coaching/voice"].includes(url.pathname)) return respond(404, { error: "Unknown fixture route." });
   const rest = async (path, options = {}) => {
     const now = new Date().toISOString();
     if (path.startsWith("app_weekly_checkins")) {
@@ -61,14 +68,14 @@ const server = createServer(async (req, res) => {
     }
     if (path === "rpc/record_coaching_day") {
       const { item_id, expected_revision, mutation_id, scheduled_day, answer } = options.body;
-      if (item?.id !== item_id || item.revision !== expected_revision) return false;
+      if (item?.id !== item_id.toLowerCase() || item.revision !== expected_revision) return false;
       const days = item.trial_days.filter(d => d.action_date !== scheduled_day);
       if (answer !== "undo") days.push({ action_date: scheduled_day, response: answer });
       item = { ...item, revision: item.revision + 1, last_mutation: mutation_id, trial_days: days, updated_at: now };
       return true;
     }
     if (options.method === "POST") {
-      item = { ...options.body, revision: 2, reviewed_at: now, reply: "Let’s keep the bowl. Set aside a portion while you clear up dinner.",
+      item = { ...options.body, id: options.body.id.toLowerCase(), revision: 2, reviewed_at: now, reply: "Let’s keep the bowl. Set aside a portion while you clear up dinner.",
         replied_at: now, experiment: "Pack lunch after dinner", question: "Did packing lunch at night make mornings easier?",
         action_dates: [today, localDate(2)], action_timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         action_time: "20:00", action_label: "Lunch packed", trial_days: [],
@@ -77,12 +84,18 @@ const server = createServer(async (req, res) => {
       if (!path.includes(`revision=eq.${item.revision}`)) return [];
       item = { ...item, ...options.body, revision: item.revision + 1, updated_at: now };
     }
-    return item ? [item] : [];
+    const requested = new URLSearchParams(path.split("?")[1]).get("id");
+    return item && (!requested || requested.toLowerCase() === `eq.${item.id.toLowerCase()}`) ? [item] : [];
   };
   try {
+    if (url.pathname.endsWith("/voice") && req.method === "GET") {
+      const bytes = await readCoachingVoice(rest, voiceStorage, owner, url.searchParams.get("id"));
+      res.writeHead(200, { "Content-Type": "audio/mp4", "Cache-Control": "no-store" });
+      return res.end(bytes);
+    }
     let data = "";
     for await (const chunk of req) data += chunk;
-    respond(200, await coachingRequest(rest, owner, req.method, JSON.parse(data || "{}")));
+    respond(200, await coachingRequest(rest, owner, req.method, JSON.parse(data || "{}"), voiceStorage));
   } catch (error) {
     respond(error.status || 500, { error: error.message });
   }

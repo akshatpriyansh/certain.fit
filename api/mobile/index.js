@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
-import { coachingRequest, day } from "../../lib/coaching.js";
+import { coachingRequest, day, readCoachingVoice } from "../../lib/coaching.js";
+import { voiceStorage } from "../../lib/coaching-voice.js";
 
 const MAX_REPORT_BYTES = 25 * 1024 * 1024;
 const ALLOWED_MIME_TYPES = new Set(["application/pdf", "image/png", "image/jpeg"]);
@@ -479,11 +480,28 @@ export default async function handler(req, res) {
   try {
     const identity = await verifyWorkOSAccessToken(req);
 
-    if (route === "coaching") {
+    if (route === "coaching" || route === "coaching/voice") {
       const client = await ensureClientRow(sb, identity);
       if (client.tier !== "paid") return res.status(403).json({ error: "Coaching is available to Premium members." });
+      const rest = (path, options) => sbRest(sb, path, options);
+      const storage = voiceStorage(sb);
+      if (route === "coaching/voice" && req.method === "GET") {
+        const bytes = await readCoachingVoice(rest, storage, identity.workosUserId, urlObj.searchParams.get("id"));
+        res.setHeader("Content-Type", "audio/mp4");
+        res.setHeader("X-Content-Type-Options", "nosniff");
+        return res.status(200).send(bytes);
+      }
       const body = parseJsonBody(req);
-      return res.status(200).json(await coachingRequest((path, options) => sbRest(sb, path, options), identity.workosUserId, req.method, body));
+      if (route === "coaching/voice" && req.method !== "POST") return res.status(405).json({ error: "Use GET or POST." });
+      if (route === "coaching/voice" && !body?.voice_audio) return res.status(400).json({ error: "A recording is required." });
+      const result = await coachingRequest(rest, identity.workosUserId, req.method, body, storage);
+      if (result.saved && body.voice_audio) {
+        await recordServerAuditEvent(sb, identity.workosUserId, {
+          event_uuid: result.mutation_id, event_name: "coaching.voice_sent", entity_type: "coaching",
+          entity_id: result.item.id,
+        });
+      }
+      return res.status(200).json(result);
     }
     // 2. GET /api/mobile/onboarding
     if (route === "onboarding" && req.method === "GET") {

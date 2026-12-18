@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { voiceBucket } from "../../lib/coaching-voice.js";
 
 function base64UrlToBuffer(input) {
   let b64 = input.replace(/-/g, "+").replace(/_/g, "/");
@@ -93,7 +94,7 @@ async function deleteAccountData(url, key, owner) {
   };
   // Both weekly and standalone uploads (including replaced photos) live under these flat prefixes.
   const photoOwner = crypto.createHash("sha256").update(owner).digest("hex").slice(0, 16);
-  for (const [bucket, prefix] of [["blood-reports", owner], ["checkin-photos", photoOwner]]) {
+  for (const [bucket, prefix] of [["blood-reports", owner], ["checkin-photos", photoOwner], [voiceBucket, photoOwner]]) {
     let last;
     for (;;) {
       const response = await request(`storage/v1/object/list/${bucket}`, "POST", { prefix: `${prefix}/`, limit: 100 });

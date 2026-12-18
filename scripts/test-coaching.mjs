@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { coachingRequest } from "../lib/coaching.js";
 import mobile from "../api/mobile/index.js";
@@ -24,7 +25,8 @@ function fixture(t, database) {
     if (url.startsWith("https://api.workos.com/sso/jwks/")) {
       return Response.json({ keys: [publicKey.export({ format: "jwk" })] });
     }
-    const result = database(new URL(url), init.method || "GET", init.body && JSON.parse(init.body));
+    const result = database(new URL(url), init.method || "GET",
+      Buffer.isBuffer(init.body) ? init.body : init.body && JSON.parse(init.body), init.headers);
     return result instanceof Response ? result : Response.json(result);
   });
   return async (route, body) => {
@@ -32,12 +34,106 @@ function fixture(t, database) {
       setHeader() {},
       status(code) { this.code = code; return this; },
       json(data) { return { status: this.code, data }; },
+      send(data) { return { status: this.code, data }; },
     };
     const handler = route === "delete" ? deleteAccount : mobile;
     return handler({ url: `/api/mobile/${route}`, method: body ? "POST" : "GET", body,
       headers: { authorization, "x-user-tier": "paid" } }, res);
   };
 }
+
+// Half a second of synthetic silence, mono AAC, 24 kHz.
+const clip = readFileSync(new URL("./fixtures/voice-silence.m4a", import.meta.url));
+
+test("a private voice-only update is replayable, scoped, and retained through text edits", async t => {
+  let tier = "free";
+  let item;
+  const files = new Map();
+  const events = [];
+  const call = fixture(t, (url, method, body, headers) => {
+    if (url.pathname.endsWith("/app_clients")) return [{ workos_user_id: owner, tier }];
+    if (url.pathname.endsWith("/app_events")) {
+      events.push(...body);
+      return [];
+    }
+    if (url.pathname.includes("/storage/")) {
+      assert.match(url.pathname, /^\/storage\/v1\/object\/coaching-voice\/[0-9a-f]{16}\/[0-9a-f-]+-[0-9a-f]{64}\.m4a$/);
+      if (method === "POST") {
+        assert.equal(headers["Content-Type"], "audio/mp4");
+        files.set(url.pathname, body);
+        return { saved: true };
+      }
+      assert.equal(method, "GET");
+      return new Response(files.get(url.pathname));
+    }
+    assert.equal(url.pathname, "/rest/v1/app_coaching");
+    if (method === "POST") {
+      assert.equal(body.workos_user_id, owner);
+      assert.ok(!("voice_audio" in body));
+      item = { ...body, revision: 1, updated_at: "2026-12-18" };
+    } else {
+      assert.equal(url.searchParams.get("workos_user_id"), `eq.${owner}`);
+      if (method === "PATCH") item = { ...item, ...body, revision: item.revision + 1 };
+    }
+    return item ? [item] : [];
+  });
+  const id = randomUUID();
+  const update = { id, action: "create", kind: "help", activity_date: "2026-12-18",
+    voice_audio: clip.toString("base64"), mutation_id: randomUUID() };
+  assert.equal((await call("coaching/voice", update)).status, 403);
+  assert.equal((await call(`coaching/voice?id=${id}`)).status, 403);
+  assert.equal(files.size, 0);
+  tier = "paid";
+  assert.ok((await call("coaching")).data.capabilities.includes("voice_notes"));
+  for (const invalid of ["", "not a recording", Buffer.alloc(1048577).toString("base64"), clip.subarray(0, 90).toString("base64")]) {
+    assert.equal((await call("coaching/voice", { ...update, voice_audio: invalid, note: "has text" })).status, 400);
+  }
+  assert.equal((await call("coaching", { ...update, voice_path: "someone/else.m4a" })).status, 400);
+  assert.equal(files.size, 0);
+  const receipt = await call("coaching/voice", update);
+  assert.equal(receipt.status, 200);
+  assert.ok(receipt.data.item.voice_duration_ms > 0);
+  assert.deepEqual(await call("coaching/voice", update), receipt);
+  assert.ok(events.every(e => e.event_uuid === update.mutation_id && !Object.keys(e.payload).length));
+  assert.equal(files.size, 1);
+  const history = (await call("coaching")).data;
+  assert.deepEqual(history.items, [receipt.data.item]);
+  assert.ok(!("voice_path" in history.items[0]) && !("voice_audio" in history.items[0]));
+  assert.deepEqual((await call(`coaching/voice?id=${id}`)).data, clip);
+  assert.equal((await call(`coaching/voice?id=${randomUUID()}`)).status, 404);
+  const path = item.voice_path;
+  const edit = await call("coaching", { action: "edit", revision: 1, mutation_id: randomUUID(), id, note: "More context" });
+  assert.equal(edit.status, 200);
+  assert.equal(item.voice_path, path);
+  item.voice_path = `other/${path}`;
+  assert.equal((await call(`coaching/voice?id=${id}`)).status, 404);
+});
+
+test("a failed voice insert is cleaned up, but a lost receipt never deletes committed audio", async () => {
+  const change = { id: randomUUID(), action: "create", kind: "change", activity_date: "2026-12-17",
+    mutation_id: randomUUID(), note: "My schedule changed", voice_audio: clip.toString("base64") };
+  const files = new Map();
+  const storage = { put: (path, data) => files.set(path, data), remove: path => files.delete(path) };
+  let stored;
+  let committed = false;
+  const rest = async (path, options = {}) => {
+    if (options.method === "POST") {
+      if (committed) stored = options.body;
+      throw new Error("no response");
+    }
+    return stored ? [stored] : [];
+  };
+  await assert.rejects(coachingRequest(rest, owner, "POST", change, storage), /no response/);
+  assert.equal(files.size, 0);
+  committed = true;
+  const { item } = await coachingRequest(rest, owner, "POST", change, storage);
+  assert.equal(item.note, change.note);
+  assert.deepEqual(files.get(stored.voice_path), clip);
+  const other = Buffer.from(clip);
+  other[70] ^= 1;
+  await assert.rejects(coachingRequest(rest, owner, "POST", { ...change, voice_audio: other.toString("base64") }, storage), { status: 409 });
+  assert.equal(files.size, 1);
+});
 
 test("the hosted router checks the account tier and keeps setup, targets and labs independent", async t => {
   const client = { workos_user_id: owner, tier: "free", setup_completed_at: "2026-12-07", plan_ready: true,
@@ -92,6 +188,7 @@ test("account deletion cleans standalone photos and stops before identity deleti
   const calls = [];
   let failed = true;
   let photo = true;
+  let voice = true;
   const call = fixture(t, (url, method, body) => {
     calls.push([method, url.pathname]);
     if (url.pathname.includes("/list/checkin-photos")) return photo ? [{ name: "photo.jpg" }] : [];
@@ -100,6 +197,11 @@ test("account deletion cleans standalone photos and stops before identity deleti
       if (failed) return new Response("", { status: 503 });
       photo = false;
     }
+    if (url.pathname.includes("/list/coaching-voice")) return voice ? [{ name: "recording.m4a" }] : [];
+    if (url.pathname.endsWith("/object/coaching-voice")) {
+      assert.match(body.prefixes[0], /^[a-f0-9]{16}\/recording\.m4a$/);
+      voice = false;
+    }
     if (url.pathname.startsWith("/rest/v1/")) assert.equal(url.searchParams.get("workos_user_id"), `eq.${owner}`);
     return [];
   });
@@ -107,6 +209,7 @@ test("account deletion cleans standalone photos and stops before identity deleti
   assert.ok(!calls.some(([, path]) => path.includes("user_management")));
   failed = false;
   assert.equal((await call("delete", {})).data.cloudDeleted, true);
+  assert.equal(voice, false);
   assert.deepEqual(calls.slice(-2), [["DELETE", "/rest/v1/app_clients"], ["DELETE", `/user_management/users/${owner}`]]);
 });
 

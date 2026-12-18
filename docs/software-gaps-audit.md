@@ -6,6 +6,61 @@
 
 ---
 
+## Home, Coach and private voice notes: build 41 rollout
+
+This is an implementation checklist, **not a deployment record**. Build 41 uses the
+existing Premium gate and `coaching_version = 1`. `voice_notes` in the authenticated
+coaching feed enables the microphone. Without it the editor remains text-only.
+
+1. Stop writes and back up both CRM and cloud following the platform runbook. Use
+   `skills/deploy-certain-platform/scripts/backup_supabase_cloud.py` from the combined
+   workspace. Before the first rollout there may be no `coaching-voice` bucket.
+   After rollout check the backup manifest contains the private bucket and every
+   `app_coaching.voice_path` has a matching object. Restore binaries under their
+   original keys, alongside the matching table snapshot. Do not log audio or keys.
+2. Rehearse on a disposable database. Run the **entire section 10 coaching transaction**
+   in `supabase/schema.sql`, then repeat it. Compare the original rows and revisions,
+   including `app_coaching_days`. Check `SELECT public, file_size_limit, allowed_mime_types
+   FROM storage.buckets WHERE id='coaching-voice';` returns one private bucket,
+   `1048576`, `{audio/mp4}`. Confirm `SELECT voice_duration_ms FROM
+   public.app_coach_inbox LIMIT 0;` works for service role only. Do not grant browser
+   access to private objects. Verify that a voice row without duration or with a key
+   belonging to another owner fails, and that legacy text and weekly rows still work.
+3. After a verified backup, apply the same transaction before shipping the API,
+   account deletion handler, and `lib/coaching*.js` together. Verify the member
+   API still rejects free accounts and never returns object paths. A recording is
+   at most 120 seconds of mono 24 kHz AAC in M4A; `voice_audio` is base64 on the
+   existing create mutation sent to `POST /api/mobile/coaching/voice`. The separate
+   endpoint prevents an older handler from silently saving only the text. Retry with
+   the **same** mutation and item IDs. The service verifies the media, derives the
+   private key from the owner, item and content, and acknowledges a single thread.
+   Playback is authenticated `GET /api/mobile/coaching/voice?id=<item UUID>`.
+4. Restart the local CRM. No SQLite upgrade is needed: only duration is added to
+   the revisioned payload. Select **Refresh inbox**, open an update, play and seek,
+   then reply. Verify the same thread in the client's Health history. No audio
+   should download before playback; the local player checks the current account
+   link on each request. Retest a relink and a missing object. Confirm a disposable
+   account deletion removes its voice files before removing the account.
+5. Run `node --test scripts/test-coaching.mjs` in `certain.fit`, the local member
+   journey below, and the CRM voice tests in `test_app` and `test_coach_ui`. For
+   `CertainTests/testNativeVoiceDeliveryWithLocalFixture`, set **both**
+   `CERTAIN_CRM_API_URL` and `CERTAIN_COACHING_FIXTURE_URL` to a fresh loopback
+   coaching fixture in the test host. It exercises interruption, preview, removal,
+   re-recording, delivery and playback with Apple-encoded silence. Run
+   `ClientTabsTests/testDecliningTheMicrophoneStillAllowsATypedCoachUpdate` on a
+   disposable English-language simulator using the UI runner setup below. It
+   resets the app's microphone permission before and after, declines the prompt,
+   and sends only sample text. Neither test captures the host microphone.
+   On an iPhone, test first-time permission, interruption, timeout, listen,
+   remove, sending with and without text, offline relaunch, account switching, and
+   the coach's reply. Check microphone usage and App Store audio-data disclosures
+   before releasing the app. Verify Mini bars opens Progress without leaving Home.
+6. Rollback: disable the `voice_notes` capability to stop new recordings. Keep
+   playback, upload retries, the private bucket, metadata and account deletion
+   support available. Do not delete pending notes or restore an old snapshot over
+   newer coaching replies. Restore matched database and object backups only into
+   isolation, reconcile later changes, then resume writes.
+
 ## Landscape and scheduled changes: build 39 release checklist
 
 This describes the implementation, **not a production deployment**. Build 38 compares
@@ -44,7 +99,8 @@ New controls depend on the `capabilities` array on **GET `/api/mobile/coaching`*
    Completion never marks food eaten or promotes an experiment into future planning.
 5. Run the isolated member journey described below. Set `CERTAIN_CAPTURE_THEME` on
    the **UI test runner** to one of `ember`, `glacier`, `orchid`, `grove`, `crimson`,
-   `gold`, `cobalt`, `rose` to attach 21 `landscape-<theme>-<scene>` screenshots.
+   `gold`, `cobalt`, `rose` to attach `landscape-<theme>-<scene>` screenshots,
+   including Home, the Coach sheet, the update editor and Progress.
    Restart the loopback fixture for each run. Export with `xcrun xcresulttool export
    attachments --path <run.xcresult> --output-path <empty-directory>`. Compare to
    `strategy/Certain-app-themes.html#all/today/landscape/compare` in the combined
@@ -110,9 +166,9 @@ Use fictional records only. Paths below start at the combined workspace root. Fo
 **Preflight before changing any live service:**
 
 - Inspect `www.certain.fit` using `vercel inspect https://www.certain.fit` in `certain.fit/` and retain the ready deployment ID for rollback. Do not assume GitHub `main` is identical to a CLI deployment. In particular, compare `/our-process`, the navigation, sitemap and route rules before promoting any candidate: that page was already live while absent from `main` at `829d348`. Keep unreleased material, `.env*`, Supabase CLI state, CRM records and local backups out of the upload. Never push `main` merely to obtain a preview.
-- Check **Vercel → certain-health/certain-fit → Settings → Environment Variables** by name and target. The API needs `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `WORKOS_CLIENT_ID` and `WORKOS_API_KEY`. The latter key must match the configured WorkOS environment; the account deletion handler deliberately returns 503 before removing data if it is missing. Have the owner set it as a sensitive server variable in Vercel, never in the repository, a test transcript or a command argument. Do not carry production keys into Preview. A frontend-only preview without a matching staging service role is not a working backend.
+- Check **Vercel → certain-health/certain-fit → Settings → Environment Variables** by name and target. The API needs `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` and `WORKOS_CLIENT_ID`. `WORKOS_API_KEY` is optional for deleting the WorkOS identity: without it, account deletion still removes Supabase data and private objects and reports `cloudDeleted: false`. Keep keys out of the repository, logs, command arguments and Preview. A frontend-only preview without a matching staging service role is not a working backend.
 - With the Supabase CLI, check `supabase projects list`, `supabase branches list --remote=<production-ref>` and `supabase backups list --remote=<production-ref>`. Check both the timestamp and successful status of the actual restore point. A physical-backup capability flag or an empty backup list is not a backup. Verify private object backups independently; database snapshots do not include the uploaded files. Do not create billable resources, clone real member records into test environments or modify setup markers on a still-live old client just to get past a release gate.
-- Check the current external builds with `bash CertainApp/scripts/upload-testflight.sh --status`. The upload helper also removes older group assignments beyond the three newest builds. Archiving is independent of distribution. Do not run the distribution step until the backend is verified and any removal of previous builds is intended.
+- Check the current external builds with `bash CertainApp/scripts/upload-testflight.sh --status`. Set `CERTAIN_KEEP_BETA_BUILDS=1` when uploading to preserve all group assignments. Otherwise the helper prunes to the three newest builds. Archiving is independent of distribution. Do not distribute until the backend is verified.
 
 **Preview versus release.** A team-protected, UI-only build can be made from a clean deployment package with `vercel deploy --environment preview --env SUPABASE_URL=`. This deliberately fails closed for mobile data. **Never promote this preview**: it has a deployment-specific empty URL. After staging is configured, create a fresh Preview against the separate staging project. After the production database upgrade, build a new production candidate with production variables and `--skip-domain`, inspect it and verify the authenticated workflows before switching aliases. For a CLI-deployed baseline, get the current deployment ID using `vercel inspect`, then compare the `src` subtree of `vercel api /v6/deployments/<deployment-id>/files` against local SHA-1 file hashes. Remove the first `src/` path component only. The `out` subtree can show functions only; check prerender output in build logs as well. Use `vercel deploy --dry --json` on the scoped package to check the exact upload list.
 

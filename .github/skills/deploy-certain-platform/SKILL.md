@@ -35,7 +35,7 @@ strictly via environment files and CLI profiles.
 ### Key Public Identifiers (Non-Secret)
 - **WorkOS Client ID:** `client_01M95JJE2WP29YP24QYQNJEPY2` (configured in `project.yml` and Vercel `Production / Preview / Development`).
 - **Supabase Project Ref:** `xviqcnmvxxddnibnajko` (`https://xviqcnmvxxddnibnajko.supabase.co`).
-- **Private Storage Buckets:** `blood-reports` (25 MB limit, PDF/PNG/JPEG) and `checkin-photos` (2 MB limit, JPEG/PNG).
+- **Private Storage Buckets:** `blood-reports` (25 MB limit, PDF/PNG/JPEG), `checkin-photos` (2 MB limit, JPEG/PNG), and `coaching-voice` (1 MiB, audio/mp4, up to two minutes).
 - **TestFlight Internal Group (`Founders`):** `411d2315-4e51-422c-9db4-484179336304` (`hasAccessToAllBuilds = true`).
 - **TestFlight External Group (`Early Access`):** `44df1ad4-396c-4265-8286-8cc64ab642d5` (public link `https://testflight.apple.com/join/AgQ79ShH`). Active testers install from **`Early Access`**, so every release must be attached to `Early Access`.
 
@@ -54,11 +54,16 @@ python3 skills/deploy-certain-platform/scripts/backup_supabase_cloud.py
 ```
 
 This exports every `public.*` table (`app_clients`, `app_blood_reports`,
-`app_weekly_checkins`, `checkins`, `app_client_telemetry`, `app_events`,
+`app_weekly_checkins`, `checkins`, `app_client_telemetry`, `app_events`, `editorial_events`,
 `app_consultation_leads`, `app_coaching`, `app_coaching_days` when present) as JSON and downloads every binary
-object from `blood-reports` and `checkin-photos` into a `0700`-protected folder
+object from `blood-reports`, `checkin-photos` and `coaching-voice` into a `0700`-protected folder
 under `/Users/mayankvarma/Downloads/certain-crm/backups/supabase-cloud-<timestamp>/`
-with byte-size verification in `manifest.json`.
+with byte-size verification in `manifest.json`. An absent voice bucket is expected
+only before the first migration. Stop if any linked recording is missing or fails its hash check.
+Compare the manifest with the live public table inventory and row counts, and with
+the object count and total bytes in each private bucket. Keep the detailed manifest
+local. Restore into isolation before migration. Use the section beginning exactly
+`-- 10. Coaching upgrade.` through `COMMIT;`, not the earlier editorial analytics heading.
 
 ### Step 2.2 — Execute Remote SQL DDL Non-Interactively
 1. Keep `/Users/mayankvarma/Downloads/certain-crm/certain.fit/supabase/schema.sql` updated as the canonical schema file, and ensure **`ALTER TABLE public.<table> ENABLE ROW LEVEL SECURITY;`** is enabled on every new table (all client access goes through Vercel API routes verifying WorkOS RS256 JWTs and querying PostgREST with `service_role`).
@@ -76,11 +81,12 @@ sleep 3
 
 ## 3. Web & Serverless API Deployment (`certain.fit` → Vercel + GitHub)
 
-**Landscape / build 39 prerequisite:** Follow the release checklist at the top of
+**Home / voice notes / build 41 prerequisite:** Follow the release checklist at the top of
 `certain.fit/docs/software-gaps-audit.md` before deploying the app or coaching
 handler. Apply the complete section 10 transaction in `supabase/schema.sql` after
 backup. Verify the `app_coaching_days` relationship, `record_coaching_day` RPC
-and expanded inbox view. Keep `coaching_version = 1` for older apps; new actions
+and expanded inbox view. Verify the private `coaching-voice` bucket and `voice_duration_ms`
+before deploying the API and account-deletion handler. Keep `coaching_version = 1` for older apps; new actions
 use the GET coaching feed's capabilities. Deploy API and diary before restarting
 the CRM and distributing iOS. This checklist is not a record of deployment.
 
@@ -101,7 +107,7 @@ npm run build
    vercel --prod --yes
    ```
 2. **Always commit & push to GitHub `origin/main`:** Vercel is linked to `akshatpriyansh/certain.fit` (`main`). If you deploy via `vercel --prod --yes` without pushing to `main`, the next GitHub push will overwrite your live API/UI changes! Always stage clean source files (never `.env*`, `.vercel`, or `supabase/.temp`) and push `origin main`.
-3. **`WORKOS_API_KEY` is optional:** Mobile and web API authentication (`api/mobile/index.js`, `api/account/profile.js`, `api/account/delete.js`) verifies WorkOS RS256 JWTs directly against WorkOS's public JWKS endpoint (`https://api.workos.com/sso/jwks/{WORKOS_CLIENT_ID}`). Never block `/api/account/delete` with HTTP `503` when `WORKOS_API_KEY` is unset: always delete 100% of the member's Supabase rows and private storage files (`blood-reports` + `checkin-photos`) first, and if `WORKOS_API_KEY` is absent return `{ deleted: true, cloudDeleted: false }`.
+3. **`WORKOS_API_KEY` is optional:** Mobile and web API authentication (`api/mobile/index.js`, `api/account/profile.js`, `api/account/delete.js`) verifies WorkOS RS256 JWTs directly against WorkOS's public JWKS endpoint (`https://api.workos.com/sso/jwks/{WORKOS_CLIENT_ID}`). Never block `/api/account/delete` with HTTP `503` when `WORKOS_API_KEY` is unset: always delete 100% of the member's Supabase rows and private storage files (`blood-reports`, `checkin-photos`, `coaching-voice`) first, and if `WORKOS_API_KEY` is absent return `{ deleted: true, cloudDeleted: false }`.
 
 ---
 
@@ -138,13 +144,13 @@ npm run build
 ### Step 5.2 — Wireless Upload & TestFlight Distribution
 ```bash
 cd /Users/mayankvarma/Downloads/certain-crm/CertainApp
-./scripts/upload-testflight.sh
+CERTAIN_KEEP_BETA_BUILDS=1 ./scripts/upload-testflight.sh
 # Inspect live Internal & External TestFlight build states at any time:
 ./scripts/upload-testflight.sh --status
 ```
 
 ### Hard-Won App Store Connect & TestFlight Rules
-1. **Never delete the N-1 or N-2 build from `Early Access`:** Active testers install via the `Early Access` public link. Deleting the build currently installed on a tester's iPhone causes TestFlight to flash **"Build removed"** while Apple's CDN propagates the new build (~1–2 min). `scripts/upload-testflight.sh` retains the **latest 3 builds** (`sorted_existing[3:]`) so testers always see a seamless **`Update`** button.
+1. **Never delete the N-1 or N-2 build from `Early Access`:** A removed build can leave testers without an update while Apple's CDN propagates. Set `CERTAIN_KEEP_BETA_BUILDS=1` to keep all existing assignments. Omit it only when deliberately pruning to the latest three builds. Confirm membership with `--status` after distribution.
 2. **`/v1/buildUploads` vs. `/v1/builds` during Apple processing:** Immediately after `xcodebuild -exportArchive` uploads `Certain.ipa`, the build will **not** appear in `GET /v1/builds` until Apple's binary scanner (`PurpleSource`) finishes (`2–25 minutes` depending on US peak queue load). Query `GET /v1/apps/6844080567/buildUploads?limit=3` to confirm `state: "PROCESSING"` with `errors: []` rather than assuming the upload failed.
 3. **App Store Connect write-shard `404` lag (~45–90s after `VALID`):** Right after `GET /v1/builds` flips `processingState == "VALID"`, `POST /v1/betaGroups/{ext_group_id}/relationships/builds` frequently returns `404 ("There is no resource of type 'builds' with id ...")` for up to 90 seconds while Apple's write shard indexes the build. Always retry `404` in a loop (`sleep 8` × 30).
 4. **Always sort `/v1/builds` with `sort=-uploadedDate`:** Earlier `0.x` pre-release versions reused low build numbers (`1..36`), so filtering by `version` without `sort=-uploadedDate` can match an old build.
@@ -165,6 +171,7 @@ cd /Users/mayankvarma/Downloads/certain-crm/CertainApp
    - Editorial Home header: `EEE, d MMM` uppercase date (`• PREMIUM` inline for paid; **no `FREE MEMBER` badge** for free), `10pt` whitespace above `<FirstName> ↗` in `Newsreader-SemiBold`, top-right `🔔` CRM Updates bell + `⚙` Settings.
    - **Pattern 2 Disappearing Check-In Banner:** Single unified prompt below header when daily weight or weekly check-in is pending; collapses completely (`0pt`) once completed.
    - **Centered Floating Modals** (not bottom sheets) on Home for `Start a Workout` (`Start quick workout` button above `YOUR TEMPLATES`) and `🔔 Updates`.
+   - **Daily essentials:** check-in, inline habits, Today’s plan, then compact Steps / Protein / Habits bars. Progress opens a draggable sheet. The heart-in-bubble Coach button beside Settings opens Certain Coaching for eligible members. Name the coach on replies, not on outgoing updates. Only explicit Send queues a voice note; never put audio in telemetry or private journal entries.
    - **Coach Note** lives at the top of the **Premium `Coaching` Tab** (not on Home).
    - **Optimistic `<1ms` Local Check-In + Sound:** Daily weight check-in commits locally immediately (`saveDailyWeightCheckInOptimistically`), plays `CertainSoundEngine.shared.play(.checkInComplete)` + CoreHaptics tick, shows the animated **`Checked in!`** jewel tick, and syncs to Supabase in the background.
 4. **Workouts & Nutrition UX Rules:**
