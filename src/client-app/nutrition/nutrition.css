@@ -546,6 +546,26 @@ html[data-certain-ios-wallpaper-panels] .ca-app-native .nt-summary {
 @media (max-width: 640px) {
   .nt-dialog.nt-meal-modal { width: 100%; max-width: none; max-height: 100dvh; height: 100dvh; border: none; border-radius: 0; padding: 18px 16px 28px; }
 }
+html[data-certain-meal-sheet] .nt-dialog {
+  inset: 0;
+  width: 100%;
+  max-width: none;
+  height: 100dvh;
+  max-height: 100dvh;
+  padding: 26px 16px 24px;
+  border: none;
+  border-radius: 0;
+  transform: none;
+  animation: none;
+  align-content: start;
+  grid-auto-rows: max-content;
+  grid-template-columns: minmax(0, 1fr);
+}
+html[data-certain-meal-sheet] .nt-dish-macros { margin: 0; }
+html[data-certain-meal-sheet] .nt-modal-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+html[data-certain-meal-sheet] .nt-modal-actions .ca-button { width: 100%; white-space: normal; }
+html[data-certain-meal-sheet] .nt-dialog > button:last-child { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; }
+.nt-page.nt-meal-placeholder { min-height: 75dvh; align-items: center; justify-content: center; text-align: center; gap: 18px; }
 .nt-modal-links { margin-top: 2px; }
 .nt-modal-tabs {
   display: grid;

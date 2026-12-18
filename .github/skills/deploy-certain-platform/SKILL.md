@@ -81,7 +81,11 @@ sleep 3
 
 ## 3. Web & Serverless API Deployment (`certain.fit` → Vercel + GitHub)
 
-**Home / voice notes / build 41 prerequisite:** Follow the release checklist at the top of
+**Home meal sheets / build 42:** Ship the hosted diary before the native beta.
+Follow the meal-sheet checks at the top of `certain.fit/docs/software-gaps-audit.md`.
+There is no new database or CRM migration from build 41.
+
+**Home / voice notes / build 41 prerequisite:** Follow the release checklist in
 `certain.fit/docs/software-gaps-audit.md` before deploying the app or coaching
 handler. Apply the complete section 10 transaction in `supabase/schema.sql` after
 backup. Verify the `app_coaching_days` relationship, `record_coaching_day` RPC
@@ -171,7 +175,9 @@ CERTAIN_KEEP_BETA_BUILDS=1 ./scripts/upload-testflight.sh
    - Editorial Home header: `EEE, d MMM` uppercase date (`• PREMIUM` inline for paid; **no `FREE MEMBER` badge** for free), `10pt` whitespace above `<FirstName> ↗` in `Newsreader-SemiBold`, top-right `🔔` CRM Updates bell + `⚙` Settings.
    - **Pattern 2 Disappearing Check-In Banner:** Single unified prompt below header when daily weight or weekly check-in is pending; collapses completely (`0pt`) once completed.
    - **Centered Floating Modals** (not bottom sheets) on Home for `Start a Workout` (`Start quick workout` button above `YOUR TEMPLATES`) and `🔔 Updates`.
-   - **Daily essentials:** check-in, inline habits, Today’s plan, then compact Steps / Protein / Habits bars. Progress opens a draggable sheet. The heart-in-bubble Coach button beside Settings opens Certain Coaching for eligible members. Name the coach on replies, not on outgoing updates. Only explicit Send queues a voice note; never put audio in telemetry or private journal entries.
+   - **Daily essentials:** the weekly review replaces a completed daily check-in when due, using the same tile and a different illustration from the selected theme. Today’s plan always precedes inline habits. Keep the compact Progress bars fixed above the Home navigation, with a draggable detail sheet.
+   - **Coach:** the heart-in-bubble button beside Settings opens Certain Coaching for eligible members. Show the preset reasons directly for help, changes and wins. One tap selects a reason; only explicit Send queues the update. Keep voice and text optional. Name the coach on replies, not outgoing updates. Never put audio in telemetry or private journal entries.
+   - **Home meals:** open the selected day, meal ID and plan version in a dedicated sheet. Share the active account’s `WKWebsiteDataStore`, not the Nutrition tab’s `WKWebView`. Keep the parked diary’s coach plan in sync or a storage event can overwrite the logged meal IDs while preserving the calories. Programme links still open Nutrition.
    - **Coach Note** lives at the top of the **Premium `Coaching` Tab** (not on Home).
    - **Optimistic `<1ms` Local Check-In + Sound:** Daily weight check-in commits locally immediately (`saveDailyWeightCheckInOptimistically`), plays `CertainSoundEngine.shared.play(.checkInComplete)` + CoreHaptics tick, shows the animated **`Checked in!`** jewel tick, and syncs to Supabase in the background.
 4. **Workouts & Nutrition UX Rules:**

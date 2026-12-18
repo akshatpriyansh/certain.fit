@@ -48,6 +48,20 @@ test("a cold meal request is consumed once and later requests use the current na
   assert.deepEqual(received, [cold, next]);
 });
 
+test("only the dedicated Home meal sheet can ask the current native host to dismiss", t => {
+  const messages = [];
+  const host = { location: { search: "?native=1" }, __certainMemberFeatures: { mealSheet: true } };
+  globalThis.window = host;
+  t.after(() => { delete globalThis.window; });
+  const { closeNativeMealSheet, memberFeatures } = load("../app-host");
+  assert.equal(memberFeatures().mealSheet, false);
+  host.webkit = { messageHandlers: { certainDiary: { postMessage: message => messages.push(message) } } };
+  closeNativeMealSheet();
+  host.__certainMemberFeatures = {};
+  closeNativeMealSheet();
+  assert.deepEqual(messages, [{ action: "closeHomeMeal" }]);
+});
+
 test("catalogue finds Indian names and aliases and scales a portion from 100 g", () => {
   assert.equal(new Set(catalog.map((food) => food.id)).size, catalog.length);
   assert.ok(catalog.length > 50);

@@ -6,6 +6,34 @@
 
 ---
 
+## Home meal sheets: build 42 rollout
+
+Release the hosted diary first. Build 42 supplies `mealSheet` through the native
+bridge and sends the day, meal ID and plan version through `certain:open-diary`.
+Older apps and ordinary web visits still open the full diary. There is no new API,
+Supabase or SQLite migration on top of build 41.
+
+1. Run the web checks and build. Serve the compiled `dist` locally with `/app/*`
+   rewritten to `app.html` as in production. Set `CERTAIN_APP_ORIGIN` to that
+   loopback origin in both test targets. Use a fresh `node scripts/coaching-fixture.mjs`
+   for each independent member journey. Set `CERTAIN_COACHING_FIXTURE_URL` on the
+   UI test runner; never use a member account.
+2. In `ClientTabsTests`, run `testHomeMealSheetLogsAndUndoesWithoutSwitchingTabs`
+   before opening Nutrition. Verify both the logged label and the protein bar:
+   a parked web view with a stale plan can count protein but lose meal IDs when
+   the sheet writes to shared storage. Open Nutrition, return, undo from Home
+   and check both surfaces. Try cancelling a swap, logging a swap, and opening
+   an outdated plan. The last case must not offer another meal to log.
+3. Run `testMemberFeedbackAndFollowUpWithLocalFixture` with `CERTAIN_CAPTURE_THEME=ember`
+   to exercise Programme, the expanded Home plan, nested feedback, and return to
+   Home without logging. Check preset-only updates, microphone denial, pinned
+   Progress after scrolling, and the daily-to-weekly tile swap. Confirm that
+   completed reviews disappear and the next meal remains above habits.
+4. Verify the production diary assets and the non-sheet experience before uploading
+   the beta. Keep the compatible web bridge available to installed builds if the
+   beta is paused. A Home sheet must not take ownership of the Nutrition tab's
+   prewarmed view or reset it when retrying a connection.
+
 ## Home, Coach and private voice notes: build 41 rollout
 
 This is an implementation checklist, **not a deployment record**. Build 41 uses the

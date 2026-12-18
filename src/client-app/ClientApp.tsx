@@ -9,7 +9,7 @@ import Workouts from "./Workouts";
 import { PageHeader } from "./shared";
 import { useDiary } from "./nutrition/use-diary";
 import { dayKey } from "./nutrition/model";
-import { isEmbeddedClient, nativePlan, publishNativeDailySummary } from "./app-host";
+import { closeNativeMealSheet, isEmbeddedClient, nativePlan, publishNativeDailySummary } from "./app-host";
 import { parseCoachNutritionPlan, resolveCoachNutritionDay, summarizeDiaryDay } from "./nutrition/coach-plan";
 import "./client-app.css";
 import "./nutrition/nutrition.css";
@@ -80,6 +80,7 @@ export default function ClientApp() {
   const { diary, storageError, change } = useDiary();
   const [coachPlan, setCoachPlan] = useState(() => parseCoachNutritionPlan(nativePlan()));
   const [bridgeError, setBridgeError] = useState<string | null>(null);
+  const [closingMeal, setClosingMeal] = useState(false);
   const didSeedTargets = useRef(false);
 
   useEffect(() => {
@@ -164,6 +165,11 @@ export default function ClientApp() {
     return () => window.removeEventListener("certain:request-daily-summary", emitSummary);
   }, [coachPlan, diary.days, storageError]);
 
+  // Publish the updated day before iOS tears down the meal sheet's bridge.
+  useEffect(() => {
+    if (closingMeal) closeNativeMealSheet();
+  }, [closingMeal]);
+
   function toggleHabit(id: HabitId) {
     setChecked((previous) => previous.includes(id) ? previous.filter((item) => item !== id) : [...previous, id]);
   }
@@ -181,7 +187,8 @@ export default function ClientApp() {
           path="programme"
           element={<Programme checked={checked} onToggleHabit={toggleHabit} photos={photos} onChangePhoto={changePhoto} diary={diary} changeDiary={change} />}
         />
-        <Route path="nutrition" element={<Nutrition diary={diary} changeDiary={change} coachPlan={coachPlan} />} />
+        <Route path="nutrition" element={<Nutrition diary={diary} changeDiary={change} coachPlan={coachPlan}
+          onCloseMealSheet={() => setClosingMeal(true)} />} />
         <Route path="*" element={
           <>
             <PageHeader label="CERTAIN" title="Page not found" description="This page isn't part of the client app." />

@@ -1,7 +1,7 @@
 type NativeMessageBridge = { postMessage: (message: unknown) => void };
 type NativeWindow = Window & {
   webkit?: { messageHandlers?: { certainDiary?: NativeMessageBridge } };
-  __certainMemberFeatures?: { mealFeedback: boolean; managedTargets: boolean };
+  __certainMemberFeatures?: { mealFeedback: boolean; managedTargets: boolean; mealSheet?: boolean };
   __certainCoachNutritionPlan?: unknown;
   __certainPendingDiaryDestination?: DiaryDestination;
 };
@@ -55,8 +55,13 @@ export function memberFeatures() {
   const features = typeof window === "undefined" ? undefined : (window as NativeWindow).__certainMemberFeatures;
   return {
     mealFeedback: Boolean(getBridge() && features?.mealFeedback),
+    mealSheet: Boolean(getBridge() && features?.mealSheet),
     managedTargets: Boolean(features?.managedTargets),
   };
+}
+
+export function closeNativeMealSheet() {
+  if (memberFeatures().mealSheet) getBridge()?.postMessage({ action: "closeHomeMeal" });
 }
 
 export function openMealFeedback(day: string, mealID: string) {
