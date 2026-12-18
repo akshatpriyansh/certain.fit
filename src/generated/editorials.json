@@ -1,8 +1,12 @@
 {
-  "generatedAt": "2026-12-18T07:52:07+00:00",
+  "generatedAt": "2026-12-18T10:14:33+00:00",
   "tags": [
     {
       "tag": "Metabolism",
+      "count": 1
+    },
+    {
+      "tag": "Nutrition",
       "count": 1
     },
     {
@@ -12,27 +16,36 @@
   ],
   "posts": [
     {
-      "slug": "seeded-editorial",
-      "title": "Seeded Editorial",
-      "subtitle": "",
-      "summary": "Seed section Seed body.",
+      "slug": "why-crash-diets-backfire",
+      "title": "Why Crash Cuts Break More Than Willpower",
+      "subtitle": "What extreme calorie deficits actually cost your strength, recovery, and appetite—and why a calm 300 to 400 kcal margin wins over twelve months.",
+      "summary": "Extreme diets trade lean muscle, sleep quality, and long-term consistency for fast water-weight drops. Here is how to build a sustainable calorie deficit around real home cooking.",
       "author": "Akshat",
       "publishedAt": "2026-12-18",
       "updatedAt": "2026-12-18",
       "tags": [
         "Metabolism",
-        "Sustainable Fat Loss"
+        "Sustainable Fat Loss",
+        "Nutrition"
       ],
-      "readingMinutes": 1,
-      "wordCount": 4,
+      "readingMinutes": 2,
+      "wordCount": 521,
       "toc": [
         {
-          "id": "sec-seed-section",
-          "text": "Seed section"
+          "id": "sec-what-happens-when-the-deficit-is-too-deep",
+          "text": "What happens when the deficit is too deep"
+        },
+        {
+          "id": "sec-designing-around-a-real-kitchen",
+          "text": "Designing around a real kitchen"
+        },
+        {
+          "id": "sec-playing-the-two-year-game",
+          "text": "Playing the two-year game"
         }
       ],
-      "html": "<h2 id=\"sec-seed-section\">Seed section</h2>\n<p class=\"ed-lead-para\">Seed body.</p>",
-      "ogImage": "/social-preview.png"
+      "html": "<p class=\"ed-lead-para\">Most intelligent, driven people do not fail at fat loss because they lack discipline. They fail because their first attempt worked <em>too fast</em> in the wrong way—dropping fifteen or twenty kilograms on a rigid elimination diet, only to watch energy, sleep, training numbers, and appetite regulation unravel in the months that follow.</p>\n<p>When the scale moves rapidly in the first two weeks of a severe cut, most of that shift comes from glycogen depletion and the water bound to it, not body fat.<sup class=\"ed-fn-ref\"><a href=\"#fn-1\" id=\"fnref-1\">[1]</a></sup> Yet that early drop sets an unrealistic psychological benchmark. When fat loss inevitably slows to physiological speed, a sensible deficit starts to feel broken.</p>\n<blockquote class=\"ed-pullquote\"><p>A plan you can only survive when life is quiet is not a plan. Real progress comes from a margin small enough that your training, mood, and household meals stay intact.</p></blockquote>\n<h2 id=\"sec-what-happens-when-the-deficit-is-too-deep\">What happens when the deficit is too deep</h2>\n<p>Your body does not treat a 1,000 kcal daily deficit as a harmless math shortcut. Across prolonged aggressive restriction, total daily energy expenditure adapts downward—primarily through quieter non-exercise movement (fidgeting, posture, spontaneous walking), reduced training output, and rising hunger signalling.<sup class=\"ed-fn-ref\"><a href=\"#fn-2\" id=\"fnref-2\">[2]</a></sup></p>\n<p>In practical coaching, three warning signs almost always show up before a plateau becomes obvious on the scale:</p>\n<ul><li><strong>Barbell numbers begin to slip</strong> because glycogen and recovery capacity cannot keep up with session volume.</li><li><strong>Fibre and micronutrients disappear</strong> when entire food groups (grains, fruit, legumes) are cut to hit an arbitrary carbohydrate ceiling.</li><li><strong>Weekend rebounds erase weekday restriction</strong>, turning a steep Monday-to-Thursday deficit into maintenance by Sunday night.</li></ul>\n<aside class=\"ed-callout\"><p class=\"ed-callout-label\">The 300–400 kcal rule of thumb</p><p>Setting daily intake roughly 300 to 400 kcal below true maintenance—paired with 1.6 to 2.0 g/kg of protein and 30+ g of daily fibre—protects lean mass and keeps gym performance climbing while body fat comes down steadily.</p></aside>\n<h2 id=\"sec-designing-around-a-real-kitchen\">Designing around a real kitchen</h2>\n<p>Sustainability rarely breaks in a spreadsheet; it breaks in the kitchen you actually live in. If meals are cooked at home for the whole family, asking everyone to weigh raw ingredients to the gram every evening creates daily friction.</p>\n<p>Instead, anchor the three variables that move 80% of the outcome:</p>\n<ol><li><strong>Measure cooking fats once with a real spoon.</strong> Moving from four unmeasured tablespoons of ghee or oil in a family pot to one measured tablespoon quietly saves over 350 kcal without changing a single spice or dish.</li><li><strong>Keep protein predictable at breakfast and lunch.</strong> Three eggs with sourdough toast, or a measured portion of chicken, paneer, or dal, removes evening protein panic.</li><li><strong>Treat fibre as a non-negotiable floor.</strong> Vegetables, whole grains, berries, or half an avocado keep digestion predictable and satiety high deep into a cut.</li></ol>\n<h2 id=\"sec-playing-the-two-year-game\">Playing the two-year game</h2>\n<p>When you stop treating a twelve-week block as an emergency and start treating it as one chapter, maintenance breaks stop feeling like detours. Taking one to two weeks at maintenance after a twelve-week cut lets training volume rebound, restores psychological bandwidth, and proves to you that keeping weight off requires the exact same skills as losing it.</p>\n<section class=\"ed-footnotes\" aria-label=\"Sources and notes\"><h2>Sources &amp; notes</h2><ol><li id=\"fn-1\">Kreitzman SN et al., <em>Glycogen storage: illusions of easy weight loss, excessive weight regain, and distortions in estimates of body composition</em>, American Journal of Clinical Nutrition (1992). https://doi.org/10.1093/ajcn/56.1.292S <a class=\"ed-fn-back\" href=\"#fnref-1\" aria-label=\"Back to reference\">&uarr;</a></li><li id=\"fn-2\">Rosenbaum M, Leibel RL, <em>Adaptive thermogenesis in humans</em>, International Journal of Obesity (2010). https://doi.org/10.1038/ijo.2010.184 <a class=\"ed-fn-back\" href=\"#fnref-2\" aria-label=\"Back to reference\">&uarr;</a></li></ol></section>",
+      "ogImage": "/og/editorials/why-crash-diets-backfire.png"
     }
   ]
 }
