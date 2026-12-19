@@ -29,7 +29,7 @@ function fixture(t, database) {
       Buffer.isBuffer(init.body) ? init.body : init.body && JSON.parse(init.body), init.headers);
     return result instanceof Response ? result : Response.json(result);
   });
-  return async (route, body) => {
+  return async (route, body, method = body ? "POST" : "GET") => {
     const res = {
       setHeader() {},
       status(code) { this.code = code; return this; },
@@ -37,13 +37,170 @@ function fixture(t, database) {
       send(data) { return { status: this.code, data }; },
     };
     const handler = route === "delete" ? deleteAccount : mobile;
-    return handler({ url: `/api/mobile/${route}`, method: body ? "POST" : "GET", body,
+    return handler({ url: `/api/mobile/${route}`, method, body,
       headers: { authorization, "x-user-tier": "paid" } }, res);
   };
 }
 
 // Half a second of synthetic silence, mono AAC, 24 kHz.
 const clip = readFileSync(new URL("./fixtures/voice-silence.m4a", import.meta.url));
+
+test("partial activity writes preserve absent sections and only confirm a supplied workout backup", async t => {
+  const writes = [];
+  const call = fixture(t, (url, method, body, headers) => {
+    if (url.pathname.endsWith("/app_clients")) return [{ workos_user_id: owner }];
+    assert.equal(url.pathname, "/rest/v1/app_client_telemetry");
+    assert.equal(url.searchParams.get("on_conflict"), "workos_user_id");
+    assert.equal(method, "POST");
+    assert.match(headers.Prefer, /resolution=merge-duplicates/);
+    assert.equal(body.workos_user_id, owner);
+    writes.push(body);
+    return null;
+  });
+  const backup = JSON.stringify({ settings: {}, exercises: [{ id: "press" }], folders: [], routines: [], workouts: [], measurements: [] });
+  const full = await call("sync/telemetry", { summary: { steps_today: 20 }, workouts: [{ id: 31 }],
+    measurements: [], nutrition_days: [{ entriesCount: 1 }], backup_snapshot: backup });
+  assert.equal(full.status, 200);
+  assert.equal(full.data.synced, true);
+  assert.equal(full.data.partial_updates, true);
+  assert.equal(full.data.backup_saved, true);
+  const cleared = await call("sync/telemetry", { workos_user_id: "other", nutrition_days: [] }, "PATCH");
+  assert.equal(cleared.status, 200);
+  assert.equal(cleared.data.backup_saved, false);
+  assert.deepEqual(writes[1], { workos_user_id: owner, updated_at: cleared.data.updated_at, nutrition_days_json: [] });
+  assert.equal(writes[0].backup_snapshot, backup);
+  for (const invalid of [{}, { summary: [] }, { measurements: null }, { workouts: [false] },
+    { backup_snapshot: "truncated" }, { backup_snapshot: "{}" },
+    { backup_snapshot: backup.replace("press", "é".repeat(1_000_000)) }]) {
+    assert.equal((await call("sync/telemetry", invalid, "PATCH")).status, 400);
+  }
+  assert.equal(writes.length, 2);
+});
+
+test("profile retries keep their audit identity and an unconfirmed write has no receipt", async t => {
+  const edit = { mutation_id: randomUUID(), target_weight_kg: 74 };
+  const client = { workos_user_id: owner, tier: "free" };
+  const events = new Set();
+  let confirmed = true;
+  const call = fixture(t, (url, method, body) => {
+    if (url.pathname.endsWith("/app_clients")) {
+      assert.equal(url.searchParams.get("workos_user_id"), `eq.${owner}`);
+      if (method === "PATCH") return confirmed ? [{ ...client, ...body }] : [];
+      return [client];
+    }
+    if (url.pathname.endsWith("/app_events") && method === "POST") events.add(body[0].event_uuid);
+    return [];
+  });
+  for (let i = 0; i < 2; i++) {
+    const reply = await call("profile/preferences", edit, "PATCH");
+    assert.equal(reply.status, 200);
+    assert.equal(reply.data.mutation_id, edit.mutation_id);
+    assert.equal(reply.data.targets.target_weight_kg, 74);
+  }
+  assert.deepEqual([...events], [edit.mutation_id]);
+  confirmed = false;
+  assert.equal((await call("profile/preferences", edit, "PATCH")).status, 409);
+  assert.equal((await call("reports/defer", { mutation_id: randomUUID() })).status, 409);
+});
+
+test("photo signing is stable, registration is replayable, and a receipt must match the stored photo", async t => {
+  const events = new Map();
+  const call = fixture(t, (url, method, body, headers) => {
+    if (url.pathname.endsWith("/app_clients")) return [{ workos_user_id: owner }];
+    if (url.pathname.includes("/upload/sign/checkin-photos/")) {
+      if (url.pathname.includes("/standalone_")) assert.equal(headers["x-upsert"], "true");
+      return { url: "/upload/photo" };
+    }
+    if (url.pathname.endsWith("/object/sign/checkin-photos")) return [];
+    assert.equal(url.pathname, "/rest/v1/app_events");
+    if (method === "POST") {
+      const [row] = body;
+      assert.equal(row.workos_user_id, owner);
+      assert.match(headers.Prefer, /ignore-duplicates,return=representation/);
+      if (events.has(row.event_uuid)) return [];
+      events.set(row.event_uuid, row);
+      return body;
+    }
+    assert.equal(url.searchParams.get("workos_user_id"), `eq.${owner}`);
+    if (url.searchParams.get("event_name")) return [];
+    return [events.get(url.searchParams.get("event_uuid").slice(3))];
+  });
+  const sign = { photo_uuid: randomUUID(), size_bytes: 3100, pose: "Front", content_type: "image/png" };
+  const signed = await call("checkins/photo-upload-url", sign);
+  assert.equal(signed.status, 200);
+  assert.equal((await call("checkins/photo-upload-url", sign)).data.storage_path, signed.data.storage_path);
+  const photo = { pose: "Front", photo_uuid: sign.photo_uuid, storage_path: signed.data.storage_path, captured_date: "2026-12-17" };
+  assert.match(photo.storage_path, /^[0-9a-f]{16}\/standalone_[a-f0-9-]+\.png$/);
+  const saved = await call("photos", photo);
+  assert.equal(saved.status, 200);
+  assert.equal(saved.data.photo.photo_uuid, photo.photo_uuid);
+  assert.equal(saved.data.photo.storage_path, photo.storage_path);
+  assert.deepEqual(await call("photos", photo), saved);
+  assert.equal((await call("photos", { ...photo, photo_uuid: randomUUID() })).status, 400);
+  const older = (await call("checkins/photo-upload-url", { pose: "Side", size_bytes: 2200 })).data.storage_path;
+  assert.equal((await call("photos", { ...photo, storage_path: older })).status, 409);
+  assert.equal((await call("photos", { ...photo, storage_path: older, photo_uuid: randomUUID() })).status, 200);
+  assert.equal(events.size, 2);
+});
+
+test("a failed cloud removal stays hidden in both timelines, retries by identity and never clears a replacement", async t => {
+  let path, other, marker;
+  let removals = 0;
+  const signed = [];
+  const call = fixture(t, (url, method, body) => {
+    if (url.pathname.endsWith("/app_clients")) return [{ workos_user_id: owner, tier: "paid" }];
+    if (url.pathname.includes("/upload/sign/checkin-photos/")) return { url: "/upload/photo" };
+    if (url.pathname.endsWith("/app_events")) {
+      if (method === "POST") {
+        assert.equal(body[0].workos_user_id, owner);
+        assert.equal(body[0].event_name, "progress_photo.deleted");
+        if (marker) return [];
+        marker = body[0];
+        return body;
+      }
+      assert.equal(url.searchParams.get("workos_user_id"), `eq.${owner}`);
+      if (url.searchParams.has("event_uuid") || url.searchParams.has("entity_id")) return marker ? [marker] : [];
+      return [marker, { event_name: "progress_photo.added", entity_id: path, payload: { pose: "Front", storage_path: path } }];
+    }
+    if (url.pathname.endsWith("/app_weekly_checkins")) {
+      assert.equal(url.searchParams.get("workos_user_id"), `eq.${owner}`);
+      if (method === "PATCH") {
+        assert.equal(url.searchParams.get("front_photo_path"), `eq.${path}`);
+        assert.equal(body.front_photo_path, null);
+        assert.ok(!("side_photo_path" in body));
+        return [];
+      }
+      return [{ week_start: "2026-12-14", front_photo_path: path, side_photo_path: other }];
+    }
+    if (url.pathname.endsWith("/object/checkin-photos")) {
+      assert.equal(method, "DELETE");
+      assert.equal(marker.entity_id, path);
+      assert.deepEqual(body, { prefixes: [path] });
+      removals++;
+      if (removals === 1) return new Response("", { status: 503 });
+    }
+    if (url.pathname.endsWith("/object/sign/checkin-photos")) signed.push(...body.paths);
+    return [];
+  });
+  const signing = { photo_uuid: randomUUID(), pose: "Front", size_bytes: 711 };
+  path = (await call("checkins/photo-upload-url", signing)).data.storage_path;
+  other = (await call("checkins/photo-upload-url", { pose: "Side", size_bytes: 1000 })).data.storage_path;
+  const change = { mutation_id: randomUUID(), pose: "Front", storage_path: path };
+  assert.equal((await call("photos/delete", { ...change, storage_path: "other/photo.jpg" })).status, 400);
+  assert.equal((await call("photos/delete", { ...change, storage_path: `${path}/../photo.jpg` })).status, 400);
+  assert.equal((await call("photos/delete", change)).status, 502);
+  assert.equal(marker.event_uuid, change.mutation_id);
+  const { data } = await call("onboarding");
+  assert.deepEqual(data.deleted_photo_paths, [path]);
+  assert.deepEqual(data.progress_photos.map(photo => photo.storage_path), [other]);
+  assert.equal(data.weekly_checkins[0].front_photo_path, null);
+  assert.deepEqual(signed, [other]);
+  assert.equal((await call("checkins/photo-upload-url", signing)).status, 409);
+  assert.equal((await call("photos/delete", { ...change, storage_path: other })).status, 409);
+  const result = await call("photos/delete", change);
+  assert.deepEqual(result.data, { deleted: true, storage_path: path, mutation_id: change.mutation_id });
+  assert.equal(removals, 2);
+});
 
 test("habit sync uses the signed-in owner for both tiers and only acknowledges a complete batch", async t => {
   const habit = { key: `personal:${randomUUID()}`, title: "Morning walk", category: "Movement",

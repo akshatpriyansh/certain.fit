@@ -37,6 +37,8 @@ const plan = { title: "Sample week", version: 3, plan_date: today,
 };
 let item;
 let week;
+const checkins = [72.4, 72.6, 72.7, 72.5, 72.9, 73.0, 72.8, 73.1, 73.3, 73.1]
+  .map((weight_kg, i) => ({ checkin_date: localDate(-i-1), weight_kg, weight_unit: "kg" }));
 const habitCatalog = new Map();
 const activity = new Map();
 let cursor = 0;
@@ -81,13 +83,34 @@ const server = createServer(async (req, res) => {
   if (req.url === "/api/mobile/onboarding") {
     return respond(200, { tier: "paid", coaching_version: 1, setup_completed_at: today, plan,
       coach_directive: "Keep office lunches simple. Tell me if a morning feels rushed.",
-      daily_checkins: [72.4, 72.6, 72.7, 72.5, 72.9, 73.0, 72.8, 73.1, 73.3, 73.1]
-        .map((weight_kg, i) => ({ checkin_date: localDate(-i-1), weight_kg, weight_unit: "kg" })),
+      daily_checkins: checkins,
       weekly_checkins: week ? [week] : [], targets: { calories: 2100, protein: 100, fat: 80, carbs: 245, steps: 7500 },
       checklist: { baseline_completed: true, blood_report_status: "none", plan_ready: true } });
   }
-  if (req.url === "/api/mobile/sync/telemetry") return respond(200, { has_backup: false, synced: true });
-  if (req.url === "/api/mobile/events") return respond(200, { saved: true });
+  if (req.url === "/api/mobile/daily-checkin" && req.method === "PUT") {
+    let data = "";
+    for await (const chunk of req) data += chunk;
+    const { checkin_date, weight, weight_unit } = JSON.parse(data);
+    const weight_kg = Math.round((weight_unit === "lbs" ? weight / 2.20462262 : weight) * 100) / 100;
+    const checkin = { checkin_date, weight_unit, weight_kg, display_weight: weight };
+    const previous = checkins.findIndex(row => row.checkin_date === checkin_date);
+    if (previous >= 0) checkins.splice(previous, 1);
+    checkins.unshift(checkin);
+    return respond(200, { saved: true, checkin });
+  }
+  if (req.url === "/api/mobile/sync/telemetry") {
+    if (req.method === "GET") return respond(200, { has_backup: false });
+    let data = "";
+    for await (const chunk of req) data += chunk;
+    return respond(200, { synced: true, partial_updates: true, backup_saved: !!JSON.parse(data).backup_snapshot });
+  }
+  if (req.url === "/api/mobile/events") {
+    let data = "";
+    for await (const chunk of req) data += chunk;
+    const events = JSON.parse(data || "{}").events;
+    if (!Array.isArray(events) || events.length > 100) return respond(400, { error: "Invalid event batch." });
+    return respond(200, { saved: true, accepted: events.length });
+  }
   const url = new URL(req.url, "http://127.0.0.1");
   if (!["/api/mobile/coaching","/api/mobile/coaching/voice","/api/mobile/sync/habits"].includes(url.pathname)) return respond(404, { error: "Unknown fixture route." });
   const rest = async (path, options = {}) => {

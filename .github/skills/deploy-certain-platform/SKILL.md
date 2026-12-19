@@ -83,6 +83,13 @@ sleep 3
 
 ## 3. Web & Serverless API Deployment (`certain.fit` → Vercel + GitHub)
 
+**Local-first mobile sync:** Follow the first checklist in
+`certain.fit/docs/software-gaps-audit.md` and the isolated checks in
+`CertainApp/AGENTS.md`. Release the API before iOS. Preserve complete POSTs
+for earlier builds and negotiate partial telemetry PATCHes with `partial_updates`.
+Keep stable photo paths and removal receipts available to offline devices.
+This change uses the existing section 11 database and private buckets.
+
 **Habit consistency:** Follow the habit checklist in `certain.fit/docs/software-gaps-audit.md`.
 Both habit tables may be absent only before the first section 11 migration. Stop on
 partial coverage. Restore `app_habits` after `app_clients`, then `app_habit_days`

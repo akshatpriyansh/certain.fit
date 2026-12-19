@@ -1,10 +1,65 @@
 # Certain Health — End-to-End Software Gap Audit & Remediation Runbook
 
-**Last updated:** December 19, 2026 (habit consistency; original audit December 8)
+**Last updated:** December 19, 2026 (mobile sync and habit consistency; original audit December 8)
 
 **Scope:** Native iOS App (`../CertainApp/Certain.xcodeproj`), Web & Serverless API (`certain.fit` on Vercel at `https://www.certain.fit`), and Python Coach CRM (`../app.py` & `../certain/`).
 
 ---
+
+## Local-first mobile sync: release and recovery
+
+This is a checklist, not a deployment record. Ship the hosted API before the
+native beta. No new SQL, bucket, environment variable or CRM restart is needed
+on a platform already running section 11. Do not promote a UI-only preview.
+
+1. Run the hosted checks in the deployment skill, including
+   `node --test scripts/test-coaching.mjs`. The handler tests use synthetic
+   identities and intercept storage and database calls. Never use a member's
+   token, diary or photos. Run `CertainTests/MobileSyncTests` and the isolated
+   journeys in `../CertainApp/AGENTS.md`. Measure startup separately from taps:
+   a history pull can contain registrations without any day edits.
+2. Check the wire contract. A new signed-in session first sends the summary,
+   recent workouts, measurements and nutrition days via **POST**
+   `/api/mobile/sync/telemetry`. After `partial_updates: true`, **PATCH** sends
+   just changes. The handler uses a merge-upsert keyed by `workos_user_id`;
+   **omitted columns must stay untouched** and `[]` explicitly clears one
+   collection. Never default a missing list to `[]`. Verify with a synthetic
+   full POST, then PATCH one section and compare every other stored value.
+   Expect `synced: true` and `backup_saved: true` only when a backup was
+   actually included and saved. An invalid snapshot must fail the whole write.
+   After a PATCH 404/405, the phone retries a complete POST for older servers.
+   When a legacy POST says only `synced: true`, read back the stored backup
+   and compare it with the submitted snapshot before clearing a checkpoint.
+   Current servers do not require this extra read.
+3. Routine actions wait for 10 seconds of inactivity, at most 60 seconds
+   from the first change while the app is active. The habit endpoint keeps
+   the final state per habit/day/kind; the separate `/api/mobile/events`
+   batch retains each action. Keep stable event UUIDs on retries. A receipt
+   needs `saved: true` **and** an exact `accepted` count. Replaying a batch
+   must not create duplicate rows. Profile, baseline, goal and target edits
+   also retain their mutation IDs. A rejected edit that requires review must
+   not loop automatically or displace a coach's prescription.
+4. A standalone photo uses `photo_uuid` when signing and registering the
+   upload. The private object path is derived from the signed-in member and
+   that UUID. Keep older weekly/CRM paths readable. After a successful PUT
+   with an interrupted registration, retry only `/api/mobile/photos`, not
+   the image transfer. Confirm both the UUID and path; a conflicting replay
+   must not be reported as saved.
+5. **POST** `/api/mobile/photos/delete` takes `mutation_id`, `pose` and
+   `storage_path`. Keep the deletion event even if object removal fails.
+   Clear only the matching member, pose and path in `app_weekly_checkins`.
+   Return `deleted: true` and the same ID/path only after storage confirms
+   removal. Replay with the original ID. Check `deleted_photo_paths` in
+   onboarding and verify removed paths are absent from both photo projections
+   and signed-read requests. A removal marker is not proof of storage deletion;
+   a failed storage request still needs a retry. This operation does not
+   erase an independent historical copy already held in the coach CRM.
+6. For a release, push only the reviewed files, build a fresh production
+   deployment, and verify the hosted privacy page and the new authenticated
+   routes before distributing iOS. Keep existing TestFlight builds assigned.
+   For rollback, pause new distribution and preserve the compatible routes,
+   event UUIDs, removal markers and private objects. Never clear a member's
+   local files or reset their account to work around a pending sync.
 
 ## Habit consistency: release and recovery
 
@@ -80,6 +135,13 @@ not a record that a build is live.
    history or replace the live database with an older snapshot. For a restore,
    reconcile changes after the snapshot and confirm the next generated
    revision exceeds previously issued cursors before resuming sync.
+
+**Duplicate starter habits:** See the upgrade/reinstall procedure in
+`../CertainApp/AGENTS.md`. Older app versions could register the built-in set
+as four personal UUIDs. The native client resolves those historical keys
+alongside the four starter keys. Return the complete catalog and original
+entry keys in sync receipts: filtering by title would lose history or break
+acknowledgments. Do not mark the old keys removed as a cleanup step.
 
 ## Home meal sheets: build 42 rollout
 

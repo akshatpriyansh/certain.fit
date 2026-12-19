@@ -147,6 +147,39 @@ function mondayIsoForDate(dateStr) {
   return d.toISOString().slice(0, 10);
 }
 
+function photoPrefix(owner) {
+  return `${crypto.createHash("sha256").update(owner).digest("hex").slice(0, 16)}/`;
+}
+
+function ownsPhoto(owner, path) {
+  const prefix = photoPrefix(owner);
+  return typeof path === "string" && path.length <= 120 && path.startsWith(prefix) &&
+    /^[a-z0-9_-]+\.(jpe?g|png)$/i.test(path.slice(prefix.length));
+}
+
+async function photoRemoved(sb, owner, path) {
+  const rows = await sbRest(sb, `app_events?workos_user_id=eq.${encodeURIComponent(owner)}` +
+    `&event_name=eq.progress_photo.deleted&entity_id=eq.${encodeURIComponent(path)}&select=id&limit=1`);
+  return rows.length !== 0;
+}
+
+async function loadPhotoEvents(sb, uid) {
+  const base = `app_events?workos_user_id=eq.${uid}&order=id.desc&limit=250`;
+  const recent = await sbRest(sb, `${base}&event_name=in.(progress_photo.added,progress_photo.deleted)` +
+    "&select=id,event_uuid,event_name,entity_id,payload,client_ts");
+  // A device may have been offline longer than the visible photo timeline.
+  let page = recent;
+  while (page.length === 250) {
+    const before = page.at(-1).id;
+    page = await sbRest(sb, `${base}&event_name=eq.progress_photo.deleted&id=lt.${before}&select=id,event_name,entity_id`);
+    if (page.length && !(Number(page.at(-1).id) < Number(before))) {
+      throw Object.assign(new Error("Could not confirm photo history."), { status: 502 });
+    }
+    recent.push(...page);
+  }
+  return recent;
+}
+
 async function signStorageReadUrls(sb, bucket, paths, expiresIn = 3600) {
   const unique = Array.from(new Set(paths.filter(Boolean)));
   if (unique.length === 0) return {};
@@ -177,7 +210,7 @@ async function signStorageReadUrls(sb, bucket, paths, expiresIn = 3600) {
   }
 }
 
-async function buildOnboardingState(sb, clientRow) {
+async function buildOnboardingState(sb, clientRow, mutationID) {
   const uid = encodeURIComponent(clientRow.workos_user_id);
   const reports = (
     (await sbRest(
@@ -188,21 +221,30 @@ async function buildOnboardingState(sb, clientRow) {
   const [dailyCheckins, weeklyCheckins, photoEvents] = await Promise.all([
     sbRest(sb, `checkins?workos_user_id=eq.${uid}&order=checkin_date.desc&limit=90`),
     sbRest(sb, `app_weekly_checkins?workos_user_id=eq.${uid}&order=week_start.desc.nullslast,created_at.desc&limit=52`),
-    sbRest(sb, `app_events?workos_user_id=eq.${uid}&event_name=in.(progress_photo.added,progress_photo.deleted)&select=event_uuid,event_name,entity_id,payload,client_ts&order=id.desc&limit=250`),
+    loadPhotoEvents(sb, uid),
   ]);
-  const photoPaths = weeklyCheckins.flatMap(w => [w.front_photo_path, w.side_photo_path, w.back_photo_path]);
-  for (const ev of photoEvents) {
-    if (ev.event_name === "progress_photo.added") photoPaths.push(ev.payload?.storage_path || ev.entity_id);
-  }
-  const signedPhotoUrls = await signStorageReadUrls(sb, "checkin-photos", photoPaths, 3600);
-
   const deletedPhotoPaths = new Set();
   for (const ev of photoEvents) {
     if (ev?.event_name === "progress_photo.deleted") {
       const sp = ev?.entity_id || ev?.payload?.storage_path;
-      if (sp) deletedPhotoPaths.add(String(sp));
+      if (ownsPhoto(clientRow.workos_user_id, sp)) deletedPhotoPaths.add(sp);
     }
   }
+
+  const photoPaths = [];
+  for (const week of weeklyCheckins) {
+    for (const field of ["front_photo_path", "side_photo_path", "back_photo_path"]) {
+      if (!ownsPhoto(clientRow.workos_user_id, week[field]) || deletedPhotoPaths.has(week[field])) week[field] = null;
+      if (week[field]) photoPaths.push(week[field]);
+    }
+  }
+  for (const ev of photoEvents) {
+    const path = ev.payload?.storage_path || ev.entity_id;
+    if (ev.event_name === "progress_photo.added" && ownsPhoto(clientRow.workos_user_id, path) && !deletedPhotoPaths.has(path)) {
+      photoPaths.push(path);
+    }
+  }
+  const signedPhotoUrls = await signStorageReadUrls(sb, "checkin-photos", photoPaths, 3600);
 
   const seenPhotoPaths = new Set();
   const progressPhotos = [];
@@ -212,7 +254,7 @@ async function buildOnboardingState(sb, clientRow) {
     const sp = String(p.storage_path || ev?.entity_id || "").trim();
     const rawPose = String(p.pose || "").trim();
     const pose = rawPose.charAt(0).toUpperCase() + rawPose.slice(1).toLowerCase();
-    if (!sp || deletedPhotoPaths.has(sp) || seenPhotoPaths.has(sp)) continue;
+    if (!ownsPhoto(clientRow.workos_user_id, sp) || deletedPhotoPaths.has(sp) || seenPhotoPaths.has(sp)) continue;
     if (!["Front", "Side", "Back"].includes(pose)) continue;
     seenPhotoPaths.add(sp);
     const capDate = String(p.captured_date || ev?.client_ts || "").slice(0, 10);
@@ -276,6 +318,7 @@ async function buildOnboardingState(sb, clientRow) {
 
   return {
     configured: true,
+    ...(typeof mutationID === "string" && UUID_V4_RE.test(mutationID) ? { mutation_id: mutationID } : {}),
     updated_at: clientRow.updated_at || null,
     tier: clientRow.tier || "free",
     setup_completed_at: clientRow.setup_completed_at || null,
@@ -360,6 +403,7 @@ async function buildOnboardingState(sb, clientRow) {
       };
     }),
     progress_photos: progressPhotos,
+    deleted_photo_paths: [...deletedPhotoPaths],
     plan: coachPlanOnly,
     nutrition_plan: planObj?.nutrition_plan || null,
   };
@@ -436,12 +480,21 @@ function normalizeEventRow(workosUserId, raw, fallbackBuild = null) {
 async function recordServerAuditEvent(sb, workosUserId, eventObj, { required = false } = {}) {
   try {
     const row = normalizeEventRow(workosUserId, eventObj, "server");
-    if (!row) return;
-    await sbRest(sb, "app_events?on_conflict=event_uuid", {
+    if (!row) throw new Error("Invalid activity.");
+    const inserted = await sbRest(sb, "app_events?on_conflict=event_uuid", {
       method: "POST",
-      headers: { Prefer: "resolution=ignore-duplicates,return=minimal" },
+      headers: { Prefer: `resolution=ignore-duplicates,return=${required ? "representation" : "minimal"}` },
       body: [row],
     });
+    if (required && !inserted?.length) {
+      // ON CONFLICT DO NOTHING can mean a replay or an unrelated mutation.
+      const [saved] = await sbRest(sb, `app_events?workos_user_id=eq.${encodeURIComponent(workosUserId)}` +
+        `&event_uuid=eq.${row.event_uuid}&select=event_name,entity_id,payload&limit=1`);
+      if (saved?.event_name !== row.event_name || saved.entity_id !== row.entity_id ||
+          Object.entries(row.payload).some(([key, value]) => saved.payload?.[key] !== value)) {
+        throw Object.assign(new Error("Photo update does not match the saved receipt."), { status: 409 });
+      }
+    }
   } catch (error) {
     if (required) throw error;
     console.warn("Could not record app activity", eventObj.event_name);
@@ -588,6 +641,7 @@ export default async function handler(req, res) {
       const finalClient = updatedRows?.[0];
       if (!finalClient) return res.status(409).json({ error: "Profile changes not confirmed. Refresh and retry." });
       await recordServerAuditEvent(sb, identity.workosUserId, {
+        event_uuid: body.mutation_id,
         event_name: "onboarding.initial_completed",
         category: "onboarding",
         entity_type: "app_clients",
@@ -601,7 +655,7 @@ export default async function handler(req, res) {
           height_in: patch.height_in ?? existingRow?.height_in ?? null,
         },
       });
-      return res.status(200).json(await buildOnboardingState(sb, finalClient));
+      return res.status(200).json(await buildOnboardingState(sb, finalClient, body.mutation_id));
     }
 
     // 2c. POST /api/mobile/onboarding/macro-targets (Saves Free-member calculated/edited calorie_target, protein_target & plan_json.macro_targets)
@@ -692,6 +746,7 @@ export default async function handler(req, res) {
       const finalClient = updatedRows?.[0];
       if (!finalClient) return res.status(409).json({ error: "Your targets changed. Refresh and try again." });
       await recordServerAuditEvent(sb, identity.workosUserId, {
+        event_uuid: body.mutation_id,
         event_name: "macro_targets.updated",
         category: "targets",
         entity_type: "app_clients",
@@ -704,7 +759,7 @@ export default async function handler(req, res) {
           target_weight_kg: patch.target_weight_kg ?? existingRow?.target_weight_kg ?? null,
         },
       });
-      return res.status(200).json(await buildOnboardingState(sb, finalClient));
+      return res.status(200).json(await buildOnboardingState(sb, finalClient, body.mutation_id));
     }
 
     // 3. POST /api/mobile/onboarding/baseline
@@ -760,6 +815,7 @@ export default async function handler(req, res) {
       );
       if (!updated?.[0]) return res.status(409).json({ error: "Baseline changes not confirmed. Refresh and retry." });
       await recordServerAuditEvent(sb, identity.workosUserId, {
+        event_uuid: body.mutation_id,
         event_name: "onboarding.baseline_completed",
         category: "onboarding",
         entity_type: "app_clients",
@@ -770,7 +826,7 @@ export default async function handler(req, res) {
           primary_goal: patch.primary_goal ?? null,
         },
       });
-      return res.status(200).json(await buildOnboardingState(sb, updated[0]));
+      return res.status(200).json(await buildOnboardingState(sb, updated[0], body.mutation_id));
     }
 
     // 4. POST /api/mobile/reports/upload-url (Mints 60s direct-to-Mumbai pre-signed PUT URL for up to 25 MB PDFs)
@@ -878,7 +934,8 @@ export default async function handler(req, res) {
           headers: { Prefer: "return=representation" },
         }
       );
-      return res.status(200).json(await buildOnboardingState(sb, updated[0]));
+      if (!updated?.[0]) return res.status(409).json({ error: "Report preference not confirmed. Refresh and retry." });
+      return res.status(200).json(await buildOnboardingState(sb, updated[0], body.mutation_id));
     }
 
     // 6b. GET /api/mobile/reports/:id/download-url (Signed 15-min URL so user can view Blood Report in-app)
@@ -958,7 +1015,7 @@ export default async function handler(req, res) {
     // 9a. POST /api/mobile/checkins/photo-upload-url (Signed upload URL for compressed weekly Front/Side/Back photo)
     if (route === "checkins/photo-upload-url" && req.method === "POST") {
       const body = parseJsonBody(req);
-      await ensureClientRow(sb, identity);
+      await ensureClientRow(sb, identity, "workos_user_id");
 
       const pose = String(body.pose || "").trim().toLowerCase();
       if (!["front", "side", "back"].includes(pose)) {
@@ -977,9 +1034,17 @@ export default async function handler(req, res) {
         ? String(body.week_start)
         : mondayIsoForDate(uploadedDate);
 
-      const userHash = crypto.createHash("sha256").update(identity.workosUserId).digest("hex").slice(0, 16);
-      const rand = crypto.randomBytes(6).toString("hex");
-      const storagePath = `${userHash}/${weekStart}_uploaded_${uploadedDate}_${pose}_${rand}.${ext}`;
+      const photoID = body.photo_uuid;
+      if (photoID != null && (typeof photoID !== "string" || !UUID_V4_RE.test(photoID))) {
+        return res.status(400).json({ error: "Invalid photo identifier." });
+      }
+      const prefix = photoPrefix(identity.workosUserId);
+      const storagePath = photoID
+        ? `${prefix}standalone_${photoID.toLowerCase()}.${ext}`
+        : `${prefix}${weekStart}_uploaded_${uploadedDate}_${pose}_${crypto.randomBytes(6).toString("hex")}.${ext}`;
+      if (photoID && await photoRemoved(sb, identity.workosUserId, storagePath)) {
+        return res.status(409).json({ error: "This photo was removed." });
+      }
 
       const signResp = await fetch(
         `${sb.url}/storage/v1/object/upload/sign/checkin-photos/${storagePath}`,
@@ -989,6 +1054,7 @@ export default async function handler(req, res) {
             apikey: sb.key,
             Authorization: `Bearer ${sb.key}`,
             "Content-Type": "application/json",
+            ...(photoID ? { "x-upsert": "true" } : {}),
           },
           body: JSON.stringify({}),
         }
@@ -997,7 +1063,10 @@ export default async function handler(req, res) {
         return res.status(502).json({ error: "Could not prepare photo upload URL." });
       }
       const signJson = await signResp.json();
-      const relativeUrl = signJson.url || "";
+      const relativeUrl = signJson.url;
+      if (typeof relativeUrl !== "string" || !relativeUrl) {
+        return res.status(502).json({ error: "Could not prepare photo upload URL." });
+      }
       const signedUploadUrl = relativeUrl.startsWith("http")
         ? relativeUrl
         : `${sb.url}/storage/v1${relativeUrl.startsWith("/") ? "" : "/"}${relativeUrl}`;
@@ -1035,14 +1104,13 @@ export default async function handler(req, res) {
       );
       const existing = Array.isArray(existingRows) && existingRows.length > 0 ? existingRows[0] : null;
 
-      const userPrefix = `${crypto.createHash("sha256").update(identity.workosUserId).digest("hex").slice(0, 16)}/`;
       const rowPayload = {
         workos_user_id: identity.workosUserId,
         week_start: weekStart,
       };
       for (const key of ["front_photo_path", "side_photo_path", "back_photo_path"]) {
         if (!body[key]) continue;
-        if (typeof body[key] !== "string" || !body[key].startsWith(userPrefix) || body[key].includes("..")) {
+        if (!ownsPhoto(identity.workosUserId, body[key])) {
           return res.status(400).json({ error: "Invalid check-in photo." });
         }
         rowPayload[key] = body[key];
@@ -1209,38 +1277,53 @@ export default async function handler(req, res) {
       });
     }
 
-    // 11. POST / GET /api/mobile/sync/telemetry (Workouts, Weight, Nutrition & Cloud Backup)
-    if (route === "sync/telemetry" && req.method === "POST") {
+    // 11. POST / PATCH / GET /api/mobile/sync/telemetry (Workouts, Weight, Nutrition & Cloud Backup)
+    if (route === "sync/telemetry" && (req.method === "POST" || req.method === "PATCH")) {
       const body = parseJsonBody(req);
-      await ensureClientRow(sb, identity);
-
-      const summaryJson =
-        body.summary && typeof body.summary === "object" ? body.summary : {};
-      const workoutsJson = Array.isArray(body.workouts) ? body.workouts.slice(0, 40) : [];
-      const measurementsJson = Array.isArray(body.measurements) ? body.measurements.slice(0, 120) : [];
-      const nutritionDaysJson = Array.isArray(body.nutrition_days) ? body.nutrition_days.slice(0, 30) : [];
-      const rawBackup = typeof body.backup_snapshot === "string" ? body.backup_snapshot : null;
-      const safeBackup = rawBackup && rawBackup.length <= 2_000_000 ? rawBackup : null;
-
+      if (!body || typeof body !== "object" || Array.isArray(body)) return res.status(400).json({ error: "Invalid activity update." });
+      // PostgREST merge-upserts only replace the columns supplied by this device.
       const payload = {
         workos_user_id: identity.workosUserId,
-        summary_json: summaryJson,
-        workouts_json: workoutsJson,
-        measurements_json: measurementsJson,
-        nutrition_days_json: nutritionDaysJson,
         updated_at: new Date().toISOString(),
       };
-      if (safeBackup !== null) {
-        payload.backup_snapshot = safeBackup;
+      if (Object.hasOwn(body, "summary")) {
+        if (!body.summary || typeof body.summary !== "object" || Array.isArray(body.summary)) {
+          return res.status(400).json({ error: "Invalid activity summary." });
+        }
+        payload.summary_json = body.summary;
       }
+      for (const [field, limit] of [["workouts", 40], ["measurements", 120], ["nutrition_days", 30]]) {
+        if (!Object.hasOwn(body, field)) continue;
+        if (!Array.isArray(body[field]) || body[field].length > limit ||
+            body[field].some(item => !item || typeof item !== "object" || Array.isArray(item))) {
+          return res.status(400).json({ error: `Invalid ${field}.` });
+        }
+        payload[`${field}_json`] = body[field];
+      }
+      if (Object.hasOwn(body, "backup_snapshot")) {
+        let backup;
+        if (typeof body.backup_snapshot === "string" && Buffer.byteLength(body.backup_snapshot) <= 2_000_000) {
+          try { backup = JSON.parse(body.backup_snapshot); }
+          catch { return res.status(400).json({ error: "Invalid workout backup." }); }
+        }
+        if (!backup?.settings || typeof backup.settings !== "object" || Array.isArray(backup.settings) ||
+            !["exercises", "folders", "routines", "workouts", "measurements"].every(field => Array.isArray(backup[field])) ||
+            !backup.exercises.length) {
+          return res.status(400).json({ error: "Invalid workout backup." });
+        }
+        payload.backup_snapshot = body.backup_snapshot;
+      }
+      if (Object.keys(payload).length === 2) return res.status(400).json({ error: "No activity changes." });
 
+      await ensureClientRow(sb, identity, "workos_user_id");
       await sbRest(sb, "app_client_telemetry?on_conflict=workos_user_id", {
         method: "POST",
         headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
         body: payload,
       });
 
-      return res.status(200).json({ synced: true, updated_at: payload.updated_at });
+      return res.status(200).json({ synced: true, partial_updates: true,
+        backup_saved: Object.hasOwn(payload, "backup_snapshot"), updated_at: payload.updated_at });
     }
 
     if (route === "sync/telemetry" && req.method === "GET") {
@@ -1311,6 +1394,7 @@ export default async function handler(req, res) {
 
       if (!updatedRows?.[0]) return res.status(409).json({ error: "Preference changes not confirmed. Refresh and retry." });
       await recordServerAuditEvent(sb, identity.workosUserId, {
+        event_uuid: body.mutation_id,
         event_name: "profile.preferences_updated",
         category: "settings",
         entity_type: "app_clients",
@@ -1318,17 +1402,40 @@ export default async function handler(req, res) {
         payload: { before, after },
       });
 
-      return res.status(200).json(await buildOnboardingState(sb, updatedRows[0]));
+      return res.status(200).json(await buildOnboardingState(sb, updatedRows[0], body.mutation_id));
     }
 
-    // 13. POST / GET /api/mobile/events (Append-only idempotent user event log in public.app_events)
+    // Keep a removal marker even if storage removal needs to be retried.
+    if (route === "photos/delete" && req.method === "POST") {
+      const { storage_path: path, pose, mutation_id: mutation } = parseJsonBody(req);
+      const owner = identity.workosUserId;
+      if (!ownsPhoto(owner, path) || !["Front", "Side", "Back"].includes(pose) ||
+          typeof mutation !== "string" || !UUID_V4_RE.test(mutation)) {
+        return res.status(400).json({ error: "Invalid photo removal." });
+      }
+      const field = `${pose.toLowerCase()}_photo_path`;
+      await recordServerAuditEvent(sb, owner, {
+        event_uuid: mutation, event_name: "progress_photo.deleted", category: "progress_photo",
+        entity_type: "progress_photo", entity_id: path, payload: { storage_path: path, pose },
+      }, { required: true });
+      await sbRest(sb, `app_weekly_checkins?workos_user_id=eq.${encodeURIComponent(owner)}&${field}=eq.${encodeURIComponent(path)}`, {
+        method: "PATCH", body: { [field]: null, updated_at: new Date().toISOString() },
+        headers: { Prefer: "return=minimal" },
+      });
+      const result = await fetch(`${sb.url}/storage/v1/object/checkin-photos`, {
+        method: "DELETE", headers: { apikey: sb.key, Authorization: `Bearer ${sb.key}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ prefixes: [path] }),
+      });
+      if (!result.ok) return res.status(502).json({ error: "Photo removal was not confirmed." });
+      return res.status(200).json({ deleted: true, mutation_id: mutation, storage_path: path });
+    }
+
     if (route === "photos" && req.method === "POST") {
       const body = parseJsonBody(req);
-      await ensureClientRow(sb, identity);
+      await ensureClientRow(sb, identity, "workos_user_id");
 
-      const userPrefix = `${crypto.createHash("sha256").update(identity.workosUserId).digest("hex").slice(0, 16)}/`;
       const storagePath = String(body.storage_path || "").trim();
-      if (!storagePath.startsWith(userPrefix) || storagePath.includes("..")) {
+      if (!ownsPhoto(identity.workosUserId, storagePath)) {
         return res.status(400).json({ error: "Invalid photo storage_path." });
       }
       const rawPose = String(body.pose || "Front").trim();
@@ -1342,7 +1449,17 @@ export default async function handler(req, res) {
       const weekStart = mondayIsoForDate(capturedDate);
       const weightKg = toFiniteNumberOrNull(body.weight_kg);
       const note = String(body.note || "").trim().slice(0, 500) || null;
-      const photoUuid = UUID_V4_RE.test(String(body.photo_uuid || "")) ? String(body.photo_uuid).toLowerCase() : crypto.randomUUID();
+      if (body.photo_uuid != null && (typeof body.photo_uuid !== "string" || !UUID_V4_RE.test(body.photo_uuid))) {
+        return res.status(400).json({ error: "Invalid photo identifier." });
+      }
+      const photoUuid = body.photo_uuid?.toLowerCase() ?? crypto.randomUUID();
+      if (storagePath.includes("/standalone_") &&
+          !["jpg", "png"].some(ext => storagePath === `${photoPrefix(identity.workosUserId)}standalone_${photoUuid}.${ext}`)) {
+        return res.status(400).json({ error: "Photo identifier does not match the upload." });
+      }
+      if (await photoRemoved(sb, identity.workosUserId, storagePath)) {
+        return res.status(409).json({ error: "This photo was removed." });
+      }
 
       await recordServerAuditEvent(sb, identity.workosUserId, {
         event_uuid: photoUuid,
@@ -1379,9 +1496,10 @@ export default async function handler(req, res) {
       });
     }
 
+    // 13. POST / GET /api/mobile/events (Append-only idempotent user event log in public.app_events)
     if (route === "events" && req.method === "POST") {
       const body = parseJsonBody(req);
-      await ensureClientRow(sb, identity);
+      await ensureClientRow(sb, identity, "workos_user_id");
 
       const rawList = Array.isArray(body.events)
         ? body.events
