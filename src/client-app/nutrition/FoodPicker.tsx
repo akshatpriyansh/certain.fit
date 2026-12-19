@@ -196,7 +196,7 @@ export function RecipeBuilder({ catalog, existing, onSave }: {
 
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (video.trim() && !id) { setError("Use a YouTube video link, not a playlist or channel."); return; }
+    if (video.trim() && !id) { setError("Paste a link to a single YouTube video."); return; }
     if (!ingredients.length) { setError("Add at least one ingredient to calculate nutrition."); return; }
     if (!name.trim()) { setError("Enter a recipe name."); return; }
     const result = onSave({ id: existing?.id ?? crypto.randomUUID(), name: name.trim(), servings: Number(servings), ingredients, videoId: id });

@@ -133,7 +133,7 @@ function NutrientBreakdown({ diary, day, entries }: { diary: Diary; day: string;
             </details>
           ))}
         </div>
-        <p className="nt-muted">{completedDays} of {trendWindow} days logged. “Low” means an average below {Math.round(lowThreshold * 100)}% of the <a href={dailyValuesUrl} target="_blank" rel="noreferrer">FDA Daily Value</a> across at least {minimumCompleteDays} days with data. This is a general food-log signal, not a diagnosis or a personal requirement.</p>
+        <p className="nt-muted">{completedDays} of {trendWindow} days logged. “Low” means an average below {Math.round(lowThreshold * 100)}% of the <a href={dailyValuesUrl} target="_blank" rel="noreferrer">FDA Daily Value</a> across at least {minimumCompleteDays} days with data. Your food log alone can’t diagnose a deficiency or determine your individual needs.</p>
       </section>
     </div>
   );

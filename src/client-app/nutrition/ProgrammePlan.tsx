@@ -175,7 +175,7 @@ export default function ProgrammePlan({ diary, changeDiary, showExamples = true 
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
     setError("");
-    setStatus("The programme file includes this week’s plan only, not the diary.");
+    setStatus("The file includes only this week’s plan. Your diary stays private.");
   }
 
   async function selectFile(file: File) {
@@ -185,7 +185,7 @@ export default function ProgrammePlan({ diary, changeDiary, showExamples = true 
     if (file.size > maxPlanFileBytes) { setError("Choose a Certain programme file up to 10 MB."); return; }
     try {
       const parsed = programmeWeekSchema.safeParse(JSON.parse(await file.text()));
-      if (!parsed.success) { setError("That file isn't a valid Certain weekly programme."); return; }
+      if (!parsed.success) { setError("Choose a valid Certain weekly programme file."); return; }
       setIncoming(parsed.data);
     } catch {
       setError("Couldn't read that programme file.");
