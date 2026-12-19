@@ -64,6 +64,12 @@ export function closeNativeMealSheet() {
   if (memberFeatures().mealSheet) getBridge()?.postMessage({ action: "closeHomeMeal" });
 }
 
+export function setDiarySheetVisible(visible: boolean) {
+  if (isEmbeddedClient && !memberFeatures().mealSheet) {
+    getBridge()?.postMessage({ action: "mealSheetVisibility", visible });
+  }
+}
+
 export function openMealFeedback(day: string, mealID: string) {
   if (memberFeatures().mealFeedback) getBridge()?.postMessage({ action: "mealFeedback", day, mealID });
 }

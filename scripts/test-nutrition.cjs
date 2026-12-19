@@ -22,6 +22,7 @@ function load(name) {
 const { foodSchema, scaled, sumNutrients, nutrientReading, recipeNutrients, daysFrom, isDayKey,
   youtubeVideoId, programmeWeekSchema, withEntry, withImportedProgramme, diarySchema, emptyDiary, workoutLinks } = load("model");
 const { nutrientTrends } = load("trends");
+const { mealCardLook, mealCardTheme } = load("meal-card");
 const { findFoods, validBarcode, canonicalBarcode, productFood } = load("catalog");
 const catalog = JSON.parse(readFileSync(join(root, "public/foods/indian-foods.json"), "utf8")).map((item) => foodSchema.parse(item));
 
@@ -60,6 +61,43 @@ test("only the dedicated Home meal sheet can ask the current native host to dism
   host.__certainMemberFeatures = {};
   closeNativeMealSheet();
   assert.deepEqual(messages, [{ action: "closeHomeMeal" }]);
+});
+
+test("meal card artwork stays put all day and cycles through each theme without adjacent repeats", () => {
+  for (const theme of ["ember", "glacier", "orchid", "grove", "crimson", "gold", "cobalt", "rose"]) {
+    let previous;
+    for (let cycle = 0; cycle < 4; cycle++) {
+      const looks = new Set();
+      for (let i = 0; i < 6; i++) {
+        const day = daysFrom("2026-12-15", cycle * 6 + i);
+        const look = mealCardLook(day, theme);
+        assert.equal(mealCardLook(day, theme), look);
+        assert.notEqual(look, previous);
+        previous = look;
+        looks.add(look);
+      }
+      assert.deepEqual([...looks].sort(), [0, 1, 2, 3, 4, 5]);
+    }
+  }
+  assert.equal(mealCardTheme(" #a8e48a "), "grove");
+  assert.equal(mealCardTheme(""), "ember");
+});
+
+test("only the tab diary reports visibility and resolves the current native handler on dismissal", t => {
+  const shown = [], hidden = [];
+  const host = { location: { search: "?native=1" }, __certainMemberFeatures: { mealSheet: true },
+    webkit: { messageHandlers: { certainDiary: { postMessage: msg => shown.push(msg) } } } };
+  globalThis.window = host;
+  t.after(() => { delete globalThis.window; });
+  const { setDiarySheetVisible } = load("../app-host");
+  setDiarySheetVisible(true);
+  assert.deepEqual(shown, []);
+  host.__certainMemberFeatures = {};
+  setDiarySheetVisible(true);
+  host.webkit.messageHandlers.certainDiary = { postMessage: msg => hidden.push(msg) };
+  setDiarySheetVisible(false);
+  assert.deepEqual(shown, [{ action: "mealSheetVisibility", visible: true }]);
+  assert.deepEqual(hidden, [{ action: "mealSheetVisibility", visible: false }]);
 });
 
 test("catalogue finds Indian names and aliases and scales a portion from 100 g", () => {

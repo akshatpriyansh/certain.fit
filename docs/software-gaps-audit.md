@@ -143,6 +143,48 @@ alongside the four starter keys. Return the complete catalog and original
 entry keys in sync receipts: filtering by title would lose history or break
 acknowledgments. Do not mark the old keys removed as a cleanup step.
 
+## Illustrated tabs and meal details: rollout and recovery
+
+Release the hosted diary **before** the native beta. No API, database, bucket or
+CRM migration is needed for these controls. Keep the previous TestFlight builds
+assigned. Use the isolated runner, fresh fixture and private web origin described
+in `CertainApp/AGENTS.md`; never use a real member for these checks.
+
+1. In `certain.fit` build the clean release and run the hosted checks in the
+   deployment skill. Serve `dist` with `/app/*` routed to `app.html`. Check that
+   all eight `quick-meal-*.webp` strips and the Newsreader font are present.
+   Each strip contains six frames. Keep the card's accent lookup in sync with
+   `CertainAppearance.palette` when editing a theme. Older native clients supply
+   the accent but not a theme name.
+2. Run `CertainTests`, then run
+   `CertainUITests/ClientTabsTests/testIllustratedCardsStartEmptyWorkoutAndKeepMealScrollInTheDiary`
+   on a standard and a compact iPhone. The whole Workouts card must call
+   `startEmptyWorkout()` even with a scheduled lift. The separate play button
+   must still start that lift. Check the Programme schedule against actual
+   training days and completed sets. For a Free member without training, the
+   card opens the existing builder, not a generated sample week.
+3. There are two presentation owners. **Home** owns an iOS sheet and supplies
+   `mealSheet: true`; the page must not create another drawer or change the
+   tab bar. **Nutrition**, including Programme links, keeps its current web
+   view and opens the hosted drawer. The current `certainDiary` bridge receives
+   `mealSheetVisibility` on presentation and dismissal. This temporarily hides
+   the native tab bar and blocks tab swipes. Do not navigate or recreate the web
+   view when the visible area changes. Older apps can ignore the new message.
+4. Open a long recipe, scroll to both ends and pull again. The selected day,
+   meal, recipe tab and underlying diary must not reset. Drag only the handle
+   to dismiss, then repeat with Close and a tap on the dimmed area. Check that
+   the tab bar returns. On compact screens, start the test gesture inside the
+   scroll region, not on a recipe step hidden behind the fixed action buttons.
+   WKWebView can expose a button with `aria-haspopup="dialog"` as Other; keep
+   the diary rows as native HTML buttons and wait for the slide to settle.
+5. Run `testHomeMealSheetLogsAndUndoesWithoutSwitchingTabs` and
+   `testMemberFeedbackAndFollowUpWithLocalFixture`. Check two meals sharing a
+   slot, a cancelled swap, a changed plan and a quick log. Only the selected
+   item should change; logging must not send feedback. Verify a previous app
+   with the updated diary and a new app with the previous diary. If the beta
+   needs to be paused, leave the compatible hosted assets in place. For a web
+   rollback deploy the last reviewed revision as a fresh Production build.
+
 ## Home meal sheets: build 42 rollout
 
 Release the hosted diary first. Build 42 supplies `mealSheet` through the native
