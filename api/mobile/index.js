@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { coachingRequest, day, readCoachingVoice } from "../../lib/coaching.js";
 import { voiceStorage } from "../../lib/coaching-voice.js";
+import { confirmsHabitBatch, habitBatch } from "../../lib/habits.js";
 
 const MAX_REPORT_BYTES = 25 * 1024 * 1024;
 const ALLOWED_MIME_TYPES = new Set(["application/pdf", "image/png", "image/jpeg"]);
@@ -109,9 +110,9 @@ async function sbRest(sb, path, { method = "GET", body, headers = {} } = {}) {
   return text ? JSON.parse(text) : null;
 }
 
-async function ensureClientRow(sb, identity) {
+async function ensureClientRow(sb, identity, select = "*") {
   const uid = encodeURIComponent(identity.workosUserId);
-  const existing = await sbRest(sb, `app_clients?workos_user_id=eq.${uid}&limit=1`);
+  const existing = await sbRest(sb, `app_clients?workos_user_id=eq.${uid}&limit=1&select=${select}`);
   if (Array.isArray(existing) && existing.length > 0) {
     return existing[0];
   }
@@ -479,6 +480,19 @@ export default async function handler(req, res) {
 
   try {
     const identity = await verifyWorkOSAccessToken(req);
+
+    if (route === "sync/habits") {
+      if (req.method !== "POST") return res.status(405).json({ error: "Use POST." });
+      const batch = habitBatch(parseJsonBody(req));
+      await ensureClientRow(sb, identity, "workos_user_id");
+      const result = await sbRest(sb, "rpc/sync_habits", {
+        method: "POST", body: { owner_id: identity.workosUserId, ...batch },
+      });
+      if (!confirmsHabitBatch(batch, result)) {
+        return res.status(502).json({ error: "Could not confirm habit sync." });
+      }
+      return res.status(200).json(result);
+    }
 
     if (route === "coaching" || route === "coaching/voice") {
       const client = await ensureClientRow(sb, identity);

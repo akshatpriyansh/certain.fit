@@ -55,15 +55,17 @@ python3 skills/deploy-certain-platform/scripts/backup_supabase_cloud.py
 
 This exports every `public.*` table (`app_clients`, `app_blood_reports`,
 `app_weekly_checkins`, `checkins`, `app_client_telemetry`, `app_events`, `editorial_events`,
-`app_consultation_leads`, `app_coaching`, `app_coaching_days` when present) as JSON and downloads every binary
+`app_consultation_leads`, `app_coaching`, `app_coaching_days`, `app_habits`,
+`app_habit_days` when present) as JSON and downloads every binary
 object from `blood-reports`, `checkin-photos` and `coaching-voice` into a `0700`-protected folder
 under `/Users/mayankvarma/Downloads/certain-crm/backups/supabase-cloud-<timestamp>/`
 with byte-size verification in `manifest.json`. An absent voice bucket is expected
 only before the first migration. Stop if any linked recording is missing or fails its hash check.
 Compare the manifest with the live public table inventory and row counts, and with
 the object count and total bytes in each private bucket. Keep the detailed manifest
-local. Restore into isolation before migration. Use the section beginning exactly
-`-- 10. Coaching upgrade.` through `COMMIT;`, not the earlier editorial analytics heading.
+local. Restore into isolation before migration. For coaching upgrades use the section
+beginning exactly `-- 10. Coaching upgrade.` through its `COMMIT;`. Habit history
+is a **separate** transaction; do not replay older sections on the live project.
 
 ### Step 2.2 — Execute Remote SQL DDL Non-Interactively
 1. Keep `/Users/mayankvarma/Downloads/certain-crm/certain.fit/supabase/schema.sql` updated as the canonical schema file, and ensure **`ALTER TABLE public.<table> ENABLE ROW LEVEL SECURITY;`** is enabled on every new table (all client access goes through Vercel API routes verifying WorkOS RS256 JWTs and querying PostgREST with `service_role`).
@@ -81,6 +83,14 @@ sleep 3
 
 ## 3. Web & Serverless API Deployment (`certain.fit` → Vercel + GitHub)
 
+**Habit consistency:** Follow the habit checklist in `certain.fit/docs/software-gaps-audit.md`.
+Both habit tables may be absent only before the first section 11 migration. Stop on
+partial coverage. Restore `app_habits` after `app_clients`, then `app_habit_days`
+ordered by `(habit_id, day, kind)`. Preserve IDs, stamps and revisions, including
+removals, `undone` and `clear`. Advance both sequences past the restored maxima.
+Deploy section 11 first, then `/api/mobile/sync/habits`, then the native beta.
+This requires neither a new CRM SQLite version nor an additional public bucket.
+
 **Home meal sheets / build 42:** Ship the hosted diary before the native beta.
 Follow the meal-sheet checks at the top of `certain.fit/docs/software-gaps-audit.md`.
 There is no new database or CRM migration from build 41.
@@ -97,11 +107,11 @@ the CRM and distributing iOS. This checklist is not a record of deployment.
 ### Step 3.1 — Run All Web & API Tests
 ```bash
 cd /Users/mayankvarma/Downloads/certain-crm/certain.fit
+npm run build
 npm run test:seo
 npm run test:estimator
 npm run test:nutrition
 node --test scripts/test-coaching.mjs
-npm run build
 ```
 
 ### Step 3.2 — Critical Vercel & WorkOS Rules
@@ -112,6 +122,11 @@ npm run build
    ```
 2. **Always commit & push to GitHub `origin/main`:** Vercel is linked to `akshatpriyansh/certain.fit` (`main`). If you deploy via `vercel --prod --yes` without pushing to `main`, the next GitHub push will overwrite your live API/UI changes! Always stage clean source files (never `.env*`, `.vercel`, or `supabase/.temp`) and push `origin main`.
 3. **`WORKOS_API_KEY` is optional:** Mobile and web API authentication (`api/mobile/index.js`, `api/account/profile.js`, `api/account/delete.js`) verifies WorkOS RS256 JWTs directly against WorkOS's public JWKS endpoint (`https://api.workos.com/sso/jwks/{WORKOS_CLIENT_ID}`). Never block `/api/account/delete` with HTTP `503` when `WORKOS_API_KEY` is unset: always delete 100% of the member's Supabase rows and private storage files (`blood-reports`, `checkin-photos`, `coaching-voice`) first, and if `WORKOS_API_KEY` is absent return `{ deleted: true, cloudDeleted: false }`.
+4. **Concurrent workspace edits:** Run `git status --short --branch` and verify
+   `git ls-remote origin refs/heads/main` before release. If other work is present,
+   commit only the reviewed paths and build/deploy a clean export of the exact pushed
+   revision linked to `certain-health/certain-fit`. Do not upload the dirty working
+   directory. Recheck the remote head before assigning the production domain.
 
 ---
 

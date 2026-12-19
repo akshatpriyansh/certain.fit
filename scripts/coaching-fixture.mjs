@@ -1,6 +1,7 @@
 // Loopback-only XCUITest fixture. Uses the real member request handler and no external services.
 import { createServer } from "node:http";
 import { coachingRequest, readCoachingVoice } from "../lib/coaching.js";
+import { habitBatch } from "../lib/habits.js";
 
 const owner = "user_uitest";
 const now = new Date();
@@ -36,6 +37,35 @@ const plan = { title: "Sample week", version: 3, plan_date: today,
 };
 let item;
 let week;
+const habitCatalog = new Map();
+const activity = new Map();
+let cursor = 0;
+function fixtureHabits(body) {
+  const { registrations, edits, after_revision } = habitBatch(body);
+  function save(entry) {
+    const id = `${entry.key}:${entry.day}:${entry.kind}`;
+    if (!activity.has(id) || activity.get(id).entry.stamp < entry.stamp) {
+      activity.set(id, { entry, revision: ++cursor });
+    }
+  }
+  for (const habit of registrations) {
+    const prior = habitCatalog.get(habit.key);
+    const index = plan.habits.findIndex(row => row.name === habit.title);
+    const start = index === 3 ? 3 : 55;
+    if (!prior && index !== -1) {
+      for (let ago = start; ago > 1; ago--) {
+        if ((ago + index) % (index + 3)) {
+          save({ key: habit.key, day: localDate(-ago), kind: "day", value: "done", stamp: 0 });
+        }
+      }
+    }
+    habitCatalog.set(habit.key, { ...habit, started_on: prior?.started_on ?? (index === -1 ? habit.started_on : localDate(-start)) });
+  }
+  edits.forEach(save);
+  const entries = [...activity.values()].filter(row => row.revision > after_revision).map(row => row.entry);
+  return { habits: [...habitCatalog.values()], entries, cursor, more: false, accepted: registrations.length + edits.length };
+}
+
 const voiceFiles = new Map();
 const voiceStorage = {
   put: (path, bytes) => voiceFiles.set(path, bytes),
@@ -59,7 +89,7 @@ const server = createServer(async (req, res) => {
   if (req.url === "/api/mobile/sync/telemetry") return respond(200, { has_backup: false, synced: true });
   if (req.url === "/api/mobile/events") return respond(200, { saved: true });
   const url = new URL(req.url, "http://127.0.0.1");
-  if (!["/api/mobile/coaching","/api/mobile/coaching/voice"].includes(url.pathname)) return respond(404, { error: "Unknown fixture route." });
+  if (!["/api/mobile/coaching","/api/mobile/coaching/voice","/api/mobile/sync/habits"].includes(url.pathname)) return respond(404, { error: "Unknown fixture route." });
   const rest = async (path, options = {}) => {
     const now = new Date().toISOString();
     if (path.startsWith("app_weekly_checkins")) {
@@ -95,6 +125,7 @@ const server = createServer(async (req, res) => {
     }
     let data = "";
     for await (const chunk of req) data += chunk;
+    if (url.pathname === "/api/mobile/sync/habits") return respond(200, fixtureHabits(JSON.parse(data)));
     respond(200, await coachingRequest(rest, owner, req.method, JSON.parse(data || "{}"), voiceStorage));
   } catch (error) {
     respond(error.status || 500, { error: error.message });

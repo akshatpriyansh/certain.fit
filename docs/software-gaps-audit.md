@@ -1,10 +1,85 @@
 # Certain Health — End-to-End Software Gap Audit & Remediation Runbook
 
-**Last updated:** December 18, 2026 (coaching and app redesign addenda; original audit December 8)
+**Last updated:** December 19, 2026 (habit consistency; original audit December 8)
 
 **Scope:** Native iOS App (`../CertainApp/Certain.xcodeproj`), Web & Serverless API (`certain.fit` on Vercel at `https://www.certain.fit`), and Python Coach CRM (`../app.py` & `../certain/`).
 
 ---
+
+## Habit consistency: release and recovery
+
+Release in this order: **Supabase section 11, hosted API, native TestFlight**.
+Build 42 can keep using its existing telemetry endpoint. No CRM restart, SQLite
+change, new Vercel secret or storage bucket is required. This is a checklist,
+not a record that a build is live.
+
+1. In `certain.fit`, check the target is `certain-health` (`xviqcnmvxxddnibnajko`).
+   Run `python3 ../skills/deploy-certain-platform/scripts/backup_supabase_cloud.py`
+   before DDL. Match `manifest.json` to the live public table inventory, exact
+   counts, and object counts and byte totals in all three private buckets.
+   Only a database without section 11 may omit **both** habit tables. Stop if
+   either is missing on an upgraded project. Keep the snapshot private and
+   restore it in isolation. Restore clients before habit IDs, then their day rows
+   in `(habit_id, day, kind)` order. Preserve `removed`, `stamp`, `revision`,
+   `undone` and `clear`. Do not reuse identity or revision numbers: restore the
+   sequence high-water marks, not just row counts. The backup utility reads
+   both positions with the authenticated Supabase CLI. Use the `habit_sequences`
+   section of the private manifest and `setval(sequence, last_value, is_called)`
+   after restoring explicit IDs in isolation. Restore matching object
+   bytes to the original keys. Never copy member data into public test fixtures.
+2. Extract only the new transaction, including the PostgREST notification:
+
+   ```bash
+   migration=$(mktemp -t certain-habits)
+   sed -n '/^-- 11\. Habit history\./,/^COMMIT;$/p' supabase/schema.sql > "$migration"
+   grep -E '^(-- 11\.|BEGIN;|NOTIFY |COMMIT;)' "$migration"
+   ```
+
+   Inspect the exact SQL. On a disposable database run the transaction twice
+   and exercise two synthetic members: registration, check, undo, a replay of
+   the older check, review and clear, multiple pages, deletion and account
+   deletion. After verifying the backup and target, run
+   `supabase db query --remote=xviqcnmvxxddnibnajko --yes -f "$migration"`.
+   Remove the temporary SQL file. Confirm RLS on `app_habits` and
+   `app_habit_days`, both cascading foreign keys, `ix_habit_days_revision`
+   and `public.sync_habits(text,jsonb,jsonb,bigint)`. Only `service_role`
+   among application roles may call it or read/write the tables. Confirm
+   PostgREST sees both tables with zero-row reads. Verify a post-change backup.
+3. Run the hosted checks from the deployment skill (build before SEO). Include
+   `lib/habits.js` and `api/mobile/index.js` in the same release. Push the
+   reviewed source to `origin/main` and make a fresh production deployment,
+   **not** a promoted preview. Verify `/api/mobile/keepalive` reports `awake`,
+   the production privacy page explains habit sync, and a signed-out POST to
+   `/api/mobile/sync/habits` is rejected rather than returning HTML or 503.
+   Test authenticated writes in isolation, not with a production member.
+4. `POST /api/mobile/sync/habits` serves Free and Premium members. WorkOS
+   supplies the owner; send `{cursor, habits, entries}` with at most 300 edits
+   and registrations combined. The per-device cursor is a **server revision**.
+   An empty batch pulls changes. Keep requesting pages while `more` is true.
+   Keep local pending edits until the matching receipt, even on an offline
+   relaunch or account switch. Legacy completions use `stamp: 0`; an explicit
+   undo wins over imports. Never infer missing dates from a streak, store
+   pre-assignment days as misses, or use a history entry to assign a coach
+   habit. The coach plan owns assignments. Weekly habit choices are separate
+   from the coaching inbox and weekly member check-in.
+5. Regenerate with `xcodegen generate --quiet` in `../CertainApp` after adding
+   or moving Swift files. Use a fresh loopback `scripts/coaching-fixture.mjs`
+   per independent Premium journey and a local diary origin as described below.
+   Run `CertainTests` and `ClientTabsTests` methods
+   `testProgressReturnsToInlineHabitsOnHome`,
+   `testHabitHistoryAndWeeklyReviewDoNotToggleOrMessageTheCoach` and
+   `testNewFreeHabitAtLargerTextShowsOnlyTrackedDaysAndNoCoachAction`. Confirm
+   that the UI runner received the fixture URL and none of these tests skipped.
+   Check all 28 dates, the seven Home marks, separate tick and reminder targets,
+   Undo, previous/next week, a saved/cleared response and cancelling a coach
+   draft. In a shared workspace check Apple for intervening uploads and use
+   a fresh archive path. Keep previous betas and verify Early Access membership
+   **and** `IN_BETA_TESTING` before telling testers the update is available.
+6. Recovery: pause the new beta if necessary, but keep the route and both
+   tables available for installed copies and offline retries. Do not drop
+   history or replace the live database with an older snapshot. For a restore,
+   reconcile changes after the snapshot and confirm the next generated
+   revision exceeds previously issued cursors before resuming sync.
 
 ## Home meal sheets: build 42 rollout
 

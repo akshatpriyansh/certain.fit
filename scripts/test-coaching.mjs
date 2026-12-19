@@ -45,6 +45,45 @@ function fixture(t, database) {
 // Half a second of synthetic silence, mono AAC, 24 kHz.
 const clip = readFileSync(new URL("./fixtures/voice-silence.m4a", import.meta.url));
 
+test("habit sync uses the signed-in owner for both tiers and only acknowledges a complete batch", async t => {
+  const habit = { key: `personal:${randomUUID()}`, title: "Morning walk", category: "Movement",
+    started_on: "2026-01-07", removed: false };
+  const entry = { key: habit.key, day: "2026-01-07", kind: "day", value: "undone", stamp: 150 };
+  const review = { key: habit.key, day: "2026-01-05", kind: "review", value: "timing", stamp: 151 };
+  let receipt = { accepted: 3, habits: [habit], entries: [entry, review], cursor: 9, more: false };
+  const call = fixture(t, (url, method, body) => {
+    if (url.pathname.endsWith("/app_clients")) {
+      assert.equal(url.searchParams.get("workos_user_id"), `eq.${owner}`);
+      return [{ workos_user_id: owner, tier: "free" }];
+    }
+    assert.equal(url.pathname, "/rest/v1/rpc/sync_habits");
+    assert.equal(method, "POST");
+    assert.deepEqual(body, { owner_id: owner, registrations: [habit], edits: [entry, review], after_revision: 7 });
+    return receipt;
+  });
+  const batch = { owner_id: "other", habits: [habit], entries: [{ ...entry, habit_id: 12 }, review], cursor: 7 };
+  const response = await call("sync/habits", batch);
+  assert.equal(response.status, 200);
+  assert.deepEqual(response.data.entries, [entry, review]);
+  const complete = receipt;
+  for (const missing of [{ accepted: 2 }, { entries: [entry] }, { habits: [] }, { entries: [entry, { ...review, stamp: 3 }] }]) {
+    receipt = { ...complete, ...missing };
+    assert.equal((await call("sync/habits", batch)).status, 502);
+  }
+});
+
+test("habit sync rejects invalid local days, duplicate keys and unbounded edits before storage", async t => {
+  const call = fixture(t, () => assert.fail("No database request for invalid input"));
+  const entry = { key: "starter:Recovery", day: "2025-02-01", kind: "day", value: "done", stamp: 20 };
+  for (const entries of [
+    [entry, entry], [{ ...entry, day: "2025-02-30" }], [{ ...entry, kind: "review", value: "worked" }],
+    [{ ...entry, value: "skipped" }], [{ ...entry, stamp: -1 }], [{ ...entry, key: "unknown" }],
+    Array(301).fill(entry),
+  ]) {
+    assert.equal((await call("sync/habits", { habits: [], entries, cursor: 0 })).status, 400);
+  }
+});
+
 test("a private voice-only update is replayable, scoped, and retained through text edits", async t => {
   let tier = "free";
   let item;
