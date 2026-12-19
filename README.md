@@ -298,13 +298,17 @@ the person can do more.
 
 ### Nutrition diary and coach handoff
 
-1. In **Nutrition**, choose a date and add food to a meal. Search by a food
-   name or regional alias, check the preparation and source, then enter the
-   actual weight in grams. Results compare 100 g, not a suggested portion.
-   Use **Manual** for foods or packages not found.
+1. In **Nutrition**, choose a date and add food to a meal. **Ingredients**
+   searches raw, dry and plain as-sold ingredients, not prepared dishes.
+   Check the source and enter the edible weight in grams, excluding bones.
+   Generic alternatives are not matches for a named brand or cut. Use
+   **Manual** for missing products. Results compare 100 g, not a serving.
 2. **Recipes → New recipe** saves ingredients and yield. Paste a YouTube video
    URL for a thumbnail link; the video is a reference, not a source of
-   nutritional values. Choose the number of servings when logging.
+   nutritional values. **Add ingredient** opens a separate search step
+   without discarding the recipe. **Enter label** keeps the ingredient name
+   but requires the package values when a reference is unsuitable for recipe
+   calculations. Choose the number of servings when logging.
 3. **Scan** uses the camera on supported HTTPS devices, an uploaded barcode
    photo or a typed EAN/UPC. Only the barcode goes to Open Food Facts for lookup;
    the camera frame or photo is decoded on the device. Match the result to the
@@ -326,6 +330,12 @@ measurement chart are separate. The static Home step target is not a pedometer.
 
 **Food catalogue delivery.** Nutrition and the embedded Home meal sheet use
 `public/foods/catalog.json` and its immutable `india-<sha256>.json` file.
+The manifest must have `scope: "ingredients"`. This release uses a separate
+`ingredients` cache key so a fresh older, mixed catalogue cannot populate
+ingredient search. Each item must be tagged `kind: "ingredient"` and have a
+raw, dry or as-sold preparation. The exporter also excludes breads, blends
+and prepared pantry products. Keep the broader diary schema for old entries
+and saved recipes; never remove a member's history to refresh the catalogue.
 After the first download, IndexedDB stores the last valid public catalogue
 separately from the personal diary. A fresh copy needs no network request.
 On opening or resuming after 24 hours, the saved copy remains usable while
@@ -335,8 +345,8 @@ views where supported. With storage disabled, the page uses memory only.
 This cache does not install an offline app shell. The running page indexes
 names and aliases once; searches and gram calculations are local.
 
-The picker distinguishes composition-table references, recipe estimates,
-provisional estimates, AI upper estimates and named package labels. An AI
+The picker distinguishes composition-table references, provisional estimates,
+AI upper estimates and named package labels. An AI
 upper estimate describes a higher-calorie preparation, not a guaranteed
 maximum. No runtime model is used. Only total carbohydrate contributes to
 the diary's total; other carb figures are shown separately when weighing.
@@ -349,8 +359,9 @@ manifest and generated file together. Only publish the public projection;
 never upload the authoring database, source archives or private review notes.
 Keep prior hashed files available. Run `npm run test:nutrition` and the
 hosted release checks, then deploy the exact pushed revision. To revert
-the data, restore the prior manifest and matching file together and make
-a fresh production deployment. Devices refresh on their next eligible check.
+the data, restore a prior ingredient manifest and matching file together and
+make a fresh production deployment. A rollback to the mixed catalogue also
+requires its matching client. Devices refresh on their next eligible check.
 
 **Data credits** (selected, normalized and reformatted for gram logging):
 [USDA FoodData Central](https://fdc.nal.usda.gov/), including named branded

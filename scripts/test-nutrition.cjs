@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const { createHash } = require("node:crypto");
 const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const test = require("node:test");
@@ -23,7 +24,7 @@ const { foodSchema, scaled, sumNutrients, nutrientReading, recipeNutrients, days
   youtubeVideoId, programmeWeekSchema, withEntry, withImportedProgramme, diarySchema, emptyDiary, workoutLinks } = load("model");
 const { nutrientTrends } = load("trends");
 const { mealCardLook, mealCardTheme } = load("meal-card");
-const { findFoods, validBarcode, canonicalBarcode, productFood } = load("catalog");
+const { findFoods, findIngredients, validBarcode, canonicalBarcode, productFood } = load("catalog");
 const catalog = JSON.parse(readFileSync(join(root, "public/foods/indian-foods.json"), "utf8")).map((item) => foodSchema.parse(item));
 
 test("a cold meal request is consumed once and later requests use the current native bridge", t => {
@@ -100,7 +101,7 @@ test("only the tab diary reports visibility and resolves the current native hand
   assert.deepEqual(hidden, [{ action: "mealSheetVisibility", visible: false }]);
 });
 
-test("catalogue finds Indian names and aliases and scales a portion from 100 g", () => {
+test("legacy food snapshots still resolve old aliases and scale from 100 g", () => {
   assert.equal(new Set(catalog.map((food) => food.id)).size, catalog.length);
   assert.ok(catalog.length > 50);
   assert.equal(findFoods(catalog, "phulka")[0].name, "Roti / chapati");
@@ -128,17 +129,21 @@ const manifest = JSON.parse(readFileSync(join(root, "public/foods/catalog.json")
 const payload = readFileSync(join(root, `public/foods/india-${manifest.sha256}.json`));
 const { decodeCatalog } = load("catalog-cache");
 
-test("the release ranks complete names and aliases before prefixes without merging preparations", async () => {
+test("the active release ranks individual ingredients without offering cooked dishes or blends", async () => {
   const foods = await decodeCatalog(manifest, payload);
+  assert.equal(manifest.scope, "ingredients");
+  assert.ok(foods.every(f => f.catalog.kind === "ingredient" && ["raw", "dry", "as-sold"].includes(f.catalog.preparation)));
+  for (const query of ["biryani", "aloo paratha", "masala dosa", "butter chicken", "vada pav",
+    "chana masala", "cooked rice", "boiled egg", "roasted chicken", "garam masala", "ketchup", "white bread"]) {
+    assert.deepEqual(findFoods(foods, query).map(f => f.name), [], query);
+  }
   const first = {
-    poha: "in-kanda-poha", upma: "in-upma", khichdi: "in-moong-dal-khichdi",
-    "rajma masala": "in-rajma-masala", "aloo paratha": "in-aloo-paratha", "chana masala": "in-chana-masala",
-    "paneer bhurji": "in-paneer-bhurji", "dal makh": "in-dal-makhani", "vada pav": "in-vada-pav",
-    chai: "in-hot-tea-with-milk", "pav bhaji": "in-pav-bhaji", thepla: "in-methi-thepla",
-    makhana: "product-maker-raw-phool-makhana", "egg bhurji": "in-egg-bhurji",
-    rice: "usda-169757", chole: "in-chana-masala", roti: "usda-2707713", phulka: "usda-2707713",
-    dal: "usda-2707427", "toor dal": "in-cooked-toor-dal-split", dahi: "usda-171284", idli: "usda-2708346",
-    "Masala-Dosa": "in-masala-dosa", "cooked rice": "usda-169757", "चावल": "usda-169757", "ভাত": "usda-169757",
+    mutton: "in-goat-meat-raw", "raw mutton": "in-goat-meat-raw", "मटन": "in-goat-meat-raw",
+    "mustard oil": "in-mustard-oil", "सरसों का तेल": "in-mustard-oil", curd: "usda-171284",
+    rice: "in-white-rice-long-grain-dry", "चावल": "in-white-rice-long-grain-dry",
+    "চাল": "in-white-rice-long-grain-dry", "toor dal": "in-split-toor-dal-dry",
+    egg: "in-whole-hen-egg-without-shell", chicken: "in-chicken-meat-without-skin-raw",
+    poha: "product-label-2265565", makhana: "product-maker-raw-phool-makhana",
   };
   for (const [query, id] of Object.entries(first)) {
     const results = findFoods(foods, query);
@@ -149,8 +154,15 @@ test("the release ranks complete names and aliases before prefixes without mergi
   assert.equal(flakes.catalog.gtin, "011433115674");
   assert.match(flakes.name, /BANSI/);
   assert.equal(findFoods(foods, "poha dry")[0].id, flakes.id);
-  assert.equal(findFoods(foods, "poha", "Breakfast")[0].id, "in-kanda-poha");
-  assert.ok(catalog.every(old => foods.some(food => food.id === old.id)));
+  assert.equal(findFoods(foods, "poha", "Breakfast").length, 0);
+  for (const query of ["licious mutton", "bone-in mutton"]) {
+    const { matches, alternatives } = findIngredients(foods, query);
+    assert.equal(alternatives, true);
+    assert.equal(matches[0].id, "in-goat-meat-raw");
+    assert.match(matches[0].catalog.note, /without bones/);
+    assert.equal(findIngredients(foods, query, "Fruit").matches.length, 0);
+  }
+  assert.equal(findIngredients(foods, "raw goat").alternatives, false);
 });
 
 test("weighed entries keep the release, evidence and nutrient snapshot without mixing carb conventions", async () => {
@@ -161,13 +173,13 @@ test("weighed entries keep the release, evidence and nutrient snapshot without m
   const saved = diarySchema.parse(withEntry(emptyDiary, "2026-12-19", logged));
   rice.nutrients.calories = 999;
   const snapshot = saved.days["2026-12-19"].entries[0];
-  assert.equal(snapshot.nutrients.calories, 234);
+  assert.equal(snapshot.nutrients.calories, 657);
   assert.equal(snapshot.loggedGrams, 180);
   assert.equal(snapshot.foodId, rice.id);
   assert.equal(snapshot.catalogRevision, manifest.sha256);
-  const estimated = makeFoodEntry(findFoods(foods, "paneer pulao")[0], 150, "Dinner");
+  const estimated = makeFoodEntry(findFoods(foods, "khoya")[0], 150, "Dinner");
   assert.match(estimated.portion, /AI upper estimate/);
-  assert.equal(estimated.nutrients.calories, 360);
+  assert.equal(estimated.nutrients.calories, 597);
   assert.equal(estimated.nutrients.sodium, undefined);
   const dal = makeFoodEntry(findFoods(foods, "toor dal")[0], 150, "Lunch");
   assert.equal(dal.nutrients.carbs, undefined);
@@ -178,6 +190,19 @@ test("weighed entries keep the release, evidence and nutrient snapshot without m
 test("an incomplete or modified release cannot replace cached food data", async () => {
   await assert.rejects(decodeCatalog(manifest, payload.subarray(0, -1)), /checksum/);
   await assert.rejects(decodeCatalog({ ...manifest, count: manifest.count + 1 }, payload), /Incomplete/);
+});
+
+test("a previously cached cooked dish cannot enter search but its diary entry remains readable", async () => {
+  const { makeFoodEntry } = load("model");
+  const previous = { ...catalog.find(f => f.id === "usda-169757"), source: "catalog",
+    catalog: { preparation: "cooked", method: "reference", reference: "usda:169757", carbBasis: "total",
+      revision: "a".repeat(64) } };
+  const oldBytes = Buffer.from(JSON.stringify([previous]));
+  const sha256 = createHash("sha256").update(oldBytes).digest("hex");
+  await assert.rejects(decodeCatalog({ ...manifest, count: 1, sha256 }, oldBytes), /ingredient|preparation/);
+  const logged = makeFoodEntry(previous, 180, "Lunch");
+  const diary = diarySchema.parse(withEntry(emptyDiary, "2026-12-19", logged));
+  assert.equal(diary.days["2026-12-19"].entries[0].nutrients.calories, 234);
 });
 
 test("trends evaluate logged days within the 7-day window and never diagnose missing labels", () => {

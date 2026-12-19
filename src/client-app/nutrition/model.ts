@@ -67,7 +67,11 @@ export const foodSchema = z.object({
 });
 export type Food = z.infer<typeof foodSchema>;
 export const catalogItemSchema = foodSchema.pick({ id: true, name: true, category: true, aliases: true }).extend({
-  catalog: catalogInfo,
+  // Historical diary and saved recipe snapshots can still contain prepared dishes.
+  catalog: catalogInfo.extend({
+    kind: z.literal("ingredient"), preparation: z.enum(["raw", "dry", "as-sold"]),
+    method: method.exclude(["recipe_estimate"]),
+  }),
   nutrients: nutrientsSchema.required({ protein: true, carbs: true, fat: true }),
 });
 const ingredientSchema = z.object({ food: foodSchema, amount });

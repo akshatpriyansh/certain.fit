@@ -46,6 +46,17 @@ export function findFoods(foods: Food[], query: string, category = "All") {
   return buckets.flat();
 }
 
+export function findIngredients(foods: Food[], query: string, category = "All") {
+  const matches = findFoods(foods, query, category);
+  if (matches.length) return { matches, alternatives: false };
+  // A brand or bone-in cut isn't an alias for a specific edible-meat profile.
+  const meat = normalize(query).split(" ").find(term => ["mutton", "goat", "lamb", "chicken"].includes(term));
+  const alternatives = meat ? findFoods(foods, meat, category).filter(food =>
+    food.category === "Meat and poultry" && food.catalog?.preparation === "raw" &&
+    food.catalog.method === "reference") : [];
+  return { matches: alternatives, alternatives: alternatives.length > 0 };
+}
+
 export function validBarcode(value: string) {
   if (!/^(?:\d{8}|\d{12}|\d{13}|\d{14})$/.test(value)) return false;
   let sum = 0;

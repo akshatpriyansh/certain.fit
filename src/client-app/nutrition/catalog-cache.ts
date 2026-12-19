@@ -2,7 +2,7 @@ import { z } from "zod";
 import { catalogItemSchema, type Food } from "./model";
 
 const manifestSchema = z.object({
-  schemaVersion: z.literal(1), basisGrams: z.literal(100),
+  schemaVersion: z.literal(1), scope: z.literal("ingredients"), basisGrams: z.literal(100),
   count: z.number().int().positive().max(10000), sha256: z.string().regex(/^[a-f0-9]{64}$/),
 });
 const savedSchema = manifestSchema.extend({ checkedAt: z.number().finite(), bytes: z.instanceof(ArrayBuffer) });
@@ -35,7 +35,7 @@ async function cache(write?: Saved): Promise<unknown> {
     return await new Promise<unknown>((resolve, reject) => {
       const tx = db.transaction("releases", write ? "readwrite" : "readonly");
       const store = tx.objectStore("releases");
-      const request = write ? store.put(write, "active") : store.get("active");
+      const request = write ? store.put(write, "ingredients") : store.get("ingredients");
       tx.oncomplete = () => resolve(request.result);
       tx.onabort = () => reject(tx.error ?? new Error("Food cache update interrupted."));
     });
