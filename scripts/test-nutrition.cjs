@@ -124,6 +124,62 @@ test("recipe nutrition respects yield and serving count without inventing unknow
   assert.deepEqual(sumNutrients([{ calories: 0, iron: 0 }]), { calories: 0, iron: 0 });
 });
 
+const manifest = JSON.parse(readFileSync(join(root, "public/foods/catalog.json"), "utf8"));
+const payload = readFileSync(join(root, `public/foods/india-${manifest.sha256}.json`));
+const { decodeCatalog } = load("catalog-cache");
+
+test("the release ranks complete names and aliases before prefixes without merging preparations", async () => {
+  const foods = await decodeCatalog(manifest, payload);
+  const first = {
+    poha: "in-kanda-poha", upma: "in-upma", khichdi: "in-moong-dal-khichdi",
+    "rajma masala": "in-rajma-masala", "aloo paratha": "in-aloo-paratha", "chana masala": "in-chana-masala",
+    "paneer bhurji": "in-paneer-bhurji", "dal makh": "in-dal-makhani", "vada pav": "in-vada-pav",
+    chai: "in-hot-tea-with-milk", "pav bhaji": "in-pav-bhaji", thepla: "in-methi-thepla",
+    makhana: "product-maker-raw-phool-makhana", "egg bhurji": "in-egg-bhurji",
+    rice: "usda-169757", chole: "in-chana-masala", roti: "usda-2707713", phulka: "usda-2707713",
+    dal: "usda-2707427", "toor dal": "in-cooked-toor-dal-split", dahi: "usda-171284", idli: "usda-2708346",
+    "Masala-Dosa": "in-masala-dosa", "cooked rice": "usda-169757", "चावल": "usda-169757", "ভাত": "usda-169757",
+  };
+  for (const [query, id] of Object.entries(first)) {
+    const results = findFoods(foods, query);
+    assert.equal(results[0]?.id, id, query);
+    assert.equal(new Set(results.map(food => food.id)).size, results.length);
+  }
+  const flakes = findFoods(foods, "அவல்", "Grains and flours")[0];
+  assert.equal(flakes.catalog.gtin, "011433115674");
+  assert.match(flakes.name, /BANSI/);
+  assert.equal(findFoods(foods, "poha dry")[0].id, flakes.id);
+  assert.equal(findFoods(foods, "poha", "Breakfast")[0].id, "in-kanda-poha");
+  assert.ok(catalog.every(old => foods.some(food => food.id === old.id)));
+});
+
+test("weighed entries keep the release, evidence and nutrient snapshot without mixing carb conventions", async () => {
+  const { makeFoodEntry } = load("model");
+  const foods = await decodeCatalog(manifest, payload);
+  const rice = findFoods(foods, "chawal")[0];
+  const logged = makeFoodEntry(rice, 180, "Lunch");
+  const saved = diarySchema.parse(withEntry(emptyDiary, "2026-12-19", logged));
+  rice.nutrients.calories = 999;
+  const snapshot = saved.days["2026-12-19"].entries[0];
+  assert.equal(snapshot.nutrients.calories, 234);
+  assert.equal(snapshot.loggedGrams, 180);
+  assert.equal(snapshot.foodId, rice.id);
+  assert.equal(snapshot.catalogRevision, manifest.sha256);
+  const estimated = makeFoodEntry(findFoods(foods, "paneer pulao")[0], 150, "Dinner");
+  assert.match(estimated.portion, /AI upper estimate/);
+  assert.equal(estimated.nutrients.calories, 360);
+  assert.equal(estimated.nutrients.sodium, undefined);
+  const dal = makeFoodEntry(findFoods(foods, "toor dal")[0], 150, "Lunch");
+  assert.equal(dal.nutrients.carbs, undefined);
+  assert.ok(dal.reportedCarbs > 0);
+  assert.equal(nutrientReading([logged.nutrients, dal.nutrients], "carbs").complete, false);
+});
+
+test("an incomplete or modified release cannot replace cached food data", async () => {
+  await assert.rejects(decodeCatalog(manifest, payload.subarray(0, -1)), /checksum/);
+  await assert.rejects(decodeCatalog({ ...manifest, count: manifest.count + 1 }, payload), /Incomplete/);
+});
+
 test("trends evaluate logged days within the 7-day window and never diagnose missing labels", () => {
   const end = "2026-12-01";
   const days = {};

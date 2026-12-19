@@ -1,28 +1,49 @@
 import { z } from "zod";
 import { foodSchema, type Food, type Nutrients } from "./model";
 
-const catalogSchema = z.array(foodSchema);
-let catalog: Promise<Food[]> | undefined;
-
-export function loadCatalog() {
-  catalog ??= fetch("/foods/indian-foods.json")
-    .then(async (response) => {
-      if (!response.ok) throw new Error("The food catalogue couldn't load. Try again.");
-      return catalogSchema.parse(await response.json());
-    })
-    .catch((error: unknown) => {
-      catalog = undefined;
-      throw error;
-    });
-  return catalog;
+// Combining marks carry vowels and other distinctions in Indian scripts.
+function normalize(text: string) {
+  return text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
 }
 
+function makeIndex(foods: Food[]) {
+  const rows = foods.map(food => {
+    const name = normalize(food.name);
+    const aliases = food.aliases.map(normalize);
+    const primary = `${name} ${normalize(food.catalog?.preparation ?? "")}`.trim().split(" ");
+    return { food, name, aliases, primary, other: aliases.flatMap(alias => alias.split(" ")) };
+  });
+  rows.sort((a, b) => a.food.name.length - b.food.name.length || a.name.localeCompare(b.name));
+  return rows;
+}
+
+const indexes = new WeakMap<Food[], ReturnType<typeof makeIndex>>();
+
 export function findFoods(foods: Food[], query: string, category = "All") {
-  const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
-  return foods.filter((food) =>
-    (category === "All" || food.category === category) &&
-    terms.every((term) => `${food.name} ${food.aliases.join(" ")}`.toLowerCase().includes(term)),
-  );
+  let index = indexes.get(foods);
+  if (!index) {
+    index = makeIndex(foods);
+    indexes.set(foods, index);
+  }
+  const text = normalize(query);
+  if (!text) return category === "All" ? foods : foods.filter(food => food.category === category);
+  const terms = [...new Set(text.split(" "))];
+  const buckets: Food[][] = [];
+  // Each food enters one bucket, even when several of its aliases match.
+  nextFood: for (const { food, name, aliases, primary, other } of index) {
+    if (category !== "All" && food.category !== category) continue;
+    let rank = name === text ? 0 : aliases.includes(text) ? 1 : 2;
+    if (rank === 2) {
+      for (const term of terms) {
+        if (primary.includes(term)) continue;
+        if (other.includes(term) || primary.some(word => word.startsWith(term))) rank++;
+        else if (other.some(word => word.startsWith(term))) rank += 2;
+        else continue nextFood;
+      }
+    }
+    (buckets[rank] ??= []).push(food);
+  }
+  return buckets.flat();
 }
 
 export function validBarcode(value: string) {

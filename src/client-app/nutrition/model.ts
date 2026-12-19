@@ -43,14 +43,33 @@ const id = z.string().min(1).max(70);
 const name = z.string().trim().min(1).max(200);
 const amount = z.number().finite().min(0.1).max(5000);
 const videoId = z.string().regex(/^[A-Za-z0-9_-]{11}$/);
+const revision = z.string().regex(/^[0-9a-f]{64}$/);
+const method = z.enum(["reference", "recipe_estimate", "secondary_estimate", "ai_upper_estimate", "label_only"]);
+const carbBasis = z.enum(["total", "available", "available_monosaccharide", "unspecified"]);
+const catalogInfo = z.object({
+  preparation: z.string().min(1).max(30), method, carbBasis,
+  reference: z.string().regex(/^(usda|cofid|ausnut|mext|katori|barbell|ai-upper|label|maker):[\w-]+$/).max(70),
+  note: z.string().max(200).optional(), gtin: z.string().regex(/^\d{8,14}$/).optional(),
+  excludeFromRecipes: z.literal(true).optional(),
+});
+
+export const catalogLabels: Record<z.infer<typeof method>, string> = {
+  reference: "Food reference", recipe_estimate: "Recipe estimate", secondary_estimate: "Provisional estimate",
+  ai_upper_estimate: "AI upper estimate", label_only: "Package label",
+};
 
 export const foodSchema = z.object({
   id, name, category: z.string().max(80), aliases: z.array(z.string()),
   unit: z.enum(["g", "ml"]), portion: amount, portionLabel: z.string().max(80),
-  source: z.enum(["usda", "barcode", "manual"]), sourceId: z.string().max(70).optional(),
+  source: z.enum(["usda", "barcode", "manual", "catalog"]), sourceId: z.string().max(70).optional(),
+  catalog: catalogInfo.extend({ revision }).optional(),
   nutrients: nutrientsSchema,
 });
 export type Food = z.infer<typeof foodSchema>;
+export const catalogItemSchema = foodSchema.pick({ id: true, name: true, category: true, aliases: true }).extend({
+  catalog: catalogInfo,
+  nutrients: nutrientsSchema.required({ protein: true, carbs: true, fat: true }),
+});
 const ingredientSchema = z.object({ food: foodSchema, amount });
 export type Ingredient = z.infer<typeof ingredientSchema>;
 
@@ -64,6 +83,8 @@ export type Recipe = z.infer<typeof recipeSchema>;
 const entrySchema = z.object({
   id, slot: z.enum(mealSlots), name, portion: z.string().max(90),
   nutrients: nutrientsSchema, videoId: videoId.optional(), barcode: z.string().regex(/^\d{8,14}$/).optional(), plannedMeal: id.optional(),
+  foodId: id.optional(), catalogRevision: revision.optional(), loggedGrams: amount.optional(),
+  catalogMethod: method.optional(), carbBasis: carbBasis.optional(), reportedCarbs: value.optional(),
 });
 export type DiaryEntry = z.infer<typeof entrySchema>;
 const daySchema = z.object({
@@ -134,8 +155,10 @@ export function formatDay(day: string, options: Intl.DateTimeFormatOptions = { w
   return new Date(`${day}T12:00:00`).toLocaleDateString("en-IN", options);
 }
 
+const numberFormats = new Map<number, Intl.NumberFormat>();
 export function number(value: number, precision = 1) {
-  return new Intl.NumberFormat("en-IN", { maximumFractionDigits: precision }).format(value);
+  if (!numberFormats.has(precision)) numberFormats.set(precision, new Intl.NumberFormat("en-IN", { maximumFractionDigits: precision }));
+  return numberFormats.get(precision).format(value);
 }
 
 export function scaled(nutrients: Nutrients, factor: number): Nutrients {
@@ -169,10 +192,19 @@ export function recipeNutrients(recipe: Recipe, servings = 1) {
 }
 
 export function makeFoodEntry(food: Food, amount: number, slot: MealSlot): DiaryEntry {
-  return {
+  const entry: DiaryEntry = {
     id: crypto.randomUUID(), slot, name: food.name, portion: `${number(amount)} ${food.unit}`,
-    nutrients: scaled(food.nutrients, amount / 100), barcode: food.source === "barcode" ? food.sourceId : undefined,
+    nutrients: scaled(food.nutrients, amount / 100), barcode: food.source === "barcode" ? food.sourceId : food.catalog?.gtin,
   };
+  if (!food.catalog) return entry;
+  const { method, revision, carbBasis } = food.catalog;
+  if (method !== "reference") entry.portion += ` · ${catalogLabels[method]}`;
+  // Available and unspecified carbohydrate aren't interchangeable with total carbs in the diary.
+  if (carbBasis !== "total") {
+    entry.reportedCarbs = entry.nutrients.carbs;
+    delete entry.nutrients.carbs;
+  }
+  return { ...entry, foodId: food.id, catalogRevision: revision, loggedGrams: amount, catalogMethod: method, carbBasis };
 }
 
 export function makeRecipeEntry(recipe: Recipe, servings: number, slot: MealSlot): DiaryEntry {

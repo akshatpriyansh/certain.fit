@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { ArrowDownRight, ArrowUpRight, Barcode, BookOpen, CalendarDays, Check, ChefHat, ChevronLeft, ChevronRight, Clock, Coffee, Copy, ExternalLink, Flame, Leaf, Play, Plus, Share2, ShoppingBag, SlidersHorizontal, Soup, Sun, Utensils } from "lucide-react";
 import { useLocation, useSearchParams } from "react-router-dom";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { loadCatalog } from "./nutrition/catalog";
+import { loadCatalog, watchCatalog } from "./nutrition/catalog-cache";
 import { type DiaryDestination, listenForDiaryDestination, memberFeatures, openMealFeedback, publishNativeEvent, publishNativeTargets } from "./app-host";
 import bowlImage from "./nutrition/assets/meal-bowl.webp";
 import {
@@ -91,6 +91,7 @@ function useCatalog() {
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let active = true;
+    const stop = watchCatalog(setFoods);
     loadCatalog().then((items) => {
       if (active) setFoods(items);
     }).catch(() => {
@@ -98,7 +99,7 @@ function useCatalog() {
     }).finally(() => {
       if (active) setPending(false);
     });
-    return () => { active = false; };
+    return () => { active = false; stop(); };
   }, [attempt]);
   return { foods, loading: pending, error, retry: () => { setError(""); setPending(true); setAttempt((n) => n + 1); } };
 }
@@ -932,7 +933,7 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
           portion: taggedEntry.portion,
           calories: Math.round(taggedEntry.nutrients.calories || 0),
           protein_g: Math.round((taggedEntry.nutrients.protein || 0) * 10) / 10,
-          carbs_g: Math.round((taggedEntry.nutrients.carbs || 0) * 10) / 10,
+          ...(taggedEntry.nutrients.carbs === undefined ? {} : { carbs_g: Math.round(taggedEntry.nutrients.carbs * 10) / 10 }),
           fat_g: Math.round((taggedEntry.nutrients.fat || 0) * 10) / 10,
         },
         offplanTag ? "coach_meal" : "diary_entry",

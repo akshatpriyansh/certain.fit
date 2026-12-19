@@ -298,9 +298,10 @@ the person can do more.
 
 ### Nutrition diary and coach handoff
 
-1. In **Nutrition**, choose a date and tap **+** on a meal. Search by an
-   Indian food name or alias, check the suggested portion, then log the amount
-   eaten in grams or millilitres. Use **Manual** for foods or packages not found.
+1. In **Nutrition**, choose a date and add food to a meal. Search by a food
+   name or regional alias, check the preparation and source, then enter the
+   actual weight in grams. Results compare 100 g, not a suggested portion.
+   Use **Manual** for foods or packages not found.
 2. **Recipes → New recipe** saves ingredients and yield. Paste a YouTube video
    URL for a thumbnail link; the video is a reference, not a source of
    nutritional values. Choose the number of servings when logging.
@@ -323,7 +324,50 @@ local storage for each browser or app installation. They don't sync between
 accounts or devices. The web preview's habit checks, progress photos and example
 measurement chart are separate. The static Home step target is not a pedometer.
 
-The starter catalogue in `public/foods/indian-foods.json` uses generic,
+**Food catalogue delivery.** Nutrition and the embedded Home meal sheet use
+`public/foods/catalog.json` and its immutable `india-<sha256>.json` file.
+After the first download, IndexedDB stores the last valid public catalogue
+separately from the personal diary. A fresh copy needs no network request.
+On opening or resuming after 24 hours, the saved copy remains usable while
+the manifest is checked. A changed payload replaces it only after digest,
+schema, count and unique-ID checks. Web Locks coordinate downloads between
+views where supported. With storage disabled, the page uses memory only.
+This cache does not install an offline app shell. The running page indexes
+names and aliases once; searches and gram calculations are local.
+
+The picker distinguishes composition-table references, recipe estimates,
+provisional estimates, AI upper estimates and named package labels. An AI
+upper estimate describes a higher-calorie preparation, not a guaranteed
+maximum. No runtime model is used. Only total carbohydrate contributes to
+the diary's total; other carb figures are shown separately when weighing.
+Each new entry snapshots its grams, release digest, method and scaled values.
+Subsequent catalogue updates never recalculate historical entries.
+
+To cut a release, run `python3 scripts/export-foods.py /path/to/reviewed/india.sqlite`
+from the repository root with a reviewed authoring snapshot. Review the
+manifest and generated file together. Only publish the public projection;
+never upload the authoring database, source archives or private review notes.
+Keep prior hashed files available. Run `npm run test:nutrition` and the
+hosted release checks, then deploy the exact pushed revision. To revert
+the data, restore the prior manifest and matching file together and make
+a fresh production deployment. Devices refresh on their next eligible check.
+
+**Data credits** (selected, normalized and reformatted for gram logging):
+[USDA FoodData Central](https://fdc.nal.usda.gov/), including named branded
+items; [The Makhana's product panel](https://www.themakhana.in/products/raw-phool-makhana);
+and [UK CoFID 2021](https://www.gov.uk/government/publications/composition-of-foods-integrated-dataset-cofid)
+© Crown copyright. Contains public sector information licensed under the
+[Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/).
+Adapted from [MEXT Japan's 2023 tables](https://www.mext.go.jp/a_menu/syokuhinseibun/mext_00001.html),
+not an official MEXT product. Under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/):
+[AUSNUT 2023](https://www.foodstandards.gov.au/science-data/food-nutrient-databases/ausnut/data-files)
+© Food Standards Australia New Zealand; Data: Katori Indian food nutrition
+dataset, [getkatori.com/data](https://getkatori.com/data) (Shivam Verma,
+2026.11.17); and [Surya Challa / TheBarbellCrew v2](https://doi.org/10.5281/zenodo.24242844).
+None of these sources endorses Certain.
+
+The **legacy** starter catalogue in `public/foods/indian-foods.json` remains
+available for older clients. It uses generic,
 public-domain [USDA FoodData Central](https://fdc.nal.usda.gov/) records
 (FNDDS 2021–2023 dishes and SR Legacy staples). Values are per 100 g;
 home recipes and portions vary. To refresh it, download the **October 2024

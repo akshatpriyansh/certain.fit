@@ -20,6 +20,8 @@
     { "src": "^/api/mobile/(.*)$", "dest": "/api/mobile/index.js?route=$1", "headers": { "Cache-Control": "no-store" } },
     { "src": "^/auth/callback/?$", "dest": "/auth-callback.html", "headers": { "X-Robots-Tag": "noindex, nofollow", "Cache-Control": "no-store" } },
     { "src": "^/(privacy|terms)/?$", "dest": "/$1.html" },
+    { "src": "^/foods/catalog\\.json$", "dest": "/foods/catalog.json", "headers": { "Cache-Control": "public, max-age=0, must-revalidate" } },
+    { "src": "^/foods/(india-[0-9a-f]{64}\\.json)$", "dest": "/foods/$1", "headers": { "Cache-Control": "public, max-age=31536000, immutable" } },
     { "src": "^/app(?:/.*)?$", "dest": "/app.html", "headers": { "X-Robots-Tag": "noindex, follow" } },
     { "src": "^/(sitemap(?:-pages)?\\.xml)/?$", "dest": "/$1", "headers": { "Content-Type": "application/xml; charset=utf-8", "Cache-Control": "public, max-age=0, must-revalidate" } },
     { "src": "^/rss\\.xml/?$", "dest": "/rss.xml", "headers": { "Content-Type": "application/rss+xml; charset=utf-8", "Cache-Control": "public, max-age=0, must-revalidate" } },

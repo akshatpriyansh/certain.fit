@@ -1,10 +1,10 @@
-import { useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import { Barcode, BookOpen, ChefHat, ChevronLeft, ChevronRight, Plus, Search, Utensils } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import BarcodeLookup from "./BarcodeLookup";
 import { findFoods } from "./catalog";
 import {
-  macros, mealSlots, nutrientInfo, number, recipeNutrients, scaled, youtubeVideoId,
+  catalogLabels, macros, mealSlots, nutrientInfo, number, recipeNutrients, scaled, youtubeVideoId,
   type Food, type Ingredient, type MealSlot, type Nutrient, type Nutrients, type Recipe,
 } from "./model";
 
@@ -39,13 +39,55 @@ export function MealSelect({ value, onChange, slots = mealSlots }: { value: Meal
   );
 }
 
+function FoodSources() {
+  return (
+    <details className="nt-disclosure">
+      <summary>Food data &amp; estimates <ChevronRight size={16} aria-hidden="true" /></summary>
+      <p className="nt-muted">Figures are per 100 g. Recipes vary with oil, sugar and water. AI upper estimates model a richer preparation, not a guaranteed maximum. Provisional estimates need further confirmation.</p>
+      <p className="nt-muted">Selected and adapted from <a href="https://fdc.nal.usda.gov/" target="_blank" rel="noreferrer">USDA FoodData Central</a>,{" "}
+        <a href="https://www.gov.uk/government/publications/composition-of-foods-integrated-dataset-cofid" target="_blank" rel="noreferrer">UK CoFID</a> © Crown copyright 2021
+        (contains public sector information licensed under the <a href="https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/" target="_blank" rel="noreferrer">Open Government Licence v3.0</a>),
+        and <a href="https://www.mext.go.jp/a_menu/syokuhinseibun/mext_00001.html" target="_blank" rel="noreferrer">MEXT Japan 2023</a>.</p>
+      <p className="nt-muted">Adapted under <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a>:{" "}
+        <a href="https://www.foodstandards.gov.au/science-data/food-nutrient-databases/ausnut/data-files" target="_blank" rel="noreferrer">AUSNUT 2023</a> © Food Standards Australia New Zealand.
+        Data: Katori Indian food nutrition dataset, <a href="https://getkatori.com/data" target="_blank" rel="noreferrer">getkatori.com/data</a> (Shivam Verma, 2026.11.17).
+        Provisional estimates: <a href="https://doi.org/10.5281/zenodo.24242844" target="_blank" rel="noreferrer">Surya Challa / TheBarbellCrew v2</a>.</p>
+    </details>
+  );
+}
+
+function CatalogDetails({ food }: { food: Food }) {
+  const info = food.catalog;
+  if (!info) return null;
+  const [provider, code] = info.reference.split(":");
+  const usda = provider === "usda" || provider === "label";
+  const url = usda ? `https://fdc.nal.usda.gov/food-details/${code}/nutrients` :
+    provider === "maker" ? "https://www.themakhana.in/products/raw-phool-makhana" :
+    provider === "katori" ? `https://getkatori.com/calories/${code}` : undefined;
+  return (
+    <div className="nt-muted">
+      <p>{catalogLabels[info.method]} · {number(food.nutrients.calories, 0)} kcal per 100 g · {info.preparation}</p>
+      {info.method === "ai_upper_estimate" && <p>A higher-calorie example, not a maximum.</p>}
+      {info.method === "label_only" && <p>Use only for this product{info.gtin ? ` (${info.gtin})` : ""}. Check your pack.</p>}
+      {info.note && info.note !== food.name && <p>{info.note}</p>}
+      {info.carbBasis !== "total" && <p>{info.carbBasis === "unspecified" ? "Carb definition unspecified" : "Available carbs only"}. Shown here but not added to total carbs.</p>}
+      {url ? <a href={url} target="_blank" rel="noreferrer">{usda ? `USDA ${code}` : "Source details"}</a>
+        : provider !== "ai-upper" && <p>Source: {provider === "barbell" ? "TheBarbellCrew" : provider.toUpperCase()} · {code}</p>}
+    </div>
+  );
+}
+
 export function FoodSearch({ catalog, onPick, compact = false }: { catalog: Catalog; onPick: (food: Food) => void; compact?: boolean }) {
   const [query, setQuery] = useState("");
   const [group, setGroup] = useState("All");
-  const [showAll, setShowAll] = useState(false);
-  const results = findFoods(catalog.foods, query, group);
-  const categories = [...new Set(catalog.foods.map(({ category }) => category))];
-  const limit = compact ? 6 : 12;
+  const pageSize = compact ? 6 : 12;
+  const [limit, setLimit] = useState(pageSize);
+  const results = useMemo(() => {
+    const matches = findFoods(catalog.foods, query, group);
+    return compact ? matches.filter(({ catalog: info }) => !info ||
+      (info.method === "reference" && info.carbBasis === "total" && !info.excludeFromRecipes)) : matches;
+  }, [catalog.foods, compact, query, group]);
+  const categories = useMemo(() => [...new Set(catalog.foods.map(({ category }) => category))], [catalog.foods]);
 
   return (
     <div className="nt-stack">
@@ -53,33 +95,34 @@ export function FoodSearch({ catalog, onPick, compact = false }: { catalog: Cata
         <Search size={18} aria-hidden="true" />
         <input type="search" aria-label="Search Indian foods" placeholder="Search roti, dal, idli…" value={query} onChange={(event) => {
           setQuery(event.currentTarget.value);
-          setShowAll(false);
+          setLimit(pageSize);
         }} />
       </label>
       {!compact && !catalog.loading && categories.length > 0 && (
         <label className="nt-field nt-category">Category
-          <select value={group} onChange={(event) => { setGroup(event.currentTarget.value); setShowAll(false); }}>
+          <select value={group} onChange={(event) => { setGroup(event.currentTarget.value); setLimit(pageSize); }}>
             <option>All</option>
             {categories.map((category) => <option key={category}>{category}</option>)}
           </select>
         </label>
       )}
+      {compact && <p className="nt-muted">Recipes use reference ingredients with total carbs. For other ingredients, enter the label manually.</p>}
       {catalog.loading && <p className="nt-muted" role="status">Loading Indian foods…</p>}
       {catalog.error && <div role="alert" className="nt-stack"><p className="nt-error">{catalog.error}</p>
         <button type="button" className="nt-text-button" onClick={catalog.retry}>Retry catalogue</button></div>}
       {!catalog.loading && !catalog.error && results.length === 0 && <p className="nt-muted">No match. Try another spelling or add it manually.</p>}
       <ul className="nt-choice-list" role="list">
-        {results.slice(0, showAll ? undefined : limit).map((food) => (
+        {results.slice(0, limit).map((food) => (
           <li key={food.id}>
             <button type="button" className="nt-choice" onClick={() => onPick(food)}>
-              <span><strong>{food.name}</strong><small>{food.portionLabel} · {food.portion} {food.unit}</small></span>
-              <span className="nt-choice-end">{number(food.nutrients.calories * food.portion / 100, 0)} kcal <Plus size={16} aria-hidden="true" /></span>
+              <span><strong>{food.name}</strong><small>Per 100 g{food.catalog && ` · ${food.catalog.preparation} · ${catalogLabels[food.catalog.method]}`}</small></span>
+              <span className="nt-choice-end">{number(food.nutrients.calories, 0)} kcal <Plus size={16} aria-hidden="true" /></span>
             </button>
           </li>
         ))}
       </ul>
-      {!showAll && results.length > limit && <button className="nt-text-button" type="button" onClick={() => setShowAll(true)}>Show all {results.length} matches</button>}
-      {!compact && <p className="nt-muted">Generic food estimates from <a href="https://fdc.nal.usda.gov/" target="_blank" rel="noreferrer">USDA FoodData Central</a>. Homemade portions and ingredients vary.</p>}
+      {results.length > limit && <button className="nt-text-button" type="button" onClick={() => setLimit(limit + pageSize)}>Show more ({limit} of {results.length})</button>}
+      {!compact && <FoodSources />}
     </div>
   );
 }
@@ -141,7 +184,7 @@ function PortionForm({ food, recipe, slot, setSlot, availableSlots = mealSlots, 
   availableSlots?: readonly MealSlot[];
   onSave: (quantity: number) => void;
 }) {
-  const [quantity, setQuantity] = useState(String(food?.portion ?? 1));
+  const [quantity, setQuantity] = useState(food?.catalog ? "" : String(food?.portion ?? 1));
   const amount = Number(quantity);
   const valid = amount >= 0.1 && amount <= (recipe ? 50 : 5000);
   const value = food ? scaled(food.nutrients, valid ? amount / 100 : 0) : recipe ? recipeNutrients(recipe, valid ? amount : 0) : undefined;
@@ -151,9 +194,10 @@ function PortionForm({ food, recipe, slot, setSlot, availableSlots = mealSlots, 
   return (
     <form className="nt-stack" onSubmit={(event) => { event.preventDefault(); if (valid) onSave(amount); }}>
       <h3 className="nt-form-heading">{food?.name ?? recipe?.name}</h3>
+      {food?.catalog && <CatalogDetails food={food} />}
       {recipe?.videoId && <RecipeVideo videoId={recipe.videoId} />}
       <div className="nt-fields">
-        <label className="nt-field">{food ? `Portion (${food.unit})` : "Servings"}
+        <label className="nt-field">{food?.catalog ? "Weight (g)" : food ? `Portion (${food.unit})` : "Servings"}
           <input type="number" min={0.1} max={recipe ? 50 : 5000} step="any" inputMode="decimal" required value={quantity}
             onChange={(event) => setQuantity(event.currentTarget.value)} />
         </label>
@@ -186,8 +230,10 @@ export function RecipeBuilder({ catalog, existing, onSave }: {
   function addIngredient(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const amount = Number(quantity);
-    if (!selected || amount < 0.1 || amount > 5000) return;
-    setIngredients([...ingredients, { food: selected, amount }]);
+    if (!selected || !Number.isFinite(amount) || amount < 0.1 || amount > 5000) return;
+    // Keep v1 recipe files readable by older clients. The catalog metadata carries the exact provenance.
+    const snapshot: Food = selected.source === "catalog" ? { ...selected, aliases: [], source: "manual" } : selected;
+    setIngredients([...ingredients, { food: snapshot, amount }]);
     setSelected(undefined);
     setAdding(false);
     setManual(false);
@@ -205,7 +251,7 @@ export function RecipeBuilder({ catalog, existing, onSave }: {
 
   function pick(food: Food) {
     setSelected(food);
-    setQuantity(String(food.portion));
+    setQuantity(food.catalog ? "" : String(food.portion));
     setManual(false);
   }
 
