@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { ArrowDownRight, ArrowUpRight, Barcode, BookOpen, CalendarDays, Check, ChefHat, ChevronLeft, ChevronRight, Clock, Coffee, Copy, ExternalLink, Flame, Leaf, Play, Plus, Share2, ShoppingBag, SlidersHorizontal, Soup, Sun, Utensils } from "lucide-react";
+import { ArrowDownRight, ArrowRight, ArrowUpRight, Barcode, BookOpen, CalendarDays, Check, ChefHat, ChevronLeft, ChevronRight, Clock, Coffee, Copy, ExternalLink, Flame, Leaf, Play, Plus, Share2, ShoppingBag, SlidersHorizontal, Soup, Sun, Utensils } from "lucide-react";
 import { useLocation, useSearchParams } from "react-router-dom";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { loadCatalog, watchCatalog } from "./nutrition/catalog-cache";
@@ -33,7 +33,7 @@ const mealIcons = { Breakfast: Coffee, Lunch: Sun, Dinner: Soup, Snack: Leaf };
 const macroClass = { protein: "nt-protein", carbs: "nt-carbs", fat: "nt-fat" };
 const showsBowl = (name: string) => /\b(bowl|rice|pulao|khichdi|biryani)\b/i.test(name);
 
-function QuickMealCard({ onClick }: { onClick: () => void }) {
+function QuickMealCard({ actionTitle, onClick }: { actionTitle: string; onClick: () => void }) {
   const [date, setDate] = useState(() => dayKey());
   useEffect(() => {
     const refresh = () => setDate(dayKey());
@@ -48,7 +48,10 @@ function QuickMealCard({ onClick }: { onClick: () => void }) {
     document.documentElement.style.getPropertyValue("--certain-ios-accent"));
   return (
     <button type="button" className="nt-quick-meal" data-theme={theme} onClick={onClick}>
-      <span>Log a quick meal</span>
+      <span className="nt-quick-copy">
+        <span>Log a quick meal</span>
+        <span className="nt-quick-action" aria-hidden="true">{actionTitle}<ArrowRight size={16} /></span>
+      </span>
       <span aria-hidden="true" style={{ backgroundPositionX: `${mealCardLook(date, theme) * 20}%` }} />
     </button>
   );
@@ -1041,7 +1044,7 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
         <button className="nt-icon-button" type="button" aria-label="Next day" onClick={() => selectDay(daysFrom(day, 1))}><ChevronRight size={18} aria-hidden="true" /></button>
       </div>}
 
-      <QuickMealCard onClick={() => {
+      <QuickMealCard actionTitle={isCoachMode ? "Choose a meal" : "Add food"} onClick={() => {
         setError("");
         if (isCoachMode) setSelection({ kind: "quick", day, version: coachPlan?.version });
         else openFoodPicker();
