@@ -125,7 +125,9 @@ per 100 **g or ml**, not the calories scaled to today's portion. For example:
 - Each change has `kind`, an edit `stamp` in Unix milliseconds and a `value`
   matching the [server schema](../lib/food-library.js). `recipe` values have
   `id`, `name`, `servings`, up to 40 `{food, amount}` ingredient snapshots and
-  an optional `videoId`. Preserve source metadata and missing nutrients. A
+  optional `videoId` and `calorieOverride` (kcal for the whole recipe).
+  Ingredients may include a display `label` and a separate `packGrams`;
+  calculate with `amount`, not `packGrams`. Preserve source metadata and missing nutrients. A
   legacy `source: "manual"` snapshot with `catalog` is **not** a private label.
   Only confirmed manual labels, scanned products and saved recipes enter the
   queue. On the first signed-in sync, queue existing `diary.recipes` once.

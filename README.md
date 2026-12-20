@@ -298,19 +298,24 @@ the person can do more.
 
 ### Nutrition diary and coach handoff
 
-1. In **Nutrition**, choose a date and add food to a meal. **Ingredients**
-   searches raw, dry and plain as-sold ingredients, not prepared dishes.
-   Check the source and enter the edible weight in grams, excluding bones.
-   Generic alternatives are not matches for a named brand or cut. Use
-   **Manual** for missing products. Results compare 100 g or the label's
-   100 ml basis, not a serving. Confirmed personal labels appear in subsequent
-   searches on this device, ahead of equally ranked catalogue items.
+1. In **Nutrition**, select a day and tap **Log food** above the app tabs.
+   Type a whole meal or use **Dictate**. Include ingredient weights in grams.
+   For example, `350 g bone-in mutton (240 g meat), 40 g curd, 10 g mustard oil`.
+   **Review meal** shows the matches, grams, calories and macros. Tap a name
+   to correct a match or enter a label. Only edible grams count. Do not use
+   a generic ingredient as an exact brand match or convert ml to g.
+   Say or type a correction such as `oil to 8 g`, then **Apply**. Tap the
+   calorie total to override it; changing an ingredient recalculates it.
+   Edit the suggested name or leave it as is. **Save meal** logs the portion
+   once; **Save to Recipes** optionally keeps a reusable copy. Open a logged
+   meal and choose **Edit meal** to change that entry rather than add another.
 2. **Recipes → New recipe** saves ingredients and yield. Paste a YouTube video
    URL for a thumbnail link; the video is a reference, not a source of
    nutritional values. **Add ingredient** opens a separate search step
    without discarding the recipe. **Enter label** keeps the ingredient name
    but requires the package values when a reference is unsuitable for recipe
-   calculations. Choose the number of servings when logging.
+   calculations. Search by name or ingredient. Choose today's servings and
+   adjust the amounts on the review screen without changing the original.
 3. **Scan** uses the camera on supported HTTPS devices, an uploaded barcode
    photo or a typed EAN/UPC. Only the barcode goes to Open Food Facts for lookup;
    the camera frame or photo is decoded on the device. Match the result to the
@@ -334,6 +339,17 @@ library bridge remain local-only. Recipe illustrations are chosen locally
 from the dish and ingredients, without uploading images or generating them
 on every view. The web preview's habit checks, progress photos and example
 measurement chart are separate. The static Home step target is not a pedometer.
+
+**On-device meal input.** The signed-in iOS app exposes `certainMealInput`
+only to the Nutrition main frame in the active account's WebKit store. It
+uses Apple’s on-device Foundation Models on compatible iOS 26+ devices when
+available. There is no paid provider fallback. The model extracts food names
+and phrases; measured quantities are checked against the user's text. The
+diary calculates nutrients locally and never auto-saves a model result.
+Without model support, enter measured ingredients separated by commas,
+search manually or scan. Direct dictation requires permission and an
+available on-device speech recognizer. Otherwise use keyboard dictation.
+No microphone recording, raw prompt or model transcript is sent to the API.
 
 **Food catalogue delivery.** Nutrition and the embedded Home meal sheet use
 `public/foods/catalog.json` and its immutable `india-<sha256>.json` file.

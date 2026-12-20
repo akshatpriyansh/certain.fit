@@ -1,11 +1,10 @@
 import { useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { Barcode, BookOpen, ChefHat, ChevronLeft, ChevronRight, Plus, Search, Utensils } from "lucide-react";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import BarcodeLookup from "./BarcodeLookup";
+import { ChefHat, ChevronLeft, ChevronRight, Plus, Search } from "lucide-react";
+import { DialogTitle } from "@/components/ui/dialog";
 import { findIngredients } from "./catalog";
 import { recipePlate } from "./meal-card";
 import {
-  catalogLabels, macros, mealSlots, nutrientInfo, number, recipeNutrients, scaled, youtubeVideoId,
+  catalogLabels, macros, mealSlots, nutrientInfo, number, recipeNutrients, youtubeVideoId,
   type Food, type Ingredient, type MealSlot, type Nutrient, type Nutrients, type Recipe,
 } from "./model";
 
@@ -16,7 +15,7 @@ export type Catalog = {
   retry: () => void;
 };
 
-function RecipeIcon({ recipe }: { recipe: Recipe }) {
+export function RecipeIcon({ recipe }: { recipe: Recipe }) {
   const plate = recipePlate(recipe.name, recipe.ingredients.map(({ food }) => food.name));
   return <i aria-hidden="true" data-plate={plate}>{plate === "dish" && <ChefHat size={24} />}</i>;
 }
@@ -62,7 +61,7 @@ function FoodSources() {
   );
 }
 
-function CatalogDetails({ food }: { food: Food }) {
+export function CatalogDetails({ food }: { food: Food }) {
   const info = food.catalog;
   if (!info) return null;
   const [provider, code] = info.reference.split(":");
@@ -83,10 +82,10 @@ function CatalogDetails({ food }: { food: Food }) {
   );
 }
 
-export function FoodSearch({ catalog, onPick, onManual }: {
-  catalog: Catalog; onPick: (food: Food) => void; onManual?: (name: string) => void;
+export function FoodSearch({ catalog, onPick, onManual, initialQuery = "", recipeOnly = false }: {
+  catalog: Catalog; onPick: (food: Food) => void; onManual?: (name: string) => void; initialQuery?: string; recipeOnly?: boolean;
 }) {
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(initialQuery);
   const [group, setGroup] = useState("All");
   const [typing, setTyping] = useState(false);
   const input = useRef<HTMLInputElement>(null);
@@ -139,7 +138,7 @@ export function FoodSearch({ catalog, onPick, onManual }: {
         <ul className="nt-choice-list" role="list">
           {matches.slice(0, limit).map(food => {
             const info = food.catalog;
-            const needsLabel = onManual && info && (info.method !== "reference" || info.carbBasis !== "total" || info.excludeFromRecipes);
+            const needsLabel = recipeOnly && onManual && info && (info.method !== "reference" || info.carbBasis !== "total" || info.excludeFromRecipes);
             return <li key={food.id}>
               <button type="button" className="nt-choice" onClick={() => needsLabel ? onManual(food.name) : onPick(food)}>
                 <span><strong>{food.name}</strong><small>Per 100 {food.unit}{info ? ` · ${info.preparation} · ${catalogLabels[info.method]}` :
@@ -158,7 +157,7 @@ export function FoodSearch({ catalog, onPick, onManual }: {
 
 const labelNutrients: Nutrient[] = ["calories", ...macros, "fiber", "sugar", "saturatedFat", "sodium", "calcium", "iron", "magnesium", "potassium", "zinc", "vitaminC", "vitaminB12", "vitaminD", "folate", "vitaminA"];
 
-function ManualFood({ onFood, initialName = "" }: { onFood: (food: Food) => void; initialName?: string }) {
+export function ManualFood({ onFood, initialName = "" }: { onFood: (food: Food) => void; initialName?: string }) {
   const [unit, setUnit] = useState<Food["unit"]>("g");
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -208,40 +207,6 @@ function ManualFood({ onFood, initialName = "" }: { onFood: (food: Food) => void
   );
 }
 
-function PortionForm({ food, recipe, slot, setSlot, availableSlots = mealSlots, onSave }: {
-  food?: Food; recipe?: Recipe; slot: MealSlot; setSlot: (slot: MealSlot) => void;
-  availableSlots?: readonly MealSlot[];
-  onSave: (quantity: number) => void;
-}) {
-  const [quantity, setQuantity] = useState(food?.catalog ? "" : String(food?.portion ?? 1));
-  const amount = Number(quantity);
-  const valid = amount >= 0.1 && amount <= (recipe ? 50 : 5000);
-  const value = food ? scaled(food.nutrients, valid ? amount / 100 : 0) : recipe ? recipeNutrients(recipe, valid ? amount : 0) : undefined;
-  const source = food?.source === "usda" ? `https://fdc.nal.usda.gov/food-details/${food.sourceId}/nutrients` :
-    food?.source === "barcode" ? `https://world.openfoodfacts.org/product/${food.sourceId}` : undefined;
-
-  return (
-    <form className="nt-stack" onSubmit={(event) => { event.preventDefault(); if (valid) onSave(amount); }}>
-      <h3 className="nt-form-heading">{food?.name ?? recipe?.name}</h3>
-      {food?.catalog && <CatalogDetails food={food} />}
-      {recipe?.videoId && <RecipeVideo videoId={recipe.videoId} />}
-      <div className="nt-fields">
-        <label className="nt-field">{food?.catalog ? "Weight (g)" : food ? `Portion (${food.unit})` : "Servings"}
-          <input type="number" min={0.1} max={recipe ? 50 : 5000} step="any" inputMode="decimal" required value={quantity}
-            onChange={(event) => setQuantity(event.currentTarget.value)} />
-        </label>
-        <MealSelect value={slot} onChange={setSlot} slots={availableSlots} />
-      </div>
-      {value && valid && <div className="nt-portion-summary">
-        <strong>{number(value.calories, 0)} kcal</strong>
-        {macros.map((key) => <span key={key}>{nutrientInfo[key].label} {value[key] === undefined ? "—" : `${number(value[key])} g`}</span>)}
-      </div>}
-      {source && <a className="nt-muted" href={source} target="_blank" rel="noreferrer">{food?.source === "barcode" ? "Open Food Facts package label" : "USDA food record"}</a>}
-      <button className="ca-button" type="submit" disabled={!valid}>Add to {slot.toLowerCase()}</button>
-    </form>
-  );
-}
-
 export function RecipeBuilder({ catalog, existing, onSave, onBack }: {
   catalog: Catalog; existing?: Recipe; onSave: (recipe: Recipe) => string | null; onBack: () => void;
 }) {
@@ -274,7 +239,8 @@ export function RecipeBuilder({ catalog, existing, onSave, onBack }: {
     if (video.trim() && !id) { setError("Paste a link to a single YouTube video."); return; }
     if (!ingredients.length) { setError("Add at least one ingredient to calculate nutrition."); return; }
     if (!name.trim()) { setError("Enter a recipe name."); return; }
-    const result = onSave({ id: existing?.id ?? crypto.randomUUID(), name: name.trim(), servings: Number(servings), ingredients, videoId: id });
+    const result = onSave({ id: existing?.id ?? crypto.randomUUID(), name: name.trim(), servings: Number(servings), ingredients,
+      calorieOverride: ingredients === existing?.ingredients ? existing.calorieOverride : undefined, videoId: id });
     if (result) setError(result);
   }
 
@@ -303,12 +269,13 @@ export function RecipeBuilder({ catalog, existing, onSave, onBack }: {
       </form> : manualName !== undefined ? <>
         <p className="nt-muted">Enter the product label values to use this ingredient in your recipe.</p>
         <ManualFood onFood={pick} initialName={manualName} />
-      </> : <FoodSearch catalog={catalog} onPick={pick} onManual={setManualName} />}
+      </> : <FoodSearch catalog={catalog} onPick={pick} onManual={setManualName} recipeOnly />}
     </>;
   }
 
   const preview = ingredients.length > 0 && Number(servings) > 0 ? recipeNutrients({
     id: "", name, ingredients, servings: Number(servings),
+    calorieOverride: ingredients === existing?.ingredients ? existing.calorieOverride : undefined,
   }) : undefined;
 
   return (
@@ -325,9 +292,9 @@ export function RecipeBuilder({ catalog, existing, onSave, onBack }: {
         </label>
         {id && <RecipeVideo key={id} videoId={id} />}
         <ul className="nt-choice-list" role="list">
-          {ingredients.map(({ food, amount }, index) => (
+          {ingredients.map(({ food, amount, label }, index) => (
             <li className="nt-choice nt-static-choice" key={`${food.id}-${index}`}>
-              <span><strong>{food.name}</strong><small>{number(amount)} {food.unit}</small></span>
+              <span><strong>{label ?? food.name}</strong><small>{number(amount)} {food.unit}</small></span>
               <button className="nt-text-button" type="button" aria-label={`Remove ${food.name} ingredient ${index + 1}`} onClick={() => setIngredients(ingredients.filter((_, n) => n !== index))}>Remove</button>
             </li>
           ))}
@@ -341,102 +308,5 @@ export function RecipeBuilder({ catalog, existing, onSave, onBack }: {
         </div>
       </form>
     </>
-  );
-}
-
-type PickerMode = "Foods" | "Recipes" | "Barcode" | "Manual";
-const pickerModes = [
-  { name: "Foods", icon: Utensils }, { name: "Recipes", icon: BookOpen },
-  { name: "Barcode", icon: Barcode }, { name: "Manual", icon: ChefHat },
-] as const;
-
-function usePickerViewport(dialog: HTMLDivElement | null) {
-  useLayoutEffect(() => {
-    const viewport = window.visualViewport;
-    if (!dialog || !viewport) return;
-    // WebKit can pan the visual viewport as well as shrink it when focusing an input.
-    const sync = () => {
-      dialog.style.setProperty("--nt-visible-top", `${Math.max(0, viewport.offsetTop)}px`);
-      dialog.style.setProperty("--nt-visible-height", `${viewport.height}px`);
-    };
-    sync();
-    viewport.addEventListener("resize", sync);
-    viewport.addEventListener("scroll", sync);
-    return () => {
-      viewport.removeEventListener("resize", sync);
-      viewport.removeEventListener("scroll", sync);
-    };
-  }, [dialog]);
-}
-
-export function FoodPicker({ catalog, recipes, initialSlot, initialMode, availableSlots = mealSlots, close, addFood, addRecipe, saveRecipe }: {
-  catalog: Catalog; recipes: Recipe[]; initialSlot: MealSlot; initialMode: PickerMode;
-  availableSlots?: readonly MealSlot[];
-  close: () => void; addFood: (food: Food, amount: number, slot: MealSlot) => string | null;
-  addRecipe: (recipe: Recipe, servings: number, slot: MealSlot) => string | null;
-  saveRecipe: (recipe: Recipe) => string | null;
-}) {
-  const [mode, setMode] = useState(initialMode);
-  const [slot, setSlot] = useState(initialSlot);
-  const [food, setFood] = useState<Food>();
-  const [recipe, setRecipe] = useState<Recipe>();
-  const [editing, setEditing] = useState<{ recipe?: Recipe }>();
-  const [error, setError] = useState("");
-  const [dialog, setDialog] = useState<HTMLDivElement | null>(null);
-  usePickerViewport(dialog);
-
-  function back() {
-    setFood(undefined);
-    setRecipe(undefined);
-    setEditing(undefined);
-    setError("");
-  }
-
-  function submit(quantity: number) {
-    const result = food ? addFood(food, quantity, slot) : recipe ? addRecipe(recipe, quantity, slot) : "Select food or a recipe first.";
-    if (result) setError(result);
-    else close();
-  }
-
-  return (
-    <Dialog open onOpenChange={(open) => { if (!open) close(); }}>
-      <DialogContent ref={setDialog} className="nt-dialog nt-food-picker">
-        {!editing && <DialogTitle>{food || recipe ? "Log a portion" : "Add to diary"}</DialogTitle>}
-        <DialogDescription className="sr-only">Choose an ingredient or a saved recipe, scan a barcode, or enter a nutrition label.</DialogDescription>
-        {(food || recipe) && <button className="nt-text-button" aria-label="Back to food picker" type="button" onClick={back}>
-          <ChevronLeft size={15} aria-hidden="true" /> Back</button>}
-        {editing ? <RecipeBuilder catalog={catalog} existing={editing.recipe} onBack={back} onSave={(value) => {
-          const result = saveRecipe(value);
-          if (!result) { setEditing(undefined); setRecipe(value); }
-          return result;
-        }} /> : food || recipe ? <PortionForm key={food?.id ?? recipe?.id} food={food} recipe={recipe} slot={slot} setSlot={setSlot} availableSlots={availableSlots} onSave={submit} /> : <>
-          <div className="nt-picker-modes" role="group" aria-label="How to add food">
-            {pickerModes.map(({ name, icon: Icon }) => <button key={name} type="button" aria-pressed={mode === name} onClick={() => setMode(name)}>
-              <Icon size={16} aria-hidden="true" /> {name === "Foods" ? "Ingredients" : name}
-            </button>)}
-          </div>
-          {mode === "Foods" && <FoodSearch catalog={catalog} onPick={setFood} />}
-          {mode === "Barcode" && <BarcodeLookup onFood={setFood} onManual={() => setMode("Manual")} />}
-          {mode === "Manual" && <ManualFood onFood={setFood} />}
-          {mode === "Recipes" && <div className="nt-stack">
-            <button className="ca-button" type="button" onClick={() => setEditing({})}><Plus size={16} aria-hidden="true" /> New recipe</button>
-            {!recipes.length && <p className="nt-muted">Save a favourite meal to log it again in one step.</p>}
-            <ul className="nt-choice-list" role="list">
-              {recipes.map((item) => <li className="nt-recipe-choice" key={item.id}>
-                <button className="nt-choice" type="button" onClick={() => setRecipe(item)}>
-                  <span className="nt-recipe-label">
-                    <RecipeIcon recipe={item} />
-                    <span><strong>{item.name}</strong><small>{number(recipeNutrients(item).calories, 0)} kcal per serving</small></span>
-                  </span>
-                  <ChevronRight size={16} aria-hidden="true" />
-                </button>
-                <button className="nt-text-button" type="button" aria-label={`Edit ${item.name}`} onClick={() => setEditing({ recipe: item })}>Edit</button>
-              </li>)}
-            </ul>
-          </div>}
-        </>}
-        {error && <p className="nt-error" role="alert">{error}</p>}
-      </DialogContent>
-    </Dialog>
   );
 }

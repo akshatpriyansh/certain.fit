@@ -95,6 +95,18 @@ After backup and isolated restore, install only that transaction, then the
 hosted API and diary, then native. Require `app_food_library` and its revision
 sequence in post-migration backups. No public catalogue publication is involved.
 
+**AI meal logger:** Requires the private library above, not another migration.
+Publish the hosted client and matching recipe schema before the native build.
+Keep `certainMealInput` attached across WebKit prewarm and parking. Run
+`ClientTabsTests/testMealLoggerEditsAndSavesAReusableRecipe` with the local
+CRM fixture and local `dist` app shell. Confirm **Log food** stays above the
+tab bar, **Apply** works on the first tap with the keyboard up, and **Save
+meal** creates one entry. Check reopening Recipes with the same account,
+the separate Home meal swap, and typed entry without Apple Intelligence.
+For the signed archive verify both speech and microphone usage descriptions.
+On a compatible phone check **Dictate → Done**, cancel, permission denial and
+backgrounding; no audio or free-text transcript goes to the sync endpoint.
+
 **Habit consistency:** Follow the habit checklist in `certain.fit/docs/software-gaps-audit.md`.
 Both habit tables may be absent only before the first section 11 migration. Stop on
 partial coverage. Restore `app_habits` after `app_clients`, then `app_habit_days`

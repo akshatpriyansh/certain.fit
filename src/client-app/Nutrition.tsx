@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { ArrowDownRight, ArrowRight, ArrowUpRight, Barcode, BookOpen, CalendarDays, Check, ChefHat, ChevronLeft, ChevronRight, Clock, Coffee, Copy, ExternalLink, Flame, Leaf, Play, Plus, Share2, ShoppingBag, SlidersHorizontal, Soup, Sun, Utensils } from "lucide-react";
+import { ArrowDownRight, ArrowRight, ArrowUpRight, BookOpen, CalendarDays, Check, ChefHat, ChevronLeft, ChevronRight, Clock, Coffee, Copy, ExternalLink, Flame, Leaf, Play, Plus, Share2, ShoppingBag, SlidersHorizontal, Soup, Sun, Utensils } from "lucide-react";
 import { useLocation, useSearchParams } from "react-router-dom";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { loadCatalog, watchCatalog } from "./nutrition/catalog-cache";
@@ -12,11 +12,13 @@ import {
   parseRecipeSteps, resolveCoachNutritionDay, visibleMealSlotsForDay,
   type CoachMealItem, type CoachMealLink, type CoachNutritionEnvelope, type CoachPlanMeal, type WeeklyShoppingItem,
 } from "./nutrition/coach-plan";
-import { FoodPicker, RecipeVideo } from "./nutrition/FoodPicker";
+import { RecipeIcon, RecipeVideo } from "./nutrition/FoodPicker";
+import MealLogger, { MealActions, type LoggerMode } from "./nutrition/MealLogger";
+import { mealEntry } from "./nutrition/meal-input";
 import { MealSheet } from "./nutrition/MealSheet";
 import { mealCardLook, mealCardTheme } from "./nutrition/meal-card";
 import {
-  blankDay, dayKey, daysFrom, formatDay, isDayKey, macros, makeFoodEntry, makeRecipeEntry, mealSlots,
+  blankDay, dayKey, daysFrom, formatDay, isDayKey, macros, mealSlots,
   nutrientInfo, nutrientReading, number, otherNutrients, withEntry,
   type Diary, type DiaryEntry, type Food, type MealSlot, type Nutrient, type Nutrients, type Recipe,
 } from "./nutrition/model";
@@ -788,7 +790,7 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
   const [params, setParams] = useSearchParams();
   const location = useLocation();
   const [view, setView] = useState<Panel>("Diary");
-  const [picker, setPicker] = useState<{ slot: MealSlot; mode: "Foods" | "Recipes" | "Barcode"; offplanTag?: string }>();
+  const [picker, setPicker] = useState<{ slot: MealSlot; mode: LoggerMode; offplanTag?: string; entry?: DiaryEntry }>();
   const [selection, setSelection] = useState<MealSelection>();
   const [features, setFeatures] = useState(memberFeatures);
   const [destination, setDestination] = useState<DiaryDestination>();
@@ -817,7 +819,9 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
   const coachDay = resolveCoachNutritionDay(coachPlan, day);
   const isCoachMode = Boolean(coachDay && coachDay.meals.length > 0);
   const activeSlots = visibleMealSlotsForDay(coachDay, data.entries);
-  const defaultPickerSlot: MealSlot = activeSlots[0] ?? "Lunch";
+  const hour = new Date().getHours();
+  const preferred: MealSlot = hour < 11 ? "Breakfast" : hour < 15 ? "Lunch" : hour < 18 ? "Snack" : "Dinner";
+  const defaultPickerSlot = activeSlots.includes(preferred) ? preferred : activeSlots[0] ?? "Lunch";
   const requestedMeal = destination?.mealID && isDayKey(destination.day) && destination.planVersion !== undefined &&
     coachPlan?.version === destination.planVersion
     ? resolveCoachNutritionDay(coachPlan, destination.day)?.meals.find(meal => meal.meal_id === destination.mealID)
@@ -870,9 +874,10 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
     publishNativeEvent("nutrition.meal_opened", { day, slot: meal.slot, meal_name: meal.name }, "coach_meal", meal.meal_id);
   }
 
-  function openFoodPicker() {
+  function openLogger(mode: LoggerMode, slot = defaultPickerSlot) {
     setSelection(undefined);
-    setPicker({ slot: defaultPickerSlot, mode: "Foods" });
+    setError("");
+    setPicker({ slot, mode });
   }
 
   function togglePlannedMeal(meal: CoachPlanMeal) {
@@ -904,17 +909,31 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
     setStatus("");
   }
 
-  function addEntry(entry: DiaryEntry, offplanTag?: string, food?: Food) {
+  function saveMeal(recipe: Recipe, slot: MealSlot, keep: boolean) {
+    const { offplanTag, entry: editing } = picker;
     const replacing = coachDay?.meals.find(meal => `offplan:${meal.meal_id}` === offplanTag);
     if (offplanTag && (!replacing || !modalMeal)) return "Your plan changed. Reopen the meal before adding a swap.";
+    const entry = mealEntry(recipe, slot);
     const taggedEntry: DiaryEntry = offplanTag
       ? { ...entry, plannedMeal: offplanTag.slice(0, 70), ...mealAttribution(coachPlan) }
-      : entry;
+      : editing ? { ...entry, id: editing.id } : entry;
+    let removed = false;
     const result = changeDiary((current) => {
-      let base = current;
+      const existing = current.days[day]?.entries ?? [];
+      if (editing && !existing.some(item => item.id === editing.id)) {
+        removed = true;
+        return current;
+      }
+      let base = keep ? savePersonalRecipe(current, recipe)
+        : recipe.ingredients.reduce((state, item) => rememberFood(state, item.food), current);
+      if (editing) {
+        return { ...base, days: { ...base.days, [day]: {
+          complete: false, entries: existing.map(item => item.id === editing.id ? taggedEntry : item),
+        } } };
+      }
       if (replacing) {
         base = {
-          ...current,
+          ...base,
           days: {
             ...current.days,
             [day]: {
@@ -926,12 +945,15 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
           },
         };
       }
-      return withEntry(food ? rememberFood(base, food) : base, day, taggedEntry);
+      return withEntry(base, day, taggedEntry);
     });
+    if (removed) return "This entry was removed. Reopen the diary to log it again.";
     if (!result) {
-      setStatus(offplanTag ? `Logged swap (${taggedEntry.name}) for ${taggedEntry.slot.toLowerCase()}.` : `${taggedEntry.name} added to ${taggedEntry.slot.toLowerCase()}.`);
+      setView("Diary");
+      setStatus(`${taggedEntry.slot} ${editing ? "updated" : "saved"} · ${number(taggedEntry.nutrients.calories, 0)} kcal${keep ? " · Saved to Recipes" : ""}`);
+      if (keep) publishNativeEvent("nutrition.recipe_saved", { servings: recipe.servings }, "recipe", recipe.id);
       publishNativeEvent(
-        offplanTag ? "nutrition.offplan_swap_logged" : "nutrition.diary_food_added",
+        offplanTag ? "nutrition.offplan_swap_logged" : editing ? "nutrition.diary_food_edited" : "nutrition.diary_food_added",
         {
           day,
           slot: taggedEntry.slot,
@@ -945,7 +967,7 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
         offplanTag ? "coach_meal" : "diary_entry",
         taggedEntry.id,
       );
-      if (offplanTag) closeMeal();
+      if (offplanTag || editing) closeMeal();
     }
     return result;
   }
@@ -954,7 +976,7 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
     <>
       {quickMeals && !picker && (
         <MealSheet caption={formatDay(day)} onClose={closeMeal} actions={
-          <button className="ca-button ca-button-secondary" type="button" onClick={openFoodPicker}>
+          <button className="ca-button ca-button-secondary" type="button" onClick={() => openLogger("Describe")}>
             <Plus size={16} aria-hidden="true" /> Add other food
           </button>
         }>
@@ -968,7 +990,9 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
         </MealSheet>
       )}
       {entry && !picker && (
-        <MealSheet caption={`${entry.slot} · ${formatDay(day)}`} onClose={closeMeal}>
+        <MealSheet caption={`${entry.slot} · ${formatDay(day)}`} onClose={closeMeal}
+          actions={entry.meal && !entry.plannedMeal && <button className="ca-button" type="button"
+            onClick={() => setPicker({ mode: "Describe", entry, slot: entry.slot })}>Edit meal</button>}>
           <DialogTitle className="nt-modal-title">{entry.name}</DialogTitle>
           <DialogDescription className="nt-muted">{entry.portion}</DialogDescription>
           <dl className="nt-readings">
@@ -992,7 +1016,7 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
           onFeedback={features.mealFeedback ? () => openMealFeedback(day, modalMeal.meal_id) : undefined}
           onToggleAteAsPlanned={() => togglePlannedMeal(modalMeal)}
           onSwapOffPlan={() => {
-            setPicker({ slot: modalMeal.slot, mode: "Foods", offplanTag: `offplan:${modalMeal.meal_id}` });
+            setPicker({ slot: modalMeal.slot, mode: "Describe", offplanTag: `offplan:${modalMeal.meal_id}` });
           }}
           onRemoveSwap={(entryId) => {
             const result = changeDiary((current) => ({
@@ -1007,9 +1031,9 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
         />
       )}
 
-      {picker && <FoodPicker catalog={catalog} recipes={diary.recipes} initialMode={picker.mode} initialSlot={picker.slot} availableSlots={picker.offplanTag ? [picker.slot] : [...mealSlots]}
-        close={() => setPicker(undefined)} addFood={(food, amount, slot) => addEntry(makeFoodEntry(food, amount, slot), picker.offplanTag, food)}
-        addRecipe={(recipe, servings, slot) => addEntry(makeRecipeEntry(recipe, servings, slot), picker.offplanTag)}
+      {picker && <MealLogger catalog={catalog} recipes={diary.recipes} initialMode={picker.mode} initialSlot={picker.slot}
+        date={day === today ? "Today" : formatDay(day)} existing={picker.entry?.meal}
+        slots={picker.offplanTag ? [picker.slot] : activeSlots} close={() => setPicker(undefined)} save={saveMeal}
         saveRecipe={(recipe) => {
           const err = changeDiary((current) => savePersonalRecipe(current, recipe));
           if (!err) publishNativeEvent("nutrition.recipe_saved", { name: recipe.name, servings: recipe.servings }, "recipe", recipe.id);
@@ -1046,11 +1070,10 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
         <button className="nt-icon-button" type="button" aria-label="Next day" onClick={() => selectDay(daysFrom(day, 1))}><ChevronRight size={18} aria-hidden="true" /></button>
       </div>}
 
-      <QuickMealCard actionTitle={isCoachMode ? "Choose a meal" : "Add food"} onClick={() => {
+      {isCoachMode && <QuickMealCard actionTitle="Choose a meal" onClick={() => {
         setError("");
-        if (isCoachMode) setSelection({ kind: "quick", day, version: coachPlan?.version });
-        else openFoodPicker();
-      }} />
+        setSelection({ kind: "quick", day, version: coachPlan?.version });
+      }} />}
       <div className="nt-switch nt-switch-three" role="group" aria-label="Nutrition view">
         {(["Diary", "Shopping", "Nutrients"] as const).map((item) => (
           <button key={item} type="button" aria-pressed={view === item} onClick={() => setView(item)}>{item}</button>
@@ -1085,14 +1108,6 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
               {coachDay.meals.filter(meal => mealLogState(data.entries, meal) !== "Planned").length} of {coachDay.meals.length} logged
             </span>}
         </div>
-        <div className={isCoachMode ? "nt-diary-toolbar nt-after-plan" : "nt-diary-toolbar"}>
-            <div className="nt-actions">
-              {isCoachMode && <button type="button" className="nt-chip" onClick={() => setPicker({ slot: defaultPickerSlot, mode: "Foods" })}><Plus size={16} aria-hidden="true" /> Food</button>}
-              <button type="button" className="nt-chip" onClick={() => setPicker({ slot: defaultPickerSlot, mode: "Recipes" })}><BookOpen size={16} aria-hidden="true" /> Recipes</button>
-              <button type="button" className="nt-chip" onClick={() => setPicker({ slot: defaultPickerSlot, mode: "Barcode" })}><Barcode size={17} aria-hidden="true" /> Scan</button>
-            </div>
-        </div>
-
         <div className={isCoachMode ? "nt-meal-grid nt-planned-list" : "nt-meal-grid"}>
           {coachDay?.meals.map(meal => (
             <section className="nt-panel nt-meal nt-meal-coached" key={meal.meal_id} aria-label={meal.slot}>
@@ -1111,7 +1126,7 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
                 <div className="nt-meal-title">
                   <span className="nt-icon"><Icon size={18} aria-hidden="true" /></span>
                   <div><h3>{isCoachMode ? `Other ${slot.toLowerCase()} entries` : slot}</h3><span>{number(loggedKcal, 0)} kcal</span></div>
-                  <button type="button" className="nt-add" aria-label={`Add food to ${slot.toLowerCase()}`} onClick={() => setPicker({ slot, mode: "Foods" })}><Plus size={19} aria-hidden="true" /></button>
+                  <button type="button" className="nt-add" aria-label={`Add food to ${slot.toLowerCase()}`} onClick={() => openLogger("Describe", slot)}><Plus size={19} aria-hidden="true" /></button>
                 </div>
 
                 {entries.length > 0 && <ul className="nt-log" role="list">
@@ -1120,7 +1135,9 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
                       <div className="nt-log-row">
                         <button type="button" className="nt-entry-detail"
                           onClick={() => setSelection({ kind: "entry", day, id: entry.id })}>
-                          <strong>{entry.name}</strong><small>{entry.portion} · {number(entry.nutrients.calories, 0)} kcal</small>
+                          {entry.meal ? <span className="nt-recipe-label"><RecipeIcon recipe={entry.meal} />
+                            <span><strong>{entry.name}</strong><small>{entry.portion} · {number(entry.nutrients.calories, 0)} kcal</small></span></span> :
+                            <><strong>{entry.name}</strong><small>{entry.portion} · {number(entry.nutrients.calories, 0)} kcal</small></>}
                         </button>
                         <button className="nt-text-button" type="button" aria-label={`Remove ${entry.name}`} onClick={() => {
                           const result = changeDiary((current) => ({
@@ -1153,6 +1170,7 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
           {foodLibraryBridge() && " Your custom foods and recipes sync privately with your account."}</p>
       </>}
 
+      <MealActions open={openLogger} />
       {mealDialogs}
       {editingTargets && <TargetsEditor targets={diary.targets} editable={canEditTargets} close={() => setEditingTargets(false)}
         save={(targets) => {

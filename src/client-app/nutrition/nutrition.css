@@ -13,13 +13,15 @@
   font-family: "Certain DM", system-ui, sans-serif;
 }
 .nt-page { display: flex; flex-direction: column; max-width: 860px; margin-inline: auto; }
-.nt-quick-meal {
+:is(.nt-quick-meal,.ml-dialog) {
   --paper: #fff5df;
   --base: #efdbbb;
   --ink: #36271d;
   --action: #974123;
   --edge: #e2c299;
   --looks: url("./assets/quick-meal-ember.webp");
+}
+.nt-quick-meal {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -36,13 +38,13 @@
   letter-spacing: -.037em;
   cursor: pointer;
 }
-.nt-quick-meal[data-theme="glacier"] { --paper: #f0fcfc; --base: #c7edf3; --ink: #123044; --action: #105578; --edge: #a1d6e3; --looks: url("./assets/quick-meal-glacier.webp"); }
-.nt-quick-meal[data-theme="orchid"] { --paper: #fbf6ff; --base: #e7d5f5; --ink: #392551; --action: #673589; --edge: #d1b9e3; --looks: url("./assets/quick-meal-orchid.webp"); }
-.nt-quick-meal[data-theme="grove"] { --paper: #f7f8e7; --base: #d6e8d3; --ink: #233c2a; --action: #215f41; --edge: #b6d0af; --looks: url("./assets/quick-meal-grove.webp"); }
-.nt-quick-meal[data-theme="crimson"] { --paper: #fff1e8; --base: #f8d4cc; --ink: #4a2024; --action: #902936; --edge: #e7b0a3; --looks: url("./assets/quick-meal-crimson.webp"); }
-.nt-quick-meal[data-theme="gold"] { --paper: #fffae8; --base: #f8e5af; --ink: #3a2a15; --action: #754511; --edge: #e5c780; --looks: url("./assets/quick-meal-gold.webp"); }
-.nt-quick-meal[data-theme="cobalt"] { --paper: #f3f9ff; --base: #d2e3fc; --ink: #162e54; --action: #194e8a; --edge: #aec9ef; --looks: url("./assets/quick-meal-cobalt.webp"); }
-.nt-quick-meal[data-theme="rose"] { --paper: #fff6fa; --base: #f5daea; --ink: #4d213d; --action: #873560; --edge: #e7b5cf; --looks: url("./assets/quick-meal-rose.webp"); }
+:is(.nt-quick-meal,.ml-dialog)[data-theme="glacier"] { --paper: #f0fcfc; --base: #c7edf3; --ink: #123044; --action: #105578; --edge: #a1d6e3; --looks: url("./assets/quick-meal-glacier.webp"); }
+:is(.nt-quick-meal,.ml-dialog)[data-theme="orchid"] { --paper: #fbf6ff; --base: #e7d5f5; --ink: #392551; --action: #673589; --edge: #d1b9e3; --looks: url("./assets/quick-meal-orchid.webp"); }
+:is(.nt-quick-meal,.ml-dialog)[data-theme="grove"] { --paper: #f7f8e7; --base: #d6e8d3; --ink: #233c2a; --action: #215f41; --edge: #b6d0af; --looks: url("./assets/quick-meal-grove.webp"); }
+:is(.nt-quick-meal,.ml-dialog)[data-theme="crimson"] { --paper: #fff1e8; --base: #f8d4cc; --ink: #4a2024; --action: #902936; --edge: #e7b0a3; --looks: url("./assets/quick-meal-crimson.webp"); }
+:is(.nt-quick-meal,.ml-dialog)[data-theme="gold"] { --paper: #fffae8; --base: #f8e5af; --ink: #3a2a15; --action: #754511; --edge: #e5c780; --looks: url("./assets/quick-meal-gold.webp"); }
+:is(.nt-quick-meal,.ml-dialog)[data-theme="cobalt"] { --paper: #f3f9ff; --base: #d2e3fc; --ink: #162e54; --action: #194e8a; --edge: #aec9ef; --looks: url("./assets/quick-meal-cobalt.webp"); }
+:is(.nt-quick-meal,.ml-dialog)[data-theme="rose"] { --paper: #fff6fa; --base: #f5daea; --ink: #4d213d; --action: #873560; --edge: #e7b5cf; --looks: url("./assets/quick-meal-rose.webp"); }
 .nt-quick-copy { display: grid; gap: 16px; margin-top: 3px; max-width: 6em; text-wrap: balance; }
 .nt-quick-action {
   display: flex;
@@ -154,7 +156,7 @@ html[data-certain-ios-wallpaper-panels] .ca-app-native .nt-summary {
 .nt-switch.nt-switch-three {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
-.nt-switch button, .nt-picker-modes button {
+.nt-switch button {
   min-height: 42px;
   padding: 4px 6px;
   border-radius: 9px;
@@ -162,7 +164,7 @@ html[data-certain-ios-wallpaper-panels] .ca-app-native .nt-summary {
   font-size: 0.83rem;
   font-weight: 750;
 }
-.nt-switch button[aria-pressed="true"], .nt-picker-modes button[aria-pressed="true"] { background: var(--nt-orange); color: var(--nt-on-accent); }
+.nt-switch button[aria-pressed="true"] { background: var(--nt-orange); color: var(--nt-on-accent); }
 .nt-chip { padding: 0 10px; font-size: 0.79rem; font-weight: 700; }
 .nt-chip svg, .nt-icon-button svg, .nt-icon svg { color: var(--nt-orange); }
 .nt-diary-toolbar { flex-wrap: wrap; margin-bottom: 10px; }
@@ -232,8 +234,6 @@ html[data-certain-ios-wallpaper-panels] .ca-app-native .nt-summary {
 .nt-dialog :where(button:not(.ca-button)):hover { background-color: var(--certain-ios-raised, #242424); }
 .nt-dialog > button:last-child { padding: 5px; background: var(--certain-ios-raised, #222); }
 .nt-dialog :focus-visible { outline: 2px solid var(--nt-orange); outline-offset: 3px; }
-.nt-picker-modes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; padding: 4px; border-radius: 12px; background: var(--certain-ios-raised, #222); }
-.nt-picker-modes button { display: grid; place-items: center; gap: 2px; font-size: clamp(0.66rem, 3vw, 0.81rem); }
 .nt-field { display: grid; gap: 5px; min-width: 0; color: var(--nt-muted); font-size: 0.78rem; font-weight: 700; }
 .nt-field :is(input, select, textarea), .nt-search {
   min-width: 0;
@@ -282,8 +282,6 @@ html[data-certain-ios-wallpaper-panels] .ca-app-native .nt-summary {
 .nt-recipe-label [data-plate="bowl"] { background: url("./assets/meal-bowl.webp") center / contain no-repeat; }
 .nt-recipe-label [data-plate="dish"] { display: grid; place-items: center; border-radius: 50%; background: var(--certain-ios-raised, #292929); }
 .nt-form-heading { overflow-wrap: anywhere; font-size: 1.15rem; font-weight: 800; }
-.nt-portion-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 11px; padding: 9px; border-radius: 9px; background: var(--certain-ios-raised, #242424); color: var(--nt-muted); font-size: 0.76rem; }
-.nt-portion-summary strong { color: var(--nt-text); font-size: 0.94rem; }
 .nt-video { display: flex; align-items: center; gap: 8px; width: fit-content; max-width: 100%; color: var(--certain-ios-bright, #ffa26b); font-size: 0.75rem; }
 .nt-video img { width: 84px; border-radius: 6px; aspect-ratio: 16 / 9; object-fit: cover; }
 .nt-video span { display: flex; align-items: center; gap: 2px; }
@@ -322,7 +320,6 @@ html[data-certain-ios-wallpaper-panels] .ca-app-native .nt-summary {
   font-weight: 700;
 }
 .nt-page .nt-diary-toolbar, .nt-diary-toolbar .nt-actions { flex-wrap: wrap; }
-.nt-page .nt-after-plan { order: 1; margin: 14px 0; }
 .nt-page .nt-local-note { order: 2; }
 .nt-meal-grid.nt-planned-list { grid-template-columns: 1fr; gap: 0; border: 1px solid var(--nt-line); border-radius: 17px; overflow: hidden; }
 .nt-planned-list .nt-meal { border: none; border-radius: 0; padding: 11px 13px; }
@@ -773,7 +770,7 @@ html[data-certain-meal-sheet] .nt-dialog.nt-food-picker {
     height: 1px;
     overflow: hidden;
   }
-  .nt-food-picker:has(.nt-ingredient-search[data-typing]) > :is(.nt-picker-modes, .nt-picker-back, button:last-child),
+  .nt-food-picker:has(.nt-ingredient-search[data-typing]) > :is(.nt-picker-back, button:last-child),
   .nt-ingredient-search[data-typing] > .nt-category { display: none; }
 }
 @media (max-width: 360px) {

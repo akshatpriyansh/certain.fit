@@ -25,6 +25,7 @@ const { foodSchema, scaled, sumNutrients, nutrientReading, recipeNutrients, days
 const { nutrientTrends } = load("trends");
 const { mealCardLook, mealCardTheme, recipePlate } = load("meal-card");
 const { rememberFood, savePersonalRecipe, queueSavedRecipes, libraryBatch, mergeLibrary } = load("food-library");
+const { mealFromText, reviseMeal, reviewIssue, draftFromRecipe, recipeForMeal, mealEntry } = load("meal-input");
 const { findFoods, findIngredients, validBarcode, canonicalBarcode, productFood } = load("catalog");
 const catalog = JSON.parse(readFileSync(join(root, "public/foods/indian-foods.json"), "utf8")).map((item) => foodSchema.parse(item));
 
@@ -129,6 +130,80 @@ test("recipe nutrition respects yield and serving count without inventing unknow
 const manifest = JSON.parse(readFileSync(join(root, "public/foods/catalog.json"), "utf8"));
 const payload = readFileSync(join(root, `public/foods/india-${manifest.sha256}.json`));
 const { decodeCatalog } = load("catalog-cache");
+
+test("a model omission cannot hide oil or turn a bone-in pack into edible meat", async () => {
+  const foods = await decodeCatalog(manifest, payload);
+  const text = "I cooked 350g of Licious mutton with bones, 30 g dahi and some mustard oil.";
+  const meal = mealFromText(text, foods, { title: "Dahi mutton", changes: [
+    { action: "add", ingredient: "Licious mutton with bones", search: "mutton", phrase: "350g of Licious mutton with bones" },
+    { action: "set", ingredient: "dahi", search: "curd", phrase: "30 g dahi" },
+  ] });
+  assert.deepEqual(meal.rows.map(row => row.amount), ["", "30", ""]);
+  assert.equal(meal.rows[0].pack, "350");
+  assert.equal(meal.rows[0].food.id, "in-goat-meat-raw");
+  assert.match(meal.rows[0].label, /Licious/);
+  assert.throws(() => recipeForMeal(meal, "r", ""), /without bones/);
+  const fixed = reviseMeal(meal, "240 g meat without the bones, 10 g oil and actually 40 g curd", foods);
+  assert.deepEqual(fixed.rows.map(row => row.amount), ["240", "40", "10"]);
+  assert.equal(Math.round(recipeNutrients(recipeForMeal(fixed, "r", "")).calories), 374);
+  const invalid = reviseMeal(fixed, "Make the meat 360 g", foods);
+  assert.match(reviewIssue(invalid.rows[0]), /edible/);
+  assert.equal(meal.rows[0].amount, "");
+});
+
+test("meal edits honour absolute weights despite a misleading model action and preserve other rows", async () => {
+  const foods = await decodeCatalog(manifest, payload);
+  const start = mealFromText("350 g Licious bone-in mutton curry cut (240 g meat), 40 g curd and 10 g mustard oil", foods);
+  const next = reviseMeal(start, "Actually, use 8 g oil and make the curd 35 g.", foods, { title: "", changes: [
+    { action: "set", ingredient: "Mustard oil", search: "oil", phrase: "8 g oil" },
+    { action: "decrease", ingredient: "Curd", search: "curd", phrase: "35 g" },
+  ] });
+  assert.deepEqual(next.rows.map(row => row.amount), ["240", "35", "8"]);
+  const changed = reviseMeal(next, "Remove curd and add 50 g onion", foods);
+  assert.deepEqual(changed.rows.map(row => row.amount), ["240", "8", "50"]);
+  assert.equal(reviseMeal(changed, "5 g less oil", foods).rows[1].amount, "3");
+  const swap = reviseMeal(next, "Replace mustard oil with ghee", foods);
+  assert.equal(swap.rows[2].food.name, "Ghee");
+  assert.equal(swap.rows[2].amount, "8");
+  assert.throws(() => reviseMeal(start, "Remove curd and change seasoning", foods));
+  assert.equal(start.rows.length, 3);
+});
+
+test("weighed fallback respects label units and preparation and doesn't invent model amounts", async () => {
+  const foods = await decodeCatalog(manifest, payload);
+  const rows = mealFromText("50 g oats 120 g milk 10 g almonds", foods).rows;
+  assert.deepEqual(rows.map(row => row.amount), ["50", "120", "10"]);
+  assert.ok(rows.every(row => !reviewIssue(row)));
+  const milk = mealFromText("150 ml whole milk", foods);
+  assert.equal(milk.rows[0].amount, "");
+  assert.match(reviewIssue(milk.rows[0]), /150 ml/);
+  assert.equal(mealFromText("120 g cooked rice", foods).rows[0].food, undefined);
+  const personal = { ...foods[0], id: "my-curd", name: "My curd", source: "manual", catalog: undefined, aliases: [] };
+  assert.equal(mealFromText("50g my curd", [personal, ...foods]).rows[0].food.id, personal.id);
+  assert.equal(mealFromText("Mustard oil", foods, {title:"Oil",changes:[
+    { action:"add", phrase:"100 g oil", ingredient:"Mustard oil", search:"mustard oil" },
+  ]}).rows[0].amount, "");
+});
+
+test("meal snapshot, recipe sync and reuse preserve source, edible basis and custom calories without sharing drafts", async () => {
+  const foods = await decodeCatalog(manifest, payload);
+  const draft = mealFromText("350 g bone-in mutton (240 g meat), 40 g curd and 10 g mustard oil", foods);
+  const recipe = recipeForMeal({ ...draft, kcal: 410 }, "meal-1", "Sunday lunch");
+  const entry = mealEntry(recipe, "Lunch");
+  const saved = diarySchema.parse(savePersonalRecipe(withEntry(emptyDiary, "2026-12-20", entry), recipe));
+  const batch = libraryBatch(saved);
+  const { foodLibraryBatch } = await import("../lib/food-library.js");
+  const copy = foodLibraryBatch(JSON.parse(JSON.stringify(batch))).changes[0].value;
+  assert.equal(copy.ingredients[0].packGrams, 350);
+  assert.equal(copy.ingredients[0].amount, 240);
+  assert.equal(copy.ingredients[0].food.catalog.revision, manifest.sha256);
+  assert.equal(recipeNutrients(copy).calories, 410);
+  const updated = reviseMeal(draftFromRecipe(copy), "Oil to 8 g", foods);
+  assert.equal(Math.round(recipeNutrients(recipeForMeal(updated, "m2", "")).calories), 357);
+  assert.equal(saved.days["2026-12-20"].entries[0].nutrients.calories, 410);
+  assert.equal(saved.recipes[0].ingredients[2].amount, 10);
+  assert.equal(batch.changes.length, 1);
+});
 
 test("an upgrade queues existing saved recipes once, preserves pending edits and yields to newer cloud copies", () => {
   const recipes = Array.from({ length: 10 }, (_, n) => ({ id: `recipe-${n}`, name: `Lunch ${n}`,

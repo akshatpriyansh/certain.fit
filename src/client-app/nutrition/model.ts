@@ -74,12 +74,13 @@ export const catalogItemSchema = foodSchema.pick({ id: true, name: true, categor
   }),
   nutrients: nutrientsSchema.required({ protein: true, carbs: true, fat: true }),
 });
-const ingredientSchema = z.object({ food: foodSchema, amount });
+const ingredientSchema = z.object({ food: foodSchema, amount, label: name.optional(), packGrams: amount.optional() });
 export type Ingredient = z.infer<typeof ingredientSchema>;
 
 export const recipeSchema = z.object({
   id, name, servings: z.number().int().min(1).max(50),
   ingredients: z.array(ingredientSchema).min(1).max(40),
+  calorieOverride: value.optional(),
   videoId: videoId.optional(),
 });
 export type Recipe = z.infer<typeof recipeSchema>;
@@ -90,6 +91,7 @@ const entrySchema = z.object({
   coachPlanVersion: z.number().int().positive().optional(), coachDietVersion: z.number().int().positive().optional(),
   foodId: id.optional(), catalogRevision: revision.optional(), loggedGrams: amount.optional(),
   catalogMethod: method.optional(), carbBasis: carbBasis.optional(), reportedCarbs: value.optional(),
+  meal: recipeSchema.optional(),
 });
 export type DiaryEntry = z.infer<typeof entrySchema>;
 const daySchema = z.object({
@@ -203,7 +205,13 @@ export function nutrientReading(rows: Nutrients[], nutrient: Nutrient) {
 }
 
 export function recipeNutrients(recipe: Recipe, servings = 1) {
-  return scaled(sumNutrients(recipe.ingredients.map(({ food, amount }) => scaled(food.nutrients, amount / 100))), servings / recipe.servings);
+  const total = sumNutrients(recipe.ingredients.map(({ food, amount }) => {
+    const part = scaled(food.nutrients, amount / 100);
+    if (food.catalog && food.catalog.carbBasis !== "total") delete part.carbs;
+    return part;
+  }));
+  if (recipe.calorieOverride !== undefined) total.calories = recipe.calorieOverride;
+  return scaled(total, servings / recipe.servings);
 }
 
 export function makeFoodEntry(food: Food, amount: number, slot: MealSlot): DiaryEntry {
