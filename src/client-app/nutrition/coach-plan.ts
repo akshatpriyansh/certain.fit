@@ -1,4 +1,5 @@
 import { daysFrom, isDayKey, mealSlots, youtubeVideoId, type DiaryEntry, type MealSlot, type Nutrients } from "./model";
+import type { NativeDayNutritionSummary } from "../app-host";
 
 export type CoachMealLink = {
   label: string;
@@ -76,6 +77,7 @@ export type CoachScheduledDay = {
 
 export type CoachNutritionEnvelope = {
   version?: number;
+  dietVersion?: number;
   planTitle: string;
   startDate: string;
   endDate: string;
@@ -287,7 +289,9 @@ export function parseCoachNutritionPlan(rawInput: unknown): CoachNutritionEnvelo
     if (days.length > 0) {
       const endDate = String(npObj.end_date ?? days.map(d => d.date).sort().at(-1));
       if (!isDayKey(endDate) || endDate < startDate) return null;
-      return { version, planTitle, startDate, endDate, repeats: npObj.repeats_for_month === true,
+      const dietVersion = typeof npObj.diet_version === "number" && Number.isSafeInteger(npObj.diet_version) &&
+        npObj.diet_version > 0 ? npObj.diet_version : undefined;
+      return { version, dietVersion, planTitle, startDate, endDate, repeats: npObj.repeats_for_month === true,
         mealsText, notesText, templateCount, templateDays, days };
     }
     return null;
@@ -450,7 +454,14 @@ export function coachMealToNutrients(meal: CoachPlanMeal): Nutrients {
   return nutrients;
 }
 
-export function makeCoachMealDiaryEntry(meal: CoachPlanMeal): DiaryEntry {
+export function mealAttribution(plan?: CoachNutritionEnvelope | null) {
+  return {
+    ...(plan?.version && plan.version > 0 ? { coachPlanVersion: plan.version } : {}),
+    ...(plan?.dietVersion ? { coachDietVersion: plan.dietVersion } : {}),
+  };
+}
+
+export function makeCoachMealDiaryEntry(meal: CoachPlanMeal, plan?: CoachNutritionEnvelope | null): DiaryEntry {
   const firstYt = meal.links.map((l) => youtubeVideoId(l.url)).find((id): id is string => Boolean(id));
   const timePart = formatTime12h(meal.time);
   return {
@@ -461,6 +472,7 @@ export function makeCoachMealDiaryEntry(meal: CoachPlanMeal): DiaryEntry {
     nutrients: coachMealToNutrients(meal),
     ...(firstYt ? { videoId: firstYt } : {}),
     plannedMeal: meal.meal_id.slice(0, 70),
+    ...mealAttribution(plan),
   };
 }
 
@@ -483,11 +495,21 @@ export function summarizeDiaryDay(dayKey: string, entries: DiaryEntry[], schedul
   const loggedMealIDs = meals.filter(meal => mealLogState(entries, meal) === "Logged").map(meal => meal.meal_id);
   const swappedMealIDs = [...new Set(entries.flatMap(entry =>
     entry.plannedMeal?.startsWith("offplan:") ? [entry.plannedMeal.slice(8)] : []))];
+  // Use the version saved at the tap. A later plan must not relabel an older diary entry.
+  const mealEvidence = new Map<string, NonNullable<NativeDayNutritionSummary["mealEvidence"]>[number]>();
+  for (const entry of entries) {
+    if (!entry.plannedMeal || (!entry.coachPlanVersion && !entry.coachDietVersion)) continue;
+    const swapped = entry.plannedMeal.startsWith("offplan:");
+    const mealID = swapped ? entry.plannedMeal.slice(8) : entry.plannedMeal;
+    const state = swapped ? "swapped" : "logged";
+    mealEvidence.set(`${mealID}:${state}:${entry.coachPlanVersion}:${entry.coachDietVersion}`,
+      { mealID, state, planVersion: entry.coachPlanVersion, dietVersion: entry.coachDietVersion });
+  }
   return {
     dayKey, entriesCount: entries.length,
     calories: Math.round(entries.reduce((sum, e) => sum + e.nutrients.calories, 0)),
     protein: Math.round(entries.reduce((sum, e) => sum + (e.nutrients.protein ?? 0), 0)),
-    offplanMeals: swappedMealIDs.length, loggedMealIDs, swappedMealIDs,
+    offplanMeals: swappedMealIDs.length, loggedMealIDs, swappedMealIDs, mealEvidence: [...mealEvidence.values()],
   };
 }
 

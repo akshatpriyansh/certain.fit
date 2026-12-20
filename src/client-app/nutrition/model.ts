@@ -87,6 +87,7 @@ export type Recipe = z.infer<typeof recipeSchema>;
 const entrySchema = z.object({
   id, slot: z.enum(mealSlots), name, portion: z.string().max(90),
   nutrients: nutrientsSchema, videoId: videoId.optional(), barcode: z.string().regex(/^\d{8,14}$/).optional(), plannedMeal: id.optional(),
+  coachPlanVersion: z.number().int().positive().optional(), coachDietVersion: z.number().int().positive().optional(),
   foodId: id.optional(), catalogRevision: revision.optional(), loggedGrams: amount.optional(),
   catalogMethod: method.optional(), carbBasis: carbBasis.optional(), reportedCarbs: value.optional(),
 });

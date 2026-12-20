@@ -526,3 +526,256 @@ REVOKE ALL ON FUNCTION public.sync_habits(TEXT,JSONB,JSONB,BIGINT) FROM PUBLIC, 
 GRANT EXECUTE ON FUNCTION public.sync_habits(TEXT,JSONB,JSONB,BIGINT) TO service_role;
 NOTIFY pgrst, 'reload schema';
 COMMIT;
+
+-- 12. Coach workspace. Additive; installed readers still use app_clients and app_client_telemetry.
+BEGIN;
+ALTER TABLE public.app_clients ADD COLUMN IF NOT EXISTS target_weight_origin TEXT
+  CHECK(target_weight_origin IN ('member','coach'));
+CREATE TABLE IF NOT EXISTS public.app_programme_releases (
+  workos_user_id TEXT NOT NULL REFERENCES public.app_clients(workos_user_id) ON DELETE CASCADE,
+  operation_key TEXT NOT NULL,
+  request_hash TEXT NOT NULL,
+  selected TEXT[] NOT NULL,
+  effective_on DATE NOT NULL,
+  time_zone TEXT,
+  published_at TIMESTAMPTZ NOT NULL,
+  receipt JSONB NOT NULL,
+  revision BIGSERIAL NOT NULL,
+  PRIMARY KEY (workos_user_id,operation_key)
+);
+CREATE INDEX IF NOT EXISTS ix_app_releases_revision ON public.app_programme_releases(workos_user_id,revision);
+CREATE INDEX IF NOT EXISTS ix_app_releases_effective
+  ON public.app_programme_releases(workos_user_id,effective_on DESC,published_at DESC);
+ALTER TABLE public.app_programme_releases ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.app_programme_releases FROM anon, authenticated, service_role;
+GRANT SELECT, INSERT ON public.app_programme_releases TO service_role;
+GRANT USAGE ON SEQUENCE public.app_programme_releases_revision_seq TO service_role;
+
+CREATE OR REPLACE FUNCTION public.publish_coach_programme(
+  owner_id TEXT, operation_key TEXT, request_hash TEXT, expected_updated_at TIMESTAMPTZ,
+  changes JSONB, selected TEXT[], effective_on DATE, time_zone TEXT
+) RETURNS JSONB LANGUAGE plpgsql SECURITY INVOKER SET search_path=public AS $$
+DECLARE
+  client public.app_clients%ROWTYPE;
+  prior public.app_programme_releases%ROWTYPE;
+  result JSONB;
+BEGIN
+  SELECT * INTO client FROM public.app_clients WHERE workos_user_id=owner_id FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Unknown programme owner'; END IF;
+  SELECT r.* INTO prior FROM public.app_programme_releases r
+    WHERE r.workos_user_id=owner_id AND r.operation_key=publish_coach_programme.operation_key;
+  IF FOUND THEN
+    IF prior.request_hash IS DISTINCT FROM request_hash THEN RAISE EXCEPTION 'Operation key reused'; END IF;
+    RETURN prior.receipt;
+  END IF;
+  IF client.updated_at IS DISTINCT FROM expected_updated_at THEN RETURN NULL; END IF;
+  IF selected IS NULL OR cardinality(selected)=0 OR NOT selected <@ ARRAY['calendar','targets','guidance','habits','workouts']
+      OR length(operation_key) NOT BETWEEN 1 AND 160 OR request_hash !~ '^[0-9a-f]{64}$'
+      OR jsonb_typeof(changes) IS DISTINCT FROM 'object'
+      OR NOT (changes ? 'crm_client_id') OR (changes ? 'plan_json' AND jsonb_typeof(changes->'plan_json')<>'object')
+      OR changes - ARRAY['calorie_target','protein_target','step_target','target_weight_kg','plan_json',
+                          'plan_ready','crm_client_id','updated_at'] <> '{}'::jsonb
+      OR (NOT 'targets'=ANY(selected) AND changes ?| ARRAY['calorie_target','protein_target','step_target','target_weight_kg'])
+      OR (time_zone IS NOT NULL AND NOT EXISTS(SELECT 1 FROM pg_timezone_names WHERE name=time_zone))
+    THEN RAISE EXCEPTION 'Invalid programme command'; END IF;
+  UPDATE public.app_clients AS c SET
+    calorie_target=CASE WHEN changes ? 'calorie_target' THEN (changes->>'calorie_target')::INTEGER ELSE c.calorie_target END,
+    protein_target=CASE WHEN changes ? 'protein_target' THEN (changes->>'protein_target')::INTEGER ELSE c.protein_target END,
+    step_target=CASE WHEN changes ? 'step_target' THEN (changes->>'step_target')::INTEGER ELSE c.step_target END,
+    target_weight_kg=CASE WHEN changes ? 'target_weight_kg' THEN (changes->>'target_weight_kg')::NUMERIC ELSE c.target_weight_kg END,
+    target_weight_origin=CASE WHEN changes ? 'target_weight_kg' THEN 'coach' ELSE c.target_weight_origin END,
+    plan_json=CASE WHEN changes ? 'plan_json' THEN changes->'plan_json' ELSE c.plan_json END,
+    plan_ready=COALESCE((changes->>'plan_ready')::BOOLEAN,c.plan_ready),
+    crm_client_id=(changes->>'crm_client_id')::INTEGER,updated_at=clock_timestamp()
+    WHERE c.workos_user_id=owner_id RETURNING * INTO client;
+  result := jsonb_build_object('workos_user_id',owner_id,'updated_at',client.updated_at,
+    'calorie_target',client.calorie_target,'protein_target',client.protein_target,
+    'step_target',client.step_target,'target_weight_kg',client.target_weight_kg,
+    'target_weight_origin',client.target_weight_origin,'plan_json',client.plan_json);
+  INSERT INTO public.app_programme_releases(workos_user_id,operation_key,request_hash,selected,
+    effective_on,time_zone,published_at,receipt) VALUES
+    (owner_id,operation_key,request_hash,selected,effective_on,time_zone,client.updated_at,result);
+  RETURN result;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.publish_coach_programme(TEXT,TEXT,TEXT,TIMESTAMPTZ,JSONB,TEXT[],DATE,TEXT)
+  FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.publish_coach_programme(TEXT,TEXT,TEXT,TIMESTAMPTZ,JSONB,TEXT[],DATE,TEXT)
+  TO service_role;
+
+-- Keep the latest revision of each observation, independently of the rolling backup window.
+CREATE TABLE IF NOT EXISTS public.app_coach_activity (
+  workos_user_id TEXT NOT NULL REFERENCES public.app_clients(workos_user_id) ON DELETE CASCADE,
+  stream TEXT NOT NULL CHECK(stream IN ('workouts','nutrition','measurements','steps')),
+  entity_key TEXT NOT NULL,
+  observed_at TIMESTAMPTZ NOT NULL,
+  payload JSONB NOT NULL,
+  revision BIGSERIAL NOT NULL,
+  PRIMARY KEY(workos_user_id,stream,entity_key)
+);
+CREATE INDEX IF NOT EXISTS ix_coach_activity_changes ON public.app_coach_activity(workos_user_id,revision);
+ALTER TABLE public.app_coach_activity ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.app_coach_activity FROM anon, authenticated;
+GRANT SELECT, INSERT, UPDATE ON public.app_coach_activity TO service_role;
+GRANT USAGE ON SEQUENCE public.app_coach_activity_revision_seq TO service_role;
+
+CREATE OR REPLACE FUNCTION public.project_coach_activity(t public.app_client_telemetry)
+RETURNS VOID LANGUAGE plpgsql SECURITY INVOKER SET search_path=public AS $$
+BEGIN
+  -- Allocation and commit order are serialized per owner, including explicit removals.
+  PERFORM 1 FROM public.app_clients WHERE workos_user_id=t.workos_user_id FOR NO KEY UPDATE;
+  WITH inputs AS (
+    SELECT 'workouts' AS stream, lower(w->>'id') AS key, w AS entry,
+      ARRAY['id','dayKey','date','name','routineTemplateId','coachPlanVersion','sets','duration_min','volume','unit','prs'] AS fields
+      FROM jsonb_array_elements(t.workouts_json) w
+    UNION ALL
+    SELECT 'nutrition', n->>'dayKey', n,
+      ARRAY['dayKey','entriesCount','calories','protein','offplanMeals','loggedMealIDs','swappedMealIDs','mealEvidence']
+      FROM jsonb_array_elements(t.nutrition_days_json) n
+    UNION ALL
+    SELECT 'measurements', lower(m->>'id'), m, ARRAY['id','dayKey','date','metric','value','weight_kg','unit']
+      FROM jsonb_array_elements(t.measurements_json) m
+    UNION ALL
+    SELECT 'steps', t.summary_json->>'day_key',t.summary_json,ARRAY['day_key','steps_today']
+      WHERE t.summary_json ? 'steps_today'
+  ), projected AS (
+    SELECT DISTINCT ON (stream,key) stream,key,
+      (SELECT jsonb_object_agg(f,entry->f) FROM unnest(fields) f WHERE entry ? f) AS body
+    FROM inputs WHERE length(key) BETWEEN 1 AND 120 AND jsonb_typeof(entry)='object'
+      AND coalesce(entry->>'dayKey',entry->>'day_key',entry->>'date') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}'
+    ORDER BY stream,key
+  )
+  INSERT INTO public.app_coach_activity AS a(workos_user_id,stream,entity_key,observed_at,payload)
+    SELECT t.workos_user_id,p.stream,p.key,t.updated_at,p.body FROM projected p
+    WHERE NOT EXISTS (SELECT FROM public.app_coach_activity prior WHERE prior.workos_user_id=t.workos_user_id
+      AND prior.stream=p.stream AND prior.entity_key=p.key AND prior.payload=p.body)
+    ON CONFLICT(workos_user_id,stream,entity_key) DO UPDATE SET
+      observed_at=excluded.observed_at,payload=excluded.payload,revision=excluded.revision
+    WHERE excluded.observed_at>=a.observed_at AND NOT (a.payload @> '{"removed":true}');
+END;
+$$;
+REVOKE ALL ON FUNCTION public.project_coach_activity(public.app_client_telemetry) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.project_coach_activity(public.app_client_telemetry) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.capture_coach_activity() RETURNS trigger
+LANGUAGE plpgsql SECURITY INVOKER SET search_path=public AS $$
+BEGIN
+  IF TG_OP='INSERT' OR ROW(NEW.workouts_json,NEW.measurements_json,NEW.nutrition_days_json,NEW.summary_json)
+     IS DISTINCT FROM ROW(OLD.workouts_json,OLD.measurements_json,OLD.nutrition_days_json,OLD.summary_json) THEN
+    PERFORM public.project_coach_activity(NEW);
+  END IF;
+  RETURN NEW;
+END;
+$$;
+DROP TRIGGER IF EXISTS capture_coach_activity ON public.app_client_telemetry;
+CREATE TRIGGER capture_coach_activity AFTER INSERT OR UPDATE ON public.app_client_telemetry
+  FOR EACH ROW EXECUTE FUNCTION public.capture_coach_activity();
+
+CREATE OR REPLACE FUNCTION public.capture_activity_removal() RETURNS trigger
+LANGUAGE plpgsql SECURITY INVOKER SET search_path=public AS $$
+DECLARE
+  source TEXT := CASE WHEN NEW.event_name='workout.deleted' THEN 'workouts' ELSE 'measurements' END;
+BEGIN
+  PERFORM 1 FROM public.app_clients WHERE workos_user_id=NEW.workos_user_id FOR NO KEY UPDATE;
+  INSERT INTO public.app_coach_activity AS a(workos_user_id,stream,entity_key,observed_at,payload)
+    VALUES(NEW.workos_user_id,source,lower(NEW.entity_id),clock_timestamp(),
+      jsonb_build_object('id',NEW.entity_id,'removed',true,'dayKey',coalesce(NEW.payload->>'dayKey',NEW.client_ts::date::text)))
+    ON CONFLICT(workos_user_id,stream,entity_key) DO UPDATE SET
+      observed_at=excluded.observed_at,revision=excluded.revision,
+      payload=excluded.payload || jsonb_build_object('dayKey',coalesce(a.payload->>'dayKey',excluded.payload->>'dayKey'));
+  RETURN NEW;
+END;
+$$;
+DROP TRIGGER IF EXISTS capture_activity_removal ON public.app_events;
+CREATE TRIGGER capture_activity_removal AFTER INSERT ON public.app_events FOR EACH ROW
+  WHEN (NEW.event_name IN ('workout.deleted','measurement.deleted') AND length(NEW.entity_id) BETWEEN 1 AND 120)
+  EXECUTE FUNCTION public.capture_activity_removal();
+
+-- Backfill only the current observed window. Absent history is unknown.
+SELECT public.project_coach_activity(t) FROM public.app_client_telemetry t;
+
+-- Row counts and max(updated_at) cannot identify a hard deletion. Invalidate only the
+-- affected owner's source in the same transaction; the reader still verifies the full page.
+CREATE TABLE IF NOT EXISTS public.app_coach_watermarks (
+  workos_user_id TEXT NOT NULL REFERENCES public.app_clients(workos_user_id) ON DELETE CASCADE,
+  stream TEXT NOT NULL,
+  revision BIGINT NOT NULL CHECK(revision>0),
+  PRIMARY KEY(workos_user_id,stream)
+);
+ALTER TABLE public.app_coach_watermarks ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.app_coach_watermarks FROM anon, authenticated;
+GRANT SELECT, INSERT, UPDATE ON public.app_coach_watermarks TO service_role;
+INSERT INTO public.app_coach_watermarks(workos_user_id,stream,revision)
+  SELECT c.workos_user_id,s,1 FROM public.app_clients c CROSS JOIN
+    unnest(ARRAY['telemetry','reports','weekly_photos','weights','photo_events','coaching']) s
+  ON CONFLICT DO NOTHING;
+
+CREATE OR REPLACE FUNCTION public.touch_coach_stream() RETURNS trigger
+LANGUAGE plpgsql SECURITY INVOKER SET search_path=public AS $$
+DECLARE
+  owner_id TEXT;
+  source TEXT := TG_ARGV[0];
+BEGIN
+  IF TG_OP='DELETE' THEN owner_id := OLD.workos_user_id; ELSE owner_id := NEW.workos_user_id; END IF;
+  IF TG_OP='UPDATE' AND OLD.workos_user_id IS DISTINCT FROM NEW.workos_user_id THEN
+    RAISE EXCEPTION 'Changing the owner of a member record is not supported';
+  END IF;
+  IF source='photo_events' THEN
+    IF TG_OP='DELETE' AND OLD.event_name NOT IN ('progress_photo.added','progress_photo.deleted') THEN RETURN NULL; END IF;
+    IF TG_OP='INSERT' AND NEW.event_name NOT IN ('progress_photo.added','progress_photo.deleted') THEN RETURN NULL; END IF;
+  END IF;
+  INSERT INTO public.app_coach_watermarks AS w(workos_user_id,stream,revision)
+    SELECT owner_id,source,1 FROM public.app_clients c WHERE c.workos_user_id=owner_id
+    ON CONFLICT(workos_user_id,stream) DO UPDATE SET revision=w.revision+1;
+  RETURN NULL;
+END;
+$$;
+DO $$
+DECLARE
+  entry RECORD;
+BEGIN
+  FOR entry IN SELECT * FROM (VALUES ('app_client_telemetry','telemetry'),('app_blood_reports','reports'),
+      ('app_weekly_checkins','weekly_photos'),('checkins','weights'),('app_events','photo_events'),
+      ('app_coaching','coaching')) AS sources(name,stream) LOOP
+    EXECUTE format('DROP TRIGGER IF EXISTS touch_coach_stream ON public.%I',entry.name);
+    EXECUTE format('CREATE TRIGGER touch_coach_stream AFTER INSERT OR UPDATE OR DELETE ON public.%I
+                    FOR EACH ROW EXECUTE FUNCTION public.touch_coach_stream(%L)',entry.name,entry.stream);
+  END LOOP;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.coach_deltas(cursors JSONB)
+RETURNS JSONB LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path=public AS $$
+DECLARE result JSONB;
+BEGIN
+  IF jsonb_typeof(cursors) IS DISTINCT FROM 'array' OR jsonb_array_length(cursors)>40
+    THEN RAISE EXCEPTION 'Supply at most 40 owner cursors'; END IF;
+  SELECT coalesce(jsonb_agg(jsonb_build_object(
+    'owner',c.workos_user_id,
+    'watermarks',coalesce((SELECT jsonb_object_agg(w.stream,w.revision)
+      FROM public.app_coach_watermarks w WHERE w.workos_user_id=c.workos_user_id),'{}'::jsonb),
+    'releases',coalesce((SELECT jsonb_agg(to_jsonb(f) ORDER BY f.revision) FROM (
+      SELECT r.revision,r.operation_key,r.request_hash,r.selected,r.effective_on,r.time_zone,r.published_at,r.receipt
+      FROM public.app_programme_releases r WHERE r.workos_user_id=c.workos_user_id AND r.revision>q.releases
+      ORDER BY r.revision LIMIT 1) f),'[]'::jsonb),
+    'activity',coalesce((SELECT jsonb_agg(to_jsonb(f) ORDER BY f.revision) FROM (
+      SELECT a.revision,a.stream,a.observed_at,a.payload FROM public.app_coach_activity a
+      WHERE a.workos_user_id=c.workos_user_id AND a.revision>q.activity
+      ORDER BY a.revision LIMIT 250) f),'[]'::jsonb),
+    'removed',coalesce((SELECT jsonb_agg(h.habit_key) FROM public.app_habits h
+      WHERE h.workos_user_id=c.workos_user_id AND h.habit_key LIKE 'coach:%' AND h.removed),'[]'::jsonb),
+    'habits',coalesce((SELECT jsonb_agg(to_jsonb(f) ORDER BY f.revision) FROM (
+      SELECT h.habit_key,d.day,d.kind,d.value,d.stamp,d.revision FROM public.app_habits h
+      JOIN public.app_habit_days d ON d.habit_id=h.id
+      WHERE h.workos_user_id=c.workos_user_id AND h.habit_key LIKE 'coach:%' AND NOT h.removed
+        AND d.revision>q.habits ORDER BY d.revision LIMIT 500) f),'[]'::jsonb)
+  )), '[]'::jsonb) INTO result
+  FROM jsonb_to_recordset(cursors) q(owner TEXT,activity BIGINT,habits BIGINT,releases BIGINT)
+  JOIN public.app_clients c ON c.workos_user_id=q.owner;
+  RETURN result;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.coach_deltas(JSONB) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.coach_deltas(JSONB) TO service_role;
+NOTIFY pgrst, 'reload schema';
+COMMIT;

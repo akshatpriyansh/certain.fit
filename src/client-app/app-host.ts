@@ -82,6 +82,7 @@ export type NativeDayNutritionSummary = {
   offplanMeals?: number;
   loggedMealIDs?: string[];
   swappedMealIDs?: string[];
+  mealEvidence?: { mealID: string; state: "logged" | "swapped"; planVersion?: number; dietVersion?: number }[];
 };
 
 export function publishNativeDailySummary(

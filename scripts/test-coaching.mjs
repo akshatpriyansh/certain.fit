@@ -63,6 +63,7 @@ test("partial activity writes preserve absent sections and only confirm a suppli
   assert.equal(full.status, 200);
   assert.equal(full.data.synced, true);
   assert.equal(full.data.partial_updates, true);
+  assert.equal(full.data.activity_version, 2);
   assert.equal(full.data.backup_saved, true);
   const cleared = await call("sync/telemetry", { workos_user_id: "other", nutrition_days: [] }, "PATCH");
   assert.equal(cleared.status, 200);
@@ -75,6 +76,15 @@ test("partial activity writes preserve absent sections and only confirm a suppli
     assert.equal((await call("sync/telemetry", invalid, "PATCH")).status, 400);
   }
   assert.equal(writes.length, 2);
+  const assignment = { id: randomUUID(), routineTemplateId: randomUUID(), coachPlanVersion: 7, sets: 3 };
+  const meal = { mealID: "supper", state: "swapped", planVersion: 7, dietVersion: 4 };
+  const update = { workouts: [assignment], nutrition_days: [{ dayKey: "2026-12-01", mealEvidence: [meal] }] };
+  assert.equal((await call("sync/telemetry", update, "PATCH")).status, 200);
+  assert.deepEqual(writes.at(-1).workouts_json, update.workouts);
+  assert.deepEqual(writes.at(-1).nutrition_days_json, update.nutrition_days);
+  assert.equal((await call("sync/telemetry", { workouts: [{ ...assignment, coachPlanVersion: -1 }] })).status, 400);
+  assert.equal((await call("sync/telemetry", { nutrition_days: [{ mealEvidence: [{ ...meal, state: "guess" }] }] })).status, 400);
+  assert.equal(writes.length, 3);
 });
 
 test("profile retries keep their audit identity and an unconfirmed write has no receipt", async t => {
@@ -101,6 +111,22 @@ test("profile retries keep their audit identity and an unconfirmed write has no 
   confirmed = false;
   assert.equal((await call("profile/preferences", edit, "PATCH")).status, 409);
   assert.equal((await call("reports/defer", { mutation_id: randomUUID() })).status, 409);
+});
+
+test("a member clearing their goal does not revive the earlier nested coach value", async t => {
+  const client = { workos_user_id: owner, tier: "paid", target_weight_origin: "coach", target_weight_kg: 74,
+    plan_json: { title: "Programme", version: 4, target_weight_kg: 74, meals_text: "Lunch" } };
+  const call = fixture(t, (url, method, body) => {
+    if (!url.pathname.endsWith("/app_clients")) return [];
+    if (method === "PATCH") Object.assign(client, body);
+    return [client];
+  });
+  const response = await call("profile/preferences", { target_weight_kg: null, mutation_id: randomUUID() }, "PATCH");
+  assert.equal(response.status, 200);
+  assert.equal(response.data.targets.target_weight_kg, null);
+  assert.equal(response.data.plan.target_weight_kg, null);
+  assert.equal(client.plan_json.target_weight_kg, 74);
+  assert.equal(client.target_weight_origin, "member");
 });
 
 test("photo signing is stable, registration is replayable, and a receipt must match the stored photo", async t => {

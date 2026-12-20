@@ -7,7 +7,7 @@ import { type DiaryDestination, listenForDiaryDestination, memberFeatures, openM
 import bowlImage from "./nutrition/assets/meal-bowl.webp";
 import {
   approxWeightMass, buildWeeklyShoppingList, classifyMealLink, cleanIngredientName, flattenMealIngredients,
-  formatCompactWeight, formatScaledTotal, formatTime12h, macroCalorieShares, makeCoachMealDiaryEntry, matchesPlannedMeal, mealLogState, mondayOfWeek,
+  formatCompactWeight, formatScaledTotal, formatTime12h, macroCalorieShares, makeCoachMealDiaryEntry, matchesPlannedMeal, mealAttribution, mealLogState, mondayOfWeek,
   parseRecipeSteps, resolveCoachNutritionDay, visibleMealSlotsForDay,
   type CoachMealItem, type CoachMealLink, type CoachNutritionEnvelope, type CoachPlanMeal, type WeeklyShoppingItem,
 } from "./nutrition/coach-plan";
@@ -878,7 +878,7 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
       const entries = (current.days[day]?.entries ?? []).filter(entry =>
         !matchesPlannedMeal(entry, meal) && (undo || entry.plannedMeal !== `offplan:${meal.meal_id}`));
       if (!undo) {
-        const entry = makeCoachMealDiaryEntry(meal);
+        const entry = makeCoachMealDiaryEntry(meal, coachPlan);
         if (entries.some(saved => saved.id === entry.id)) entry.id = crypto.randomUUID();
         entries.push(entry);
       }
@@ -905,7 +905,7 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
     const replacing = coachDay?.meals.find(meal => `offplan:${meal.meal_id}` === offplanTag);
     if (offplanTag && (!replacing || !modalMeal)) return "Your plan changed. Reopen the meal before adding a swap.";
     const taggedEntry: DiaryEntry = offplanTag
-      ? { ...entry, plannedMeal: offplanTag.slice(0, 70) }
+      ? { ...entry, plannedMeal: offplanTag.slice(0, 70), ...mealAttribution(coachPlan) }
       : entry;
     const result = changeDiary((current) => {
       let base = current;

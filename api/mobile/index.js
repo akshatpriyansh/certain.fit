@@ -309,9 +309,8 @@ async function buildOnboardingState(sb, clientRow, mutationID) {
     planObj.diet_days?.length || planObj.meals_text || planObj.movement_text || planObj.notes_text
   ) ? planObj : null;
   const macroTargetsObj = planObj?.macro_targets || null;
-  const targetWeightKg =
-    toFiniteNumberOrNull(clientRow.target_weight_kg) ??
-    toFiniteNumberOrNull(planObj?.target_weight_kg);
+  const targetWeightKg = toFiniteNumberOrNull(clientRow.target_weight_kg) ??
+    (clientRow.target_weight_origin ? null : toFiniteNumberOrNull(planObj?.target_weight_kg));
   const startWeightKg = toFiniteNumberOrNull(clientRow.start_weight_kg);
   const pattern = DIETARY_PATTERNS.has(clientRow.dietary_preference) ? clientRow.dietary_preference : null;
   const restrictions = [pattern ? null : clientRow.dietary_preference, clientRow.food_restrictions].filter(Boolean);
@@ -335,6 +334,7 @@ async function buildOnboardingState(sb, clientRow, mutationID) {
       fat_pct: macroTargetsObj?.fat_pct ?? null,
       steps: clientRow.step_target ?? 7500,
       target_weight_kg: targetWeightKg,
+      target_weight_origin: clientRow.target_weight_origin ?? (targetWeightKg == null ? null : "legacy"),
       start_weight_kg: startWeightKg,
     },
     profile: {
@@ -404,7 +404,8 @@ async function buildOnboardingState(sb, clientRow, mutationID) {
     }),
     progress_photos: progressPhotos,
     deleted_photo_paths: [...deletedPhotoPaths],
-    plan: coachPlanOnly,
+    plan: coachPlanOnly && clientRow.target_weight_origin
+      ? { ...coachPlanOnly, target_weight_kg: targetWeightKg } : coachPlanOnly,
     nutrition_plan: planObj?.nutrition_plan || null,
   };
 }
@@ -723,6 +724,7 @@ export default async function handler(req, res) {
         const tw = Number(body.target_weight_kg);
         if (Number.isFinite(tw) && tw >= 20 && tw <= 400) {
           patch.target_weight_kg = Math.round(tw * 10) / 10;
+          if (Object.hasOwn(existingRow, "target_weight_origin")) patch.target_weight_origin = "member";
         }
       }
       if (body.height_ft !== undefined && body.height_in !== undefined) {
@@ -765,7 +767,7 @@ export default async function handler(req, res) {
     // 3. POST /api/mobile/onboarding/baseline
     if (route === "onboarding/baseline" && req.method === "POST") {
       const body = parseJsonBody(req);
-      await ensureClientRow(sb, identity);
+      const existingRow = await ensureClientRow(sb, identity);
       const patch = {
         baseline_completed: true,
         updated_at: new Date().toISOString(),
@@ -808,6 +810,9 @@ export default async function handler(req, res) {
         }
       }
 
+      if (Object.hasOwn(patch, "target_weight_kg") && Object.hasOwn(existingRow, "target_weight_origin")) {
+        patch.target_weight_origin = "member";
+      }
       const updated = await sbRest(
         sb,
         `app_clients?workos_user_id=eq.${encodeURIComponent(identity.workosUserId)}`,
@@ -1300,6 +1305,18 @@ export default async function handler(req, res) {
         }
         payload[`${field}_json`] = body[field];
       }
+      if (payload.workouts_json?.some(w =>
+        (w.routineTemplateId != null && !UUID_V4_RE.test(w.routineTemplateId)) ||
+        (w.coachPlanVersion != null && (!Number.isSafeInteger(w.coachPlanVersion) || w.coachPlanVersion < 1)))) {
+        return res.status(400).json({ error: "Invalid workout assignment." });
+      }
+      if (payload.nutrition_days_json?.some(day => day.mealEvidence !== undefined &&
+          (!Array.isArray(day.mealEvidence) || day.mealEvidence.length > 150 || day.mealEvidence.some(meal =>
+            !meal || typeof meal.mealID !== "string" || !meal.mealID || meal.mealID.length > 120 ||
+            !["logged", "swapped"].includes(meal.state) ||
+            [meal.planVersion, meal.dietVersion].some(v => v != null && (!Number.isSafeInteger(v) || v < 1)))))) {
+        return res.status(400).json({ error: "Invalid meal evidence." });
+      }
       if (Object.hasOwn(body, "backup_snapshot")) {
         let backup;
         if (typeof body.backup_snapshot === "string" && Buffer.byteLength(body.backup_snapshot) <= 2_000_000) {
@@ -1322,7 +1339,7 @@ export default async function handler(req, res) {
         body: payload,
       });
 
-      return res.status(200).json({ synced: true, partial_updates: true,
+      return res.status(200).json({ synced: true, partial_updates: true, activity_version: 2,
         backup_saved: Object.hasOwn(payload, "backup_snapshot"), updated_at: payload.updated_at });
     }
 
@@ -1353,6 +1370,7 @@ export default async function handler(req, res) {
 
       if (Object.prototype.hasOwnProperty.call(body, "target_weight_kg")) {
         before.target_weight_kg = existingRow?.target_weight_kg ?? null;
+        if (Object.hasOwn(existingRow, "target_weight_origin")) patch.target_weight_origin = "member";
         if (body.target_weight_kg === null || body.target_weight_kg === "") {
           patch.target_weight_kg = null;
           after.target_weight_kg = null;

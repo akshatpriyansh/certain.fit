@@ -483,4 +483,11 @@ test("coach nutrition_plan filters Diary slots strictly to prescribed meals, map
   assert.deepEqual(day.swappedMealIDs, [second.meal_id]);
   assert.equal(day.offplanMeals, 1);
   assert.equal(summarizeDiaryDay(day.dayKey, [], resolved).calories, 0);
+  const saved = makeCoachMealDiaryEntry(original, { version: 9, dietVersion: 4 });
+  const later = summarizeDiaryDay(day.dayKey, [saved, ...swaps.map(row => ({ ...row, coachPlanVersion: 8 }))], null);
+  assert.deepEqual(later.mealEvidence, [
+    { mealID: original.meal_id, state: "logged", planVersion: 9, dietVersion: 4 },
+    { mealID: second.meal_id, state: "swapped", planVersion: 8, dietVersion: undefined },
+  ]);
+  assert.deepEqual(summarizeDiaryDay(day.dayKey, [], resolved).mealEvidence, []);
 });
