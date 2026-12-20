@@ -77,7 +77,7 @@ export const catalogItemSchema = foodSchema.pick({ id: true, name: true, categor
 const ingredientSchema = z.object({ food: foodSchema, amount });
 export type Ingredient = z.infer<typeof ingredientSchema>;
 
-const recipeSchema = z.object({
+export const recipeSchema = z.object({
   id, name, servings: z.number().int().min(1).max(50),
   ingredients: z.array(ingredientSchema).min(1).max(40),
   videoId: videoId.optional(),
@@ -127,6 +127,16 @@ export const diarySchema = z.object({
   version: z.literal(1),
   days: z.record(dateKey, daySchema),
   recipes: z.array(recipeSchema).max(120),
+  personalFoods: z.array(foodSchema).optional(),
+  foodLibrary: z.object({
+    savedRecipesQueued: z.literal(true).optional(),
+    cursor: z.number().int().safe().nonnegative(),
+    refreshedAt: z.number().int().safe().nonnegative(),
+    lastStamp: z.number().int().safe().nonnegative(),
+    pending: z.array(z.object({
+      kind: z.enum(["food", "recipe"]), id, stamp: z.number().int().safe().positive(),
+    })),
+  }).optional(),
   plan: z.record(dateKey, planDaySchema),
   coachWeekStart: dateKey.optional(),
   targets: z.object({

@@ -269,6 +269,18 @@ html[data-certain-ios-wallpaper-panels] .ca-app-native .nt-summary {
 .nt-recipe-choice { display: flex; align-items: center; gap: 5px; }
 .nt-recipe-choice button:first-child { flex: 1; min-width: 0; }
 .nt-recipe-choice button:last-child { flex: none; }
+.nt-recipe-label { display: flex; flex: 1; align-items: center; gap: 10px; }
+.nt-recipe-label > span { min-width: 0; flex: 1; }
+.nt-recipe-label [data-plate] {
+  flex: 0 0 44px;
+  aspect-ratio: 1;
+  background: url("./assets/recipe-plates.webp") no-repeat 0 center / 400% 100%;
+}
+.nt-recipe-label [data-plate="eggs"] { background-position-x: 33.333%; }
+.nt-recipe-label [data-plate="curry"] { background-position-x: 66.667%; }
+.nt-recipe-label [data-plate="curd"] { background-position-x: 100%; }
+.nt-recipe-label [data-plate="bowl"] { background: url("./assets/meal-bowl.webp") center / contain no-repeat; }
+.nt-recipe-label [data-plate="dish"] { display: grid; place-items: center; border-radius: 50%; background: var(--certain-ios-raised, #292929); }
 .nt-form-heading { overflow-wrap: anywhere; font-size: 1.15rem; font-weight: 800; }
 .nt-portion-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 11px; padding: 9px; border-radius: 9px; background: var(--certain-ios-raised, #242424); color: var(--nt-muted); font-size: 0.76rem; }
 .nt-portion-summary strong { color: var(--nt-text); font-size: 0.94rem; }

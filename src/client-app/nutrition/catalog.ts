@@ -13,7 +13,8 @@ function makeIndex(foods: Food[]) {
     const primary = `${name} ${normalize(food.catalog?.preparation ?? "")}`.trim().split(" ");
     return { food, name, aliases, primary, other: aliases.flatMap(alias => alias.split(" ")) };
   });
-  rows.sort((a, b) => a.food.name.length - b.food.name.length || a.name.localeCompare(b.name));
+  rows.sort((a, b) => Number(!!a.food.catalog) - Number(!!b.food.catalog) ||
+    a.food.name.length - b.food.name.length || a.name.localeCompare(b.name));
   return rows;
 }
 

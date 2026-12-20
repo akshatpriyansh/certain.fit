@@ -1,6 +1,7 @@
 type NativeMessageBridge = { postMessage: (message: unknown) => void };
+type FoodLibraryBridge = { postMessage: (batch: string) => Promise<string> };
 type NativeWindow = Window & {
-  webkit?: { messageHandlers?: { certainDiary?: NativeMessageBridge } };
+  webkit?: { messageHandlers?: { certainDiary?: NativeMessageBridge; certainFoodLibrary?: FoodLibraryBridge } };
   __certainMemberFeatures?: { mealFeedback: boolean; managedTargets: boolean; mealSheet?: boolean };
   __certainCoachNutritionPlan?: unknown;
   __certainPendingDiaryDestination?: DiaryDestination;
@@ -9,6 +10,11 @@ type NativeWindow = Window & {
 function getBridge(): NativeMessageBridge | undefined {
   if (typeof window === "undefined") return undefined;
   return (window as NativeWindow).webkit?.messageHandlers?.certainDiary;
+}
+
+export function foodLibraryBridge(): FoodLibraryBridge | undefined {
+  if (typeof window === "undefined" || !getBridge()) return undefined;
+  return (window as NativeWindow).webkit?.messageHandlers?.certainFoodLibrary;
 }
 
 export const isEmbeddedClient =

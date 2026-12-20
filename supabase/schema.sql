@@ -779,3 +779,63 @@ REVOKE ALL ON FUNCTION public.coach_deltas(JSONB) FROM PUBLIC, anon, authenticat
 GRANT EXECUTE ON FUNCTION public.coach_deltas(JSONB) TO service_role;
 NOTIFY pgrst, 'reload schema';
 COMMIT;
+
+-- 13. Private food library. Install as a separate transaction after app_clients.
+BEGIN;
+CREATE TABLE IF NOT EXISTS public.app_food_library (
+  workos_user_id TEXT NOT NULL REFERENCES public.app_clients(workos_user_id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('food', 'recipe')),
+  item_id TEXT NOT NULL CHECK (length(item_id) BETWEEN 1 AND 70),
+  stamp BIGINT NOT NULL CHECK (stamp > 0),
+  payload JSONB NOT NULL CHECK (
+    jsonb_typeof(payload) = 'object' AND payload ? 'id' AND payload->>'id' = item_id
+  ),
+  revision BIGSERIAL NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (workos_user_id, kind, item_id)
+);
+CREATE INDEX IF NOT EXISTS ix_food_library_changes ON public.app_food_library(workos_user_id, revision);
+ALTER TABLE public.app_food_library ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.app_food_library FROM PUBLIC, anon, authenticated;
+GRANT SELECT, INSERT, UPDATE ON public.app_food_library TO service_role;
+GRANT USAGE ON SEQUENCE public.app_food_library_revision_seq TO service_role;
+
+CREATE OR REPLACE FUNCTION public.sync_food_library(owner_id TEXT, changes JSONB, after_revision BIGINT)
+RETURNS JSONB LANGUAGE plpgsql SECURITY INVOKER SET search_path=public AS $$
+DECLARE result JSONB;
+BEGIN
+  IF jsonb_typeof(changes) IS DISTINCT FROM 'array' OR jsonb_array_length(changes) > 8
+     OR after_revision IS NULL OR after_revision < 0 THEN RAISE EXCEPTION 'Invalid library batch'; END IF;
+  -- Allocate revisions in commit order for this member, including simultaneous WebKit saves.
+  PERFORM 1 FROM public.app_clients WHERE workos_user_id=owner_id FOR NO KEY UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Unknown member'; END IF;
+
+  INSERT INTO public.app_food_library AS f (workos_user_id,kind,item_id,stamp,payload)
+    SELECT owner_id,c.kind,c.value->>'id',c.stamp,c.value
+    FROM jsonb_to_recordset(changes) c(kind TEXT,stamp BIGINT,value JSONB)
+  ON CONFLICT (workos_user_id,kind,item_id) DO UPDATE SET
+    stamp=excluded.stamp, payload=excluded.payload, revision=excluded.revision, updated_at=now()
+    WHERE excluded.stamp > f.stamp;
+
+  -- Return each write's winner even on retry or conflict. Only the sequential page advances the cursor.
+  WITH page AS (
+    SELECT revision FROM public.app_food_library WHERE workos_user_id=owner_id
+      AND revision>after_revision ORDER BY revision LIMIT 8
+  ), winners AS (
+    SELECT f.revision FROM jsonb_to_recordset(changes) c(kind TEXT,value JSONB)
+      JOIN public.app_food_library f ON f.workos_user_id=owner_id AND f.kind=c.kind AND f.item_id=c.value->>'id'
+  )
+  SELECT jsonb_build_object(
+    'items',coalesce(jsonb_agg(jsonb_build_object('kind',f.kind,'stamp',f.stamp,'value',f.payload)
+      ORDER BY f.revision), '[]'::jsonb),
+    'cursor',coalesce((SELECT max(revision) FROM page),after_revision),
+    'more',(SELECT count(*) FROM page)=8
+  ) INTO result FROM public.app_food_library f
+    WHERE f.workos_user_id=owner_id AND f.revision IN (SELECT revision FROM page UNION SELECT revision FROM winners);
+  RETURN result;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.sync_food_library(TEXT,JSONB,BIGINT) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.sync_food_library(TEXT,JSONB,BIGINT) TO service_role;
+NOTIFY pgrst, 'reload schema';
+COMMIT;

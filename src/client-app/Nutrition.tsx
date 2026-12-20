@@ -1,9 +1,10 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { ArrowDownRight, ArrowRight, ArrowUpRight, Barcode, BookOpen, CalendarDays, Check, ChefHat, ChevronLeft, ChevronRight, Clock, Coffee, Copy, ExternalLink, Flame, Leaf, Play, Plus, Share2, ShoppingBag, SlidersHorizontal, Soup, Sun, Utensils } from "lucide-react";
 import { useLocation, useSearchParams } from "react-router-dom";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { loadCatalog, watchCatalog } from "./nutrition/catalog-cache";
-import { type DiaryDestination, listenForDiaryDestination, memberFeatures, openMealFeedback, publishNativeEvent, publishNativeTargets } from "./app-host";
+import { rememberFood, savePersonalRecipe } from "./nutrition/food-library";
+import { type DiaryDestination, foodLibraryBridge, listenForDiaryDestination, memberFeatures, openMealFeedback, publishNativeEvent, publishNativeTargets } from "./app-host";
 import bowlImage from "./nutrition/assets/meal-bowl.webp";
 import {
   approxWeightMass, buildWeeklyShoppingList, classifyMealLink, cleanIngredientName, flattenMealIngredients,
@@ -20,7 +21,7 @@ import {
   type Diary, type DiaryEntry, type Food, type MealSlot, type Nutrient, type Nutrients, type Recipe,
 } from "./nutrition/model";
 import { dailyValuesUrl, lowThreshold, minimumCompleteDays, nutrientTrends, trendWindow } from "./nutrition/trends";
-import type { ChangeDiary } from "./nutrition/use-diary";
+import { useFoodLibrarySync, type ChangeDiary } from "./nutrition/use-diary";
 
 type Props = { diary: Diary; changeDiary: ChangeDiary; coachPlan?: CoachNutritionEnvelope | null; onCloseMealSheet: () => void };
 type Panel = "Diary" | "Shopping" | "Nutrients";
@@ -87,7 +88,7 @@ function PlannedMealButton({ meal, entries, onOpen, onLog }: {
   );
 }
 
-function useCatalog() {
+function useCatalog(personalFoods: Food[] | undefined) {
   const [foods, setFoods] = useState<Food[]>([]);
   const [pending, setPending] = useState(true);
   const [error, setError] = useState("");
@@ -104,7 +105,8 @@ function useCatalog() {
     });
     return () => { active = false; stop(); };
   }, [attempt]);
-  return { foods, loading: pending, error, retry: () => { setError(""); setPending(true); setAttempt((n) => n + 1); } };
+  const searchable = useMemo(() => personalFoods?.length ? [...personalFoods, ...foods] : foods, [personalFoods, foods]);
+  return { foods: searchable, loading: pending, error, retry: () => { setError(""); setPending(true); setAttempt((n) => n + 1); } };
 }
 
 function readingLabel(rows: Nutrients[], key: Nutrient) {
@@ -781,7 +783,8 @@ function WeeklyShoppingPanel({
 }
 
 export default function Nutrition({ diary, changeDiary, coachPlan = null, onCloseMealSheet }: Props) {
-  const catalog = useCatalog();
+  const catalog = useCatalog(diary.personalFoods);
+  const library = useFoodLibrarySync(changeDiary);
   const [params, setParams] = useSearchParams();
   const location = useLocation();
   const [view, setView] = useState<Panel>("Diary");
@@ -901,7 +904,7 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
     setStatus("");
   }
 
-  function addEntry(entry: DiaryEntry, offplanTag?: string) {
+  function addEntry(entry: DiaryEntry, offplanTag?: string, food?: Food) {
     const replacing = coachDay?.meals.find(meal => `offplan:${meal.meal_id}` === offplanTag);
     if (offplanTag && (!replacing || !modalMeal)) return "Your plan changed. Reopen the meal before adding a swap.";
     const taggedEntry: DiaryEntry = offplanTag
@@ -923,7 +926,7 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
           },
         };
       }
-      return withEntry(base, day, taggedEntry);
+      return withEntry(food ? rememberFood(base, food) : base, day, taggedEntry);
     });
     if (!result) {
       setStatus(offplanTag ? `Logged swap (${taggedEntry.name}) for ${taggedEntry.slot.toLowerCase()}.` : `${taggedEntry.name} added to ${taggedEntry.slot.toLowerCase()}.`);
@@ -1005,11 +1008,10 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
       )}
 
       {picker && <FoodPicker catalog={catalog} recipes={diary.recipes} initialMode={picker.mode} initialSlot={picker.slot} availableSlots={picker.offplanTag ? [picker.slot] : [...mealSlots]}
-        close={() => setPicker(undefined)} addFood={(food, amount, slot) => addEntry(makeFoodEntry(food, amount, slot), picker.offplanTag)}
+        close={() => setPicker(undefined)} addFood={(food, amount, slot) => addEntry(makeFoodEntry(food, amount, slot), picker.offplanTag, food)}
         addRecipe={(recipe, servings, slot) => addEntry(makeRecipeEntry(recipe, servings, slot), picker.offplanTag)}
         saveRecipe={(recipe) => {
-          const err = changeDiary((current) => ({ ...current, recipes: current.recipes.some(({ id }) => id === recipe.id)
-            ? current.recipes.map((item) => item.id === recipe.id ? recipe : item) : [...current.recipes, recipe] }));
+          const err = changeDiary((current) => savePersonalRecipe(current, recipe));
           if (!err) publishNativeEvent("nutrition.recipe_saved", { name: recipe.name, servings: recipe.servings }, "recipe", recipe.id);
           return err;
         }} />}
@@ -1063,6 +1065,9 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
         </button>
       )}
       {(status || transferMessage) && <p className="nt-notice" role="status">{status || transferMessage}</p>}
+      {library.issue && <p className="nt-notice" role="status">{library.issue}{" "}
+        <button className="nt-text-button" type="button" onClick={library.retry}>Retry now</button>
+      </p>}
       {error && <p className="nt-error" role="alert">{error}</p>}
 
       {view === "Shopping" ? (
@@ -1144,7 +1149,8 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
             );
           })}
         </div>
-        <p className="nt-muted nt-local-note">Your diary is saved on this device.</p>
+        <p className="nt-muted nt-local-note">Your diary is saved on this device.
+          {foodLibraryBridge() && " Your custom foods and recipes sync privately with your account."}</p>
       </>}
 
       {mealDialogs}

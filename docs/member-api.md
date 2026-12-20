@@ -58,6 +58,7 @@ fictional `PUT /daily-checkin` body:
 | `GET /sync/telemetry` | None | `has_backup`; optional `backup_snapshot`, `nutrition_days`, `updated_at`. This is recovery data, not a complete history. |
 | `POST` or `PATCH /sync/telemetry` | `summary`, `workouts` (up to 40), `measurements` (120), `nutrition_days` (30), optional string `backup_snapshot` (2,000,000 UTF-8 bytes). At least one section. | Check `synced`, `partial_updates`, `activity_version`, `backup_saved`, `updated_at`. Acknowledge a pending backup only when it was actually saved. |
 | `POST /sync/habits` | `habits`, `entries`, integer `cursor` starting at 0. At most 300 registrations and edits combined. | `habits`, `entries`, `accepted`, `cursor`, `more`. Apply winning edits, persist the returned cursor and repeat while `more`. |
+| `POST /sync/food-library` | `cursor` starting at 0 and `changes` (0–8 saved foods or recipes). Both tiers. | `items`, `cursor`, `more`. A successful write returns the stored item, not just a count. |
 | `GET /events` | `limit` defaults to 50; maximum 200 | Recent account events, sorted by occurrence time. |
 | `POST /events` | One event or `events` array, up to 100 per request. Use stable `event_uuid`, `event_name`, `client_ts` and minimal event-specific fields. | `saved`, `accepted`. Accepted inputs are not necessarily new rows. Never send audio, access tokens or journal text. |
 
@@ -99,6 +100,71 @@ Habit registrations contain `key`, `title`, `category`, `started_on` and
 `stamp`. Day values are `done` or `undone`; Monday review values are
 `worked`, `timing`, `simplify` or `clear`. Retain the original `starter:`,
 `personal:` or `coach:` identity. Never join by title.
+
+## Private food library
+
+This is a collection of reusable items, not a backup of the diary, an AI
+transcript, or a submission to the public catalogue. Store the original label
+per 100 **g or ml**, not the calories scaled to today's portion. For example:
+
+```json
+{
+  "cursor": 0,
+  "changes": [{
+    "kind": "food", "stamp": 1797670800123,
+    "value": {
+      "id": "66b15f3a-82d9-4382-ab13-4dfb59dd1095",
+      "name": "My curd", "source": "manual", "category": "Manual",
+      "aliases": [], "unit": "g", "portion": 100, "portionLabel": "100 g",
+      "nutrients": { "calories": 70 }
+    }
+  }]
+}
+```
+
+- Each change has `kind`, an edit `stamp` in Unix milliseconds and a `value`
+  matching the [server schema](../lib/food-library.js). `recipe` values have
+  `id`, `name`, `servings`, up to 40 `{food, amount}` ingredient snapshots and
+  an optional `videoId`. Preserve source metadata and missing nutrients. A
+  legacy `source: "manual"` snapshot with `catalog` is **not** a private label.
+  Only confirmed manual labels, scanned products and saved recipes enter the
+  queue. On the first signed-in sync, queue existing `diary.recipes` once.
+  Use stamp 1 for undated copies, never replacing pending or newer server
+  edits. Persist the marker and pending edits in the same local write.
+  Don't backfill historic scaled entries or upload imported programmes.
+- The app writes the item and pending stamp together to its account-specific
+  diary. The main-frame `certainFoodLibrary` reply handler accepts serialized
+  batches only on the Nutrition origin and path. Swift supplies the session,
+  verifies the active account before and after the request, and returns JSON.
+  Never send the token to the page or put the owner in the batch. Older hosts
+  and standalone browsers keep local functionality without calling this route.
+- Send `changes: []` to restore. Each item is keyed by authenticated member,
+  kind and immutable ID. A later stamp wins. Retry the **same** ID and stamp.
+  Responses include up to eight sequential changes plus any winners for
+  submitted IDs outside the page. Only the server's `cursor` moves the page.
+  Validate all winners, keep edits made in flight, and commit items and cursor
+  together. Continue while `more` or pending edits remain. Missing rows never
+  mean deletion. Removing a meal doesn't remove its reusable ingredients.
+
+### Food library rollout
+
+1. Follow the platform backup and isolated restore checklist. Before first
+   installation only, the library can be absent. Apply **only section 13**
+   of `supabase/schema.sql` from `BEGIN` through `COMMIT`. Verify the RLS
+   table, its owner foreign key with cascade, and service-only RPC. After
+   installation, require the table and `food_library_sequences` in backups.
+   Restore `app_clients` first, preserve the library IDs, stamps and revisions,
+   and advance `app_food_library_revision_seq` to at least the saved high
+   water mark and maximum restored revision. Do not reset live client cursors.
+2. Release the mobile route and hosted diary before the native build. No
+   new public catalogue, private bucket or coach CRM import is required.
+   The interactive HTML mock is intentionally not a cloud client.
+3. On isolated accounts, save a label offline and a recipe containing it.
+   Reopen, reconnect and verify the original label and recipe appear on a
+   clean device for the same member only. Exercise the Home sheet and parked
+   diary together, replay the same request, edit during a delayed response,
+   and confirm other accounts and historical portions are unchanged. Verify
+   account deletion cascades in the isolated database, never on a real member.
 
 ## Coaching and private media
 

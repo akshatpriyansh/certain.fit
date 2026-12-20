@@ -8,6 +8,16 @@ export function mealCardTheme(accent: string) {
   return appearances[accent.trim().toUpperCase()] ?? "ember";
 }
 
+export function recipePlate(name: string, ingredients: string[]) {
+  const description = [name, ...ingredients].join(" ");
+  if (/\b(oats?|oatmeal|porridge|muesli|banana)\b/i.test(description)) return "oats";
+  if (/\b(rice|pulao|khichdi|biryani)\b/i.test(description)) return "bowl";
+  if (/\b(eggs?|omelette|omelet|anda)\b/i.test(description)) return "eggs";
+  if (/\b(curry|chicken|mutton|goat|lamb|paneer|dal|masala)\b/i.test(description)) return "curry";
+  if (/\b(dahi|curd|yogh?urt)\b/i.test(description)) return "curd";
+  return "dish";
+}
+
 export function mealCardLook(localDay: string, theme: string) {
   const day = Date.parse(localDay) / 86_400_000;
   const cycle = Math.floor(day / 6);

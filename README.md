@@ -302,7 +302,9 @@ the person can do more.
    searches raw, dry and plain as-sold ingredients, not prepared dishes.
    Check the source and enter the edible weight in grams, excluding bones.
    Generic alternatives are not matches for a named brand or cut. Use
-   **Manual** for missing products. Results compare 100 g, not a serving.
+   **Manual** for missing products. Results compare 100 g or the label's
+   100 ml basis, not a serving. Confirmed personal labels appear in subsequent
+   searches on this device, ahead of equally ranked catalogue items.
 2. **Recipes → New recipe** saves ingredients and yield. Paste a YouTube video
    URL for a thumbnail link; the video is a reference, not a source of
    nutritional values. **Add ingredient** opens a separate search step
@@ -323,9 +325,14 @@ the person can do more.
    choose **Import week** and confirm. Only the selected week is replaced;
    the file includes its meals and notes but not what the coach logged or ate.
 
-Logs, saved recipes, plan and calorie/protein targets are stored in the site's
-local storage for each browser or app installation. They don't sync between
-accounts or devices. The web preview's habit checks, progress photos and example
+The diary remains local. In the signed-in iOS app, the
+[private food library](docs/member-api.md#private-food-library) also syncs
+newly saved labels, scanned products and recipes to the same member's account.
+Existing saved recipes sync on first use of a compatible app version.
+The browser preview and older iOS builds without the
+library bridge remain local-only. Recipe illustrations are chosen locally
+from the dish and ingredients, without uploading images or generating them
+on every view. The web preview's habit checks, progress photos and example
 measurement chart are separate. The static Home step target is not a pedometer.
 
 **Food catalogue delivery.** Nutrition and the embedded Home meal sheet use

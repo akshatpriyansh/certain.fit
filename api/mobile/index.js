@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { coachingRequest, day, readCoachingVoice } from "../../lib/coaching.js";
 import { voiceStorage } from "../../lib/coaching-voice.js";
 import { confirmsHabitBatch, habitBatch } from "../../lib/habits.js";
+import { confirmsFoodLibrary, foodLibraryBatch } from "../../lib/food-library.js";
 
 const MAX_REPORT_BYTES = 25 * 1024 * 1024;
 const ALLOWED_MIME_TYPES = new Set(["application/pdf", "image/png", "image/jpeg"]);
@@ -534,6 +535,19 @@ export default async function handler(req, res) {
 
   try {
     const identity = await verifyWorkOSAccessToken(req);
+
+    if (route === "sync/food-library") {
+      if (req.method !== "POST") return res.status(405).json({ error: "Use POST." });
+      const batch = foodLibraryBatch(parseJsonBody(req));
+      await ensureClientRow(sb, identity, "workos_user_id");
+      const result = await sbRest(sb, "rpc/sync_food_library", {
+        method: "POST", body: { owner_id: identity.workosUserId, ...batch },
+      });
+      if (!confirmsFoodLibrary(batch, result)) {
+        return res.status(502).json({ error: "Could not confirm food library sync." });
+      }
+      return res.status(200).json(result);
+    }
 
     if (route === "sync/habits") {
       if (req.method !== "POST") return res.status(405).json({ error: "Use POST." });

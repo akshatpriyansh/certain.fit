@@ -90,6 +90,11 @@ for earlier builds and negotiate partial telemetry PATCHes with `partial_updates
 Keep stable photo paths and removal receipts available to offline devices.
 This change uses the existing section 11 database and private buckets.
 
+**Private foods and recipes:** Follow the [section 13 checklist](../../../docs/member-api.md#food-library-rollout).
+After backup and isolated restore, install only that transaction, then the
+hosted API and diary, then native. Require `app_food_library` and its revision
+sequence in post-migration backups. No public catalogue publication is involved.
+
 **Habit consistency:** Follow the habit checklist in `certain.fit/docs/software-gaps-audit.md`.
 Both habit tables may be absent only before the first section 11 migration. Stop on
 partial coverage. Restore `app_habits` after `app_clients`, then `app_habit_days`

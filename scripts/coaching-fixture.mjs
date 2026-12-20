@@ -1,6 +1,7 @@
 // Loopback-only XCUITest fixture. Uses the real member request handler and no external services.
 import { createServer } from "node:http";
 import { coachingRequest, readCoachingVoice } from "../lib/coaching.js";
+import { foodLibraryBatch } from "../lib/food-library.js";
 import { habitBatch } from "../lib/habits.js";
 
 const owner = "user_uitest";
@@ -40,6 +41,22 @@ let week;
 const checkins = [72.4, 72.6, 72.7, 72.5, 72.9, 73.0, 72.8, 73.1, 73.3, 73.1]
   .map((weight_kg, i) => ({ checkin_date: localDate(-i-1), weight_kg, weight_unit: "kg" }));
 const habitCatalog = new Map();
+const library = new Map();
+let libraryRevision = 0;
+function fixtureLibrary(body) {
+  const { changes, after_revision } = foodLibraryBatch(body);
+  const keys = new Set();
+  for (const item of changes) {
+    const key = `${item.kind}:${item.value.id}`;
+    keys.add(key);
+    if ((library.get(key)?.item.stamp ?? 0) < item.stamp) library.set(key, { item, revision: ++libraryRevision });
+  }
+  const page = [...library.entries()].filter(([, value]) => value.revision > after_revision)
+    .sort((a, b) => a[1].revision - b[1].revision).slice(0, 8);
+  for (const [key] of page) keys.add(key);
+  return { items: [...keys].map(key => library.get(key).item),
+    cursor: page.at(-1)?.[1].revision ?? after_revision, more: page.length === 8 };
+}
 const activity = new Map();
 let cursor = 0;
 function fixtureHabits(body) {
@@ -112,7 +129,7 @@ const server = createServer(async (req, res) => {
     return respond(200, { saved: true, accepted: events.length });
   }
   const url = new URL(req.url, "http://127.0.0.1");
-  if (!["/api/mobile/coaching","/api/mobile/coaching/voice","/api/mobile/sync/habits"].includes(url.pathname)) return respond(404, { error: "Unknown fixture route." });
+  if (!["/api/mobile/coaching","/api/mobile/coaching/voice","/api/mobile/sync/habits","/api/mobile/sync/food-library"].includes(url.pathname)) return respond(404, { error: "Unknown fixture route." });
   const rest = async (path, options = {}) => {
     const now = new Date().toISOString();
     if (path.startsWith("app_weekly_checkins")) {
@@ -148,6 +165,7 @@ const server = createServer(async (req, res) => {
     }
     let data = "";
     for await (const chunk of req) data += chunk;
+    if (url.pathname === "/api/mobile/sync/food-library") return respond(200, fixtureLibrary(JSON.parse(data)));
     if (url.pathname === "/api/mobile/sync/habits") return respond(200, fixtureHabits(JSON.parse(data)));
     respond(200, await coachingRequest(rest, owner, req.method, JSON.parse(data || "{}"), voiceStorage));
   } catch (error) {

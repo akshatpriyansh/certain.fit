@@ -23,7 +23,8 @@ function load(name) {
 const { foodSchema, scaled, sumNutrients, nutrientReading, recipeNutrients, daysFrom, isDayKey,
   youtubeVideoId, programmeWeekSchema, withEntry, withImportedProgramme, diarySchema, emptyDiary, workoutLinks } = load("model");
 const { nutrientTrends } = load("trends");
-const { mealCardLook, mealCardTheme } = load("meal-card");
+const { mealCardLook, mealCardTheme, recipePlate } = load("meal-card");
+const { rememberFood, savePersonalRecipe, queueSavedRecipes, libraryBatch, mergeLibrary } = load("food-library");
 const { findFoods, findIngredients, validBarcode, canonicalBarcode, productFood } = load("catalog");
 const catalog = JSON.parse(readFileSync(join(root, "public/foods/indian-foods.json"), "utf8")).map((item) => foodSchema.parse(item));
 
@@ -128,6 +129,85 @@ test("recipe nutrition respects yield and serving count without inventing unknow
 const manifest = JSON.parse(readFileSync(join(root, "public/foods/catalog.json"), "utf8"));
 const payload = readFileSync(join(root, `public/foods/india-${manifest.sha256}.json`));
 const { decodeCatalog } = load("catalog-cache");
+
+test("an upgrade queues existing saved recipes once, preserves pending edits and yields to newer cloud copies", () => {
+  const recipes = Array.from({ length: 10 }, (_, n) => ({ id: `recipe-${n}`, name: `Lunch ${n}`,
+    servings: 1, ingredients: [{ food: catalog[0], amount: 100 + n }] }));
+  const edited = savePersonalRecipe({ ...emptyDiary, recipes }, { ...recipes[0], name: "Local edit" });
+  const queued = diarySchema.parse(queueSavedRecipes(edited));
+  const first = libraryBatch(queued);
+  assert.equal(first.changes.length, 8);
+  assert.deepEqual(first.changes[0], libraryBatch(edited).changes[0]);
+  assert.ok(first.changes.slice(1).every(c => c.kind === "recipe" && c.stamp === 1));
+  const winners = first.changes.map(c => c.value.id === "recipe-3"
+    ? { ...c, stamp: 2, value: { ...c.value, name: "Updated elsewhere" } } : c);
+  const restored = diarySchema.parse(mergeLibrary(queued, first, { items: winners, cursor: 8, more: true }));
+  assert.equal(restored.recipes.find(r => r.id === "recipe-3").name, "Updated elsewhere");
+  const second = libraryBatch(queueSavedRecipes(restored));
+  assert.equal(second.changes.length, 2);
+  const done = mergeLibrary(restored, second, { items: second.changes, cursor: 10, more: false });
+  assert.deepEqual(libraryBatch(queueSavedRecipes(done)), { changes: [], cursor: 10 });
+  assert.equal(done.recipes.length, 10);
+});
+
+test("a saved personal recipe restores its labels, not public ingredient copies or another day's entries", async () => {
+  const foods = await decodeCatalog(manifest, payload);
+  const rice = findFoods(foods, "rice")[0];
+  const milk = foodSchema.parse({ id: "my-milk", name: "My milk", category: "Manual", source: "manual",
+    unit: "ml", portion: 100, portionLabel: "100 ml", aliases: [], nutrients: { calories: 60 } });
+  const recipe = { id: "meal", name: "My breakfast", servings: 1, ingredients: [
+    { food: { ...rice, source: "manual", aliases: [] }, amount: 50 }, { food: milk, amount: 125 },
+  ] };
+  const saved = diarySchema.parse(savePersonalRecipe(emptyDiary, recipe));
+  const sent = libraryBatch(saved);
+  assert.deepEqual(sent.changes.map(x => x.value.id), [milk.id, recipe.id]);
+  const reload = diarySchema.parse(JSON.parse(JSON.stringify(saved)));
+  assert.deepEqual(libraryBatch(reload), sent);
+  const receipt = { cursor: 2, more: false, items: sent.changes };
+  const restored = mergeLibrary(emptyDiary, libraryBatch(emptyDiary), receipt);
+  assert.deepEqual(restored.personalFoods, [milk]);
+  assert.equal(restored.recipes[0].ingredients[0].food.catalog.revision, manifest.sha256);
+  assert.equal(recipeNutrients(restored.recipes[0]).protein, undefined);
+  assert.deepEqual(restored.days, {});
+  assert.equal(rememberFood(restored, milk), restored);
+  assert.equal(rememberFood(restored, rice), restored);
+  assert.deepEqual(libraryBatch(restored), { cursor: 2, changes: [] });
+  assert.equal(recipePlate(restored.recipes[0].name, restored.recipes[0].ingredients.map(i => i.food.name)), "bowl");
+  assert.equal(recipePlate("Sunday lunch", ["Licious Mutton Curry Cut", "Curd"]), "curry");
+});
+
+test("an incomplete library receipt cannot clear a save, and a late reply cannot overwrite a newer recipe", () => {
+  const meal = { id: "meal", name: "Before", servings: 1, ingredients: [{ food: catalog[0], amount: 100 }] };
+  const first = savePersonalRecipe(emptyDiary, meal);
+  const sent = libraryBatch(first);
+  const next = savePersonalRecipe(first, { ...meal, name: "After" });
+  assert.throws(() => mergeLibrary(next, sent, { items: [], cursor: 1, more: false }), /Incomplete/);
+  assert.throws(() => mergeLibrary(next, sent, { items: sent.changes, cursor: 0, more: true }), /Incomplete/);
+  const late = { items: sent.changes, cursor: 1, more: false };
+  const merged = mergeLibrary(next, sent, late);
+  assert.equal(merged.recipes[0].name, "After");
+  const retry = libraryBatch(merged);
+  assert.equal(retry.changes.length, 1);
+  assert.ok(retry.changes[0].stamp > sent.changes[0].stamp);
+  const confirmed = mergeLibrary(merged, retry, { items: retry.changes, cursor: 2, more: false });
+  assert.equal(mergeLibrary(confirmed, sent, late), confirmed);
+  assert.deepEqual(libraryBatch(confirmed).changes, []);
+  const ahead = Date.now() + 60_000;
+  const restored = mergeLibrary(confirmed, libraryBatch(confirmed), {
+    items: [{ ...retry.changes[0], stamp: ahead }], cursor: 3, more: false,
+  });
+  assert.ok(libraryBatch(savePersonalRecipe(restored, meal)).changes[0].stamp > ahead);
+});
+
+test("confirmed barcode products outrank equal public results without uploading a scaled portion", async () => {
+  const foods = await decodeCatalog(manifest, payload);
+  const product = productFood("3017620422003", { product: { product_name: "Mustard oil",
+    nutriments: { "energy-kcal_100g": 885 } } });
+  const saved = rememberFood(emptyDiary, product);
+  assert.equal(findIngredients([...foods, ...saved.personalFoods], "Mustard oil").matches[0].id, product.id);
+  assert.equal(libraryBatch(saved).changes[0].value.nutrients.calories, 885);
+  assert.equal(rememberFood(saved, product), saved);
+});
 
 test("the active release ranks individual ingredients without offering cooked dishes or blends", async () => {
   const foods = await decodeCatalog(manifest, payload);

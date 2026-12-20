@@ -3,6 +3,7 @@ import { Barcode, BookOpen, ChefHat, ChevronLeft, ChevronRight, Plus, Search, Ut
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import BarcodeLookup from "./BarcodeLookup";
 import { findIngredients } from "./catalog";
+import { recipePlate } from "./meal-card";
 import {
   catalogLabels, macros, mealSlots, nutrientInfo, number, recipeNutrients, scaled, youtubeVideoId,
   type Food, type Ingredient, type MealSlot, type Nutrient, type Nutrients, type Recipe,
@@ -14,6 +15,11 @@ export type Catalog = {
   error: string;
   retry: () => void;
 };
+
+function RecipeIcon({ recipe }: { recipe: Recipe }) {
+  const plate = recipePlate(recipe.name, recipe.ingredients.map(({ food }) => food.name));
+  return <i aria-hidden="true" data-plate={plate}>{plate === "dish" && <ChefHat size={24} />}</i>;
+}
 
 export function RecipeVideo({ videoId }: { videoId: string }) {
   const [unavailable, setUnavailable] = useState(false);
@@ -136,7 +142,8 @@ export function FoodSearch({ catalog, onPick, onManual }: {
             const needsLabel = onManual && info && (info.method !== "reference" || info.carbBasis !== "total" || info.excludeFromRecipes);
             return <li key={food.id}>
               <button type="button" className="nt-choice" onClick={() => needsLabel ? onManual(food.name) : onPick(food)}>
-                <span><strong>{food.name}</strong><small>Per 100 g{info && ` · ${info.preparation} · ${catalogLabels[info.method]}`}</small></span>
+                <span><strong>{food.name}</strong><small>Per 100 {food.unit}{info ? ` · ${info.preparation} · ${catalogLabels[info.method]}` :
+                  food.source === "barcode" ? " · My scanned product" : food.source === "manual" ? " · My food" : ""}</small></span>
                 <span className="nt-choice-end">{needsLabel ? "Enter label" : `${number(food.nutrients.calories, 0)} kcal`} <Plus size={16} aria-hidden="true" /></span>
               </button>
             </li>;
@@ -417,7 +424,10 @@ export function FoodPicker({ catalog, recipes, initialSlot, initialMode, availab
             <ul className="nt-choice-list" role="list">
               {recipes.map((item) => <li className="nt-recipe-choice" key={item.id}>
                 <button className="nt-choice" type="button" onClick={() => setRecipe(item)}>
-                  <span><strong>{item.name}</strong><small>{number(recipeNutrients(item).calories, 0)} kcal per serving</small></span>
+                  <span className="nt-recipe-label">
+                    <RecipeIcon recipe={item} />
+                    <span><strong>{item.name}</strong><small>{number(recipeNutrients(item).calories, 0)} kcal per serving</small></span>
+                  </span>
                   <ChevronRight size={16} aria-hidden="true" />
                 </button>
                 <button className="nt-text-button" type="button" aria-label={`Edit ${item.name}`} onClick={() => setEditing({ recipe: item })}>Edit</button>

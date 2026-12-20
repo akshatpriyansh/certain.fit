@@ -45,6 +45,36 @@ function fixture(t, database) {
 // Half a second of synthetic silence, mono AAC, 24 kHz.
 const clip = readFileSync(new URL("./fixtures/voice-silence.m4a", import.meta.url));
 
+test("a private label and its recipe sync under the signed-in account only with a complete receipt", async t => {
+  const label = { id: randomUUID(), source: "manual", name: "My curd", category: "Manual", aliases: [],
+    portion: 100, portionLabel: "100 g", unit: "g", nutrients: { calories: 70 } };
+  const changes = [
+    { kind: "food", stamp: 5, value: label },
+    { kind: "recipe", stamp: 6, value: { id: randomUUID(), name: "Lunch", servings: 1,
+      ingredients: [{ food: label, amount: 40 }] } },
+  ];
+  let result = { items: changes, more: false, cursor: 12 };
+  const call = fixture(t, (url, method, body) => {
+    if (url.pathname.endsWith("/app_clients")) return [{ workos_user_id: owner, tier: "free" }];
+    assert.equal(url.pathname, "/rest/v1/rpc/sync_food_library");
+    assert.equal(method, "POST");
+    assert.deepEqual(body, { owner_id: owner, after_revision: 0, changes });
+    return result;
+  });
+  const send = extra => call("sync/food-library", { cursor: 0, changes, ...extra });
+  assert.deepEqual(await send(), { status: 200, data: result });
+  for (const items of [changes.slice(1), [changes[0], { ...changes[1], stamp: 4 }]]) {
+    result = { ...result, items };
+    assert.equal((await send()).status, 502);
+  }
+  for (const bad of [{ owner_id: "user_Other" }, { changes: [changes[0], changes[0]] },
+    { changes: [{ ...changes[0], value: { ...label, transcript: "unsaved" } }] },
+    { changes: [{ ...changes[0], value: { ...label, nutrients: { calories: -1 } } }] },
+    { changes: [{ ...changes[1], value: { ...changes[1].value, ingredients: [] } }] }]) {
+    assert.equal((await send(bad)).status, 400);
+  }
+});
+
 test("partial activity writes preserve absent sections and only confirm a supplied workout backup", async t => {
   const writes = [];
   const call = fixture(t, (url, method, body, headers) => {
