@@ -685,28 +685,32 @@ export type FlattenedIngredient = {
   state: string | null;
   role: string | null;
   note: string | null;
+  nutrients: Partial<Nutrients>;
 };
 
-export function flattenMealIngredients(meal: CoachPlanMeal): FlattenedIngredient[] {
+export function flattenMealIngredients(...meals: CoachPlanMeal[]): FlattenedIngredient[] {
   const bucket = new Map<string, FlattenedIngredient>();
-  const addRaw = (
-    rawName: string,
-    amount: number,
-    unit: string,
-    state?: string | null,
-    role?: string | null,
-    note?: string | null,
-  ) => {
-    const cleaned = cleanIngredientName(rawName);
+  const addRaw = (item: Omit<CoachMealComponent, "display">) => {
+    const { amount, unit, state, role, note } = item;
+    const cleaned = cleanIngredientName(item.name);
     if (!cleaned) return;
     const normUnit = canonicalBucketUnit(amount, unit);
     const cleanState = state && state !== "as sold" && state !== "cooked" ? state.toLowerCase() : null;
     const mapKey = `${cleaned.toLowerCase()}::${normUnit.bucket}`;
     const existing = bucket.get(mapKey);
+    // The plan supplies portion totals, not per-100 values. Only sum complete readings.
+    const nutrients: Partial<Nutrients> = {};
+    for (const key of ["calories", "protein", "carbs", "fat"] as const) {
+      const value = item[key === "calories" ? "kcal" : `${key}_g`];
+      if (typeof value !== "number" || !Number.isFinite(value) || value < 0) continue;
+      if (!existing) nutrients[key] = value;
+      else if (existing.nutrients[key] !== undefined) nutrients[key] = existing.nutrients[key] + value;
+    }
     if (existing) {
       existing.amount = Math.round((existing.amount + normUnit.baseAmount) * 100) / 100;
       existing.weightLabel = formatScaledTotal(existing.amount, normUnit.bucket);
       existing.massScore += approxWeightMass(amount, unit);
+      existing.nutrients = nutrients;
     } else {
       bucket.set(mapKey, {
         key: mapKey,
@@ -718,41 +722,30 @@ export function flattenMealIngredients(meal: CoachPlanMeal): FlattenedIngredient
         state: cleanState,
         role: role ?? null,
         note: note ?? null,
+        nutrients,
       });
     }
   };
 
-  if (meal.items && meal.items.length > 0) {
-    for (const item of meal.items) {
-      if (item.kind === "recipe" && item.components && item.components.length > 0) {
-        for (const comp of item.components) {
-          addRaw(comp.name, comp.amount, comp.unit, comp.state, comp.role, comp.note);
-        }
-      } else {
-        addRaw(item.name, item.amount, item.unit, item.state, null, null);
+  for (const meal of meals) {
+    if (meal.items?.length) {
+      for (const item of meal.items) {
+        if (item.kind === "recipe" && item.components?.length) item.components.forEach(addRaw);
+        else addRaw(item);
       }
+      continue;
     }
-    return [...bucket.values()];
-  }
 
-  for (const line of meal.portions ?? []) {
-    const parsed = parseLegacyPortionLine(line);
-    if (!parsed.name) continue;
-    const m = parsed.weightLabel.match(/^(\d+(?:\.\d+)?)\s*(.*)$/);
-    if (m) {
-      addRaw(parsed.name, Number(m[1]), m[2] || "g", parsed.state);
-    } else {
-      bucket.set(`${parsed.name.toLowerCase()}::item`, {
-        key: `${parsed.name.toLowerCase()}::item`,
-        name: parsed.name,
-        amount: 1,
-        unit: "item",
-        weightLabel: "",
-        massScore: parsed.massScore,
-        state: parsed.state,
-        role: null,
-        note: null,
-      });
+    for (const line of meal.portions ?? []) {
+      const parsed = parseLegacyPortionLine(line);
+      if (!parsed.name) continue;
+      const m = parsed.weightLabel.match(/^(\d+(?:\.\d+)?)\s*(.*)$/);
+      if (m) {
+        addRaw({ name: parsed.name, amount: Number(m[1]), unit: m[2] || "g", state: parsed.state });
+      } else {
+        const key = `${parsed.name.toLowerCase()}::item`;
+        bucket.set(key, { ...parsed, key, amount: 1, unit: "item", role: null, note: null, nutrients: {} });
+      }
     }
   }
   return [...bucket.values()];

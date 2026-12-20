@@ -8,11 +8,12 @@ import { type DiaryDestination, foodLibraryBridge, listenForDiaryDestination, me
 import bowlImage from "./nutrition/assets/meal-bowl.webp";
 import {
   approxWeightMass, buildWeeklyShoppingList, classifyMealLink, cleanIngredientName, flattenMealIngredients,
-  formatCompactWeight, formatScaledTotal, formatTime12h, macroCalorieShares, makeCoachMealDiaryEntry, matchesPlannedMeal, mealAttribution, mealLogState, mondayOfWeek,
+  formatCompactWeight, formatTime12h, macroCalorieShares, makeCoachMealDiaryEntry, matchesPlannedMeal, mealAttribution, mealLogState, mondayOfWeek,
   parseRecipeSteps, resolveCoachNutritionDay, visibleMealSlotsForDay,
   type CoachMealItem, type CoachMealLink, type CoachNutritionEnvelope, type CoachPlanMeal, type WeeklyShoppingItem,
 } from "./nutrition/coach-plan";
 import { RecipeIcon, RecipeVideo } from "./nutrition/FoodPicker";
+import { IngredientNutrition, NutritionLine } from "./nutrition/IngredientNutrition";
 import MealLogger, { MealActions, type LoggerMode } from "./nutrition/MealLogger";
 import { mealEntry } from "./nutrition/meal-input";
 import { MealSheet } from "./nutrition/MealSheet";
@@ -364,6 +365,18 @@ const roleLabels: Record<string, string> = {
   fixed_aromatics: "Aromatics & veggies",
 };
 
+function LoggedIngredients({ meal }: { meal: Recipe }) {
+  return <ul className="nt-logged-ingredients" aria-label="Ingredients">
+    {meal.ingredients.map(({ food, label, amount }, index) => {
+      const portion = amount / meal.servings;
+      return <li key={`${food.id}-${index}`}>
+        <strong>{label ?? food.name}</strong> · {number(portion, 3)} {food.unit}
+        <IngredientNutrition food={food} amount={portion} />
+      </li>;
+    })}
+  </ul>;
+}
+
 function CoachMealModal({
   slot,
   meals,
@@ -409,21 +422,7 @@ function CoachMealModal({
     }
   }
 
-  // Merge flattened ingredients across meals in the slot
-  const mergedMap = new Map<string, ReturnType<typeof flattenMealIngredients>[number]>();
-  for (const m of meals) {
-    for (const ing of flattenMealIngredients(m)) {
-      const cur = mergedMap.get(ing.key);
-      if (cur) {
-        cur.amount = Math.round((cur.amount + ing.amount) * 100) / 100;
-        cur.weightLabel = formatScaledTotal(cur.amount, cur.unit);
-        cur.massScore += ing.massScore;
-      } else {
-        mergedMap.set(ing.key, { ...ing });
-      }
-    }
-  }
-  const ingredients = [...mergedMap.values()];
+  const ingredients = flattenMealIngredients(...meals);
   const maxMass = Math.max(1, ...ingredients.map((i) => i.massScore));
 
   const recipeItems: CoachMealItem[] = meals.flatMap((m) =>
@@ -506,6 +505,8 @@ function CoachMealModal({
                         {ing.state && <em>{ing.state}</em>}
                       </span>
                       {ing.weightLabel && <strong className="nt-ing-weight">{ing.weightLabel}</strong>}
+                      {Object.keys(ing.nutrients).length > 0 ? <NutritionLine values={ing.nutrients} /> :
+                        <span className="nt-ingredient-unavailable">Nutrition not provided</span>}
                     </li>
                   );
                 })}
@@ -611,9 +612,12 @@ function CoachMealModal({
           <div className="nt-swap-box">
             <span className="nt-slot-tag">LOGGED SWAP</span>
             {swappedEntries.map((sw) => (
-              <div className="nt-log-row" key={sw.id}>
-                <div><strong>{sw.name}</strong><small>{sw.portion}</small></div>
-                <button type="button" className="nt-text-button" onClick={() => onRemoveSwap(sw.id)}>Remove</button>
+              <div key={sw.id}>
+                <div className="nt-log-row">
+                  <div><strong>{sw.name}</strong><small>{sw.portion} · {number(sw.nutrients.calories, 0)} kcal</small></div>
+                  <button type="button" className="nt-text-button" onClick={() => onRemoveSwap(sw.id)}>Remove</button>
+                </div>
+                {sw.meal && <LoggedIngredients meal={sw.meal} />}
               </div>
             ))}
           </div>
@@ -995,6 +999,7 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
             onClick={() => setPicker({ mode: "Describe", entry, slot: entry.slot })}>Edit meal</button>}>
           <DialogTitle className="nt-modal-title">{entry.name}</DialogTitle>
           <DialogDescription className="nt-muted">{entry.portion}</DialogDescription>
+          {entry.meal && <LoggedIngredients meal={entry.meal} />}
           <dl className="nt-readings">
             {(["calories", ...macros, ...otherNutrients] as Nutrient[]).filter(key => entry.nutrients[key] !== undefined)
               .map(key => <div key={key}><dt>{nutrientInfo[key].label}</dt><dd>{readingLabel([entry.nutrients], key)}</dd></div>)}

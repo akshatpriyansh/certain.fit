@@ -45,6 +45,8 @@
   --pad: 18px;
   display: flex; flex-direction: column; gap: 0; padding: 0;
   height: var(--nt-picker-space); max-width: 490px; overflow: hidden;
+  /* The keyboard already animates the viewport. Never interpolate its height a second time. */
+  transition-property: opacity, transform;
   background: radial-gradient(ellipse 110% 55% at 5% -12%, var(--certain-ios-glow, #392114), transparent), var(--canvas);
   color-scheme: dark; font-size: 15px; font-variant-numeric: tabular-nums; border-radius: 25px;
 }
@@ -194,6 +196,13 @@
 .ml-dialog[data-compact] .ml-suggestions, .ml-dialog[data-compact] .ml-actions { display: none; }
 .ml-dialog[data-compact] .ml-keep { min-height: 42px; }
 .ml-dialog[data-compact] .ml-footer { padding-block: 6px; }
+.ml-dialog[data-compact]:has(.ml-weight:focus-within) :is(.ml-follow,.ml-keep) { display: none; }
+.ml-dialog[data-compact] .ml-scroll.nt-stack { gap: 8px; }
+.ml-dialog[data-compact] .ml-scroll.nt-stack h3 { margin-block: 0; }
+.ml-dialog[data-compact] .ml-lines li { padding-block: 5px; }
+.ml-dialog[data-compact] .ml-name { padding-block: 1px; }
+.ml-dialog[data-compact] .ml-name input { font-size: 24px !important; }
+.ml-dialog[data-compact] .ml-summary { padding-block: 6px; }
 .ml-dialog[data-compact] .ml-notes textarea { height: clamp(70px, var(--nt-visible-height) - 287px, 140px); font-size: 17px !important; }
 .ml-dialog[data-compact]:has(.ml-follow:focus-within,.ml-follow textarea:not(:placeholder-shown)) :is(.ml-save,.ml-keep) { display: none; }
 .ml-dialog[data-compact]:has(.ml-follow:focus-within,.ml-follow textarea:not(:placeholder-shown)) .ml-follow { margin: 0; }

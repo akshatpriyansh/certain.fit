@@ -204,12 +204,18 @@ export function nutrientReading(rows: Nutrients[], nutrient: Nutrient) {
   };
 }
 
+export function portionNutrition(food: Food, amount: number) {
+  const nutrients = scaled(food.nutrients, amount / 100);
+  // Available and unspecified carbohydrate aren't interchangeable with total carbs in the diary.
+  if (food.catalog && food.catalog.carbBasis !== "total") {
+    const { carbs: reportedCarbs, ...totals } = nutrients;
+    return { nutrients: totals, reportedCarbs };
+  }
+  return { nutrients };
+}
+
 export function recipeNutrients(recipe: Recipe, servings = 1) {
-  const total = sumNutrients(recipe.ingredients.map(({ food, amount }) => {
-    const part = scaled(food.nutrients, amount / 100);
-    if (food.catalog && food.catalog.carbBasis !== "total") delete part.carbs;
-    return part;
-  }));
+  const total = sumNutrients(recipe.ingredients.map(({ food, amount }) => portionNutrition(food, amount).nutrients));
   if (recipe.calorieOverride !== undefined) total.calories = recipe.calorieOverride;
   return scaled(total, servings / recipe.servings);
 }
@@ -217,16 +223,11 @@ export function recipeNutrients(recipe: Recipe, servings = 1) {
 export function makeFoodEntry(food: Food, amount: number, slot: MealSlot): DiaryEntry {
   const entry: DiaryEntry = {
     id: crypto.randomUUID(), slot, name: food.name, portion: `${number(amount)} ${food.unit}`,
-    nutrients: scaled(food.nutrients, amount / 100), barcode: food.source === "barcode" ? food.sourceId : food.catalog?.gtin,
+    ...portionNutrition(food, amount), barcode: food.source === "barcode" ? food.sourceId : food.catalog?.gtin,
   };
   if (!food.catalog) return entry;
   const { method, revision, carbBasis } = food.catalog;
   if (method !== "reference") entry.portion += ` · ${catalogLabels[method]}`;
-  // Available and unspecified carbohydrate aren't interchangeable with total carbs in the diary.
-  if (carbBasis !== "total") {
-    entry.reportedCarbs = entry.nutrients.carbs;
-    delete entry.nutrients.carbs;
-  }
   return { ...entry, foodId: food.id, catalogRevision: revision, loggedGrams: amount, catalogMethod: method, carbBasis };
 }
 

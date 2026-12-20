@@ -342,6 +342,40 @@ test("weighed entries keep the release, evidence and nutrient snapshot without m
   assert.equal(nutrientReading([logged.nutrients, dal.nutrients], "carbs").complete, false);
 });
 
+test("ingredient nutrition follows the edible portion and does not redistribute a manual meal override", async () => {
+  const { portionNutrition } = load("model");
+  const foods = await decodeCatalog(manifest, payload);
+  const draft = mealFromText("350 g bone-in mutton (240 g meat), 40 g curd and 10 g mustard oil", foods);
+  const recipe = recipeForMeal({ ...draft, kcal: 410 }, "recipe", "Dinner");
+  const parts = draftFromRecipe(recipe, .5).rows.map(row => portionNutrition(row.food, Number(row.amount)).nutrients);
+  assert.deepEqual(parts.map(part => Math.round(part.calories)), [131, 12, 44]);
+  assert.equal(parts[0].protein.toFixed(1), "24.7");
+  assert.equal(parts[2].fat, 5);
+  assert.equal(parts[2].protein, 0);
+  assert.equal(recipeNutrients(recipe, .5).calories, 205);
+  const dal = portionNutrition(findFoods(foods, "toor dal")[0], 50);
+  assert.equal(dal.nutrients.carbs, undefined);
+  assert.equal(dal.reportedCarbs, 29.3);
+  const label = portionNutrition({ unit: "ml", nutrients: { calories: 68 } }, 150);
+  assert.deepEqual(label.nutrients, { calories: 102 });
+});
+
+test("coach ingredient nutrition is already scaled and only complete values add across duplicate components", () => {
+  const { flattenMealIngredients } = load("coach-plan");
+  const curd = { name: "Curd", amount: 40, unit: "g", kcal: 24.4, protein_g: 1.4, carbs_g: 1.9, fat_g: 1.3 };
+  const meal = { items: [{ kind: "recipe", kcal: 550, components: [
+    curd, { name: "Herbs", amount: 2, unit: "g" },
+  ] }] };
+  const [single, herbs] = flattenMealIngredients(meal);
+  assert.deepEqual(single.nutrients, { calories: 24.4, protein: 1.4, carbs: 1.9, fat: 1.3 });
+  assert.deepEqual(herbs.nutrients, {});
+  const [both] = flattenMealIngredients(meal, { items: [
+    { ...curd, amount: 0.04, unit: "kg", protein_g: null, fat_g: 0 },
+  ] });
+  assert.equal(both.amount, 80);
+  assert.deepEqual(both.nutrients, { calories: 48.8, carbs: 3.8, fat: 1.3 });
+});
+
 test("an incomplete or modified release cannot replace cached food data", async () => {
   await assert.rejects(decodeCatalog(manifest, payload.subarray(0, -1)), /checksum/);
   await assert.rejects(decodeCatalog({ ...manifest, count: manifest.count + 1 }, payload), /Incomplete/);

@@ -144,6 +144,47 @@ html[data-certain-ios-wallpaper-panels] .ca-app-native .nt-summary {
 .nt-macros dd { overflow-wrap: anywhere; font-size: .86rem; font-weight: 700; font-variant-numeric: tabular-nums; }
 .nt-macros progress { accent-color: var(--nt-macro); }
 
+.nt-ingredient-nutrition { display: grid; gap: 5px; min-width: 0; font-variant-numeric: tabular-nums; }
+.nt-nutrition-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 3px 8px;
+  width: 100%;
+  min-width: 0;
+  font-size: .76rem;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--nt-text);
+  font-variant-numeric: tabular-nums;
+}
+.nt-nutrition-line b { font-size: .87rem; font-weight: 700; }
+.nt-nutrition-line > * { white-space: nowrap; }
+.nt-nutrition-line > span > span { color: var(--nt-macro); font-weight: 600; }
+.nt-nutrition-basis, .nt-ingredient-unavailable { font-size: .74rem; color: var(--nt-muted); }
+.nt-nutrition-basis { font-weight: 600; }
+.nt-ingredient-nutrition .nt-readings { margin-top: 6px; }
+.nt-dialog[data-mode="Ingredient"] .nt-ingredient-nutrition,
+.nt-stack > .nt-ingredient-nutrition { background: var(--nt-surface); border: 1px solid var(--nt-line); border-radius: 14px; padding: 12px; }
+.nt-logged-ingredients { list-style: none; margin: 0; padding: 0; font-size: .86rem; }
+.nt-logged-ingredients li { padding: 10px 0; }
+.nt-logged-ingredients li + li { border-top: 1px solid var(--nt-line); }
+.nt-logged-ingredients .nt-ingredient-nutrition, .ml-lines .nt-ingredient-nutrition { margin-top: 6px; }
+.nt-dialog .nt-static-choice, .nt-dialog .nt-ing-chip, .ml-dialog .nt-ingredient-results button.nt-choice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 8px;
+}
+.nt-static-choice > .nt-ingredient-nutrition, .nt-choice > .nt-nutrition-line,
+.nt-ing-chip > :is(.nt-nutrition-line, .nt-ingredient-unavailable) { grid-column: 1 / -1; }
+.nt-ingredient-results .nt-nutrition-line { font-size: .72rem; font-weight: 500; }
+.nt-ingredient-results .nt-nutrition-line b { font-size: .8rem; }
+@media (max-width: 374px) {
+  .nt-nutrition-line { font-size: .73rem; gap: 2px 5px; }
+  .nt-nutrition-line b { font-size: .82rem; }
+}
+
 .nt-switch {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

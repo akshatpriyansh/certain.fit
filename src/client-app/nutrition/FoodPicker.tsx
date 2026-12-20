@@ -2,9 +2,10 @@ import { useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "reac
 import { ChefHat, ChevronLeft, ChevronRight, Plus, Search } from "lucide-react";
 import { DialogTitle } from "@/components/ui/dialog";
 import { findIngredients } from "./catalog";
+import { IngredientNutrition, NutritionLine } from "./IngredientNutrition";
 import { recipePlate } from "./meal-card";
 import {
-  catalogLabels, macros, mealSlots, nutrientInfo, number, recipeNutrients, youtubeVideoId,
+  catalogLabels, macros, mealSlots, nutrientInfo, number, portionNutrition, recipeNutrients, youtubeVideoId,
   type Food, type Ingredient, type MealSlot, type Nutrient, type Nutrients, type Recipe,
 } from "./model";
 
@@ -141,9 +142,13 @@ export function FoodSearch({ catalog, onPick, onManual, initialQuery = "", recip
             const needsLabel = recipeOnly && onManual && info && (info.method !== "reference" || info.carbBasis !== "total" || info.excludeFromRecipes);
             return <li key={food.id}>
               <button type="button" className="nt-choice" onClick={() => needsLabel ? onManual(food.name) : onPick(food)}>
-                <span><strong>{food.name}</strong><small>Per 100 {food.unit}{info ? ` · ${info.preparation} · ${catalogLabels[info.method]}` :
-                  food.source === "barcode" ? " · My scanned product" : food.source === "manual" ? " · My food" : ""}</small></span>
-                <span className="nt-choice-end">{needsLabel ? "Enter label" : `${number(food.nutrients.calories, 0)} kcal`} <Plus size={16} aria-hidden="true" /></span>
+                <span>
+                  <strong>{food.name}</strong>
+                  <small>Per 100 {food.unit}{info ? ` · ${info.preparation} · ${catalogLabels[info.method]}` :
+                    food.source === "barcode" ? " · My scanned product" : food.source === "manual" ? " · My food" : ""}</small>
+                </span>
+                <span className="nt-choice-end">{needsLabel && "Enter label"} <Plus size={16} aria-hidden="true" /></span>
+                <NutritionLine values={portionNutrition(food, 100).nutrients} />
               </button>
             </li>;
           })}
@@ -264,6 +269,7 @@ export function RecipeBuilder({ catalog, existing, onSave, onBack }: {
           <input type="number" min={0.1} max={5000} step="any" required inputMode="decimal" value={quantity}
             onChange={(event) => setQuantity(event.currentTarget.value)} />
         </label>
+        <IngredientNutrition food={selected} amount={+quantity >= 0.1 && +quantity <= 5000 ? +quantity : undefined} detailed />
         {selected.catalog && <CatalogDetails food={selected} />}
         <button className="ca-button" type="submit">Confirm ingredient</button>
       </form> : manualName !== undefined ? <>
@@ -296,6 +302,7 @@ export function RecipeBuilder({ catalog, existing, onSave, onBack }: {
             <li className="nt-choice nt-static-choice" key={`${food.id}-${index}`}>
               <span><strong>{label ?? food.name}</strong><small>{number(amount)} {food.unit}</small></span>
               <button className="nt-text-button" type="button" aria-label={`Remove ${food.name} ingredient ${index + 1}`} onClick={() => setIngredients(ingredients.filter((_, n) => n !== index))}>Remove</button>
+              <IngredientNutrition food={food} amount={amount} />
             </li>
           ))}
         </ul>

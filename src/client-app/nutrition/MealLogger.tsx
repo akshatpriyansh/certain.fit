@@ -4,6 +4,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { setDiarySheetVisible } from "../app-host";
 import BarcodeLookup from "./BarcodeLookup";
 import { CatalogDetails, FoodSearch, ManualFood, RecipeBuilder, RecipeIcon, RecipeVideo, type Catalog } from "./FoodPicker";
+import { IngredientNutrition } from "./IngredientNutrition";
 import { draftFromRecipe, lineFor, mealFromText, recipeForMeal, reviewIssue, reviseMeal, type MealDraft, type MealLine } from "./meal-input";
 import { mealCardTheme } from "./meal-card";
 import { catalogLabels, macros, nutrientInfo, number, recipeNutrients, type Food, type MealSlot, type Recipe } from "./model";
@@ -45,10 +46,9 @@ function matchLabel(item: MealLine) {
   const food = item.food;
   if (!food) return "Choose a match or enter a label";
   const info = food.catalog;
-  const label = !info ? food.source === "barcode" ? "Scanned product" : "My food" :
+  return !info ? food.source === "barcode" ? "Scanned product" : "My food" :
     info.method !== "reference" ? catalogLabels[info.method] :
     item.label.toLowerCase() === food.name.toLowerCase() ? info.preparation : `Using ${food.name}`;
-  return reviewIssue(item) ? label : `${label} · ${number(food.nutrients.calories * Number(item.amount) / 100, 0)} kcal`;
 }
 
 function Wave() {
@@ -134,16 +134,39 @@ export default function MealLogger({ catalog, recipes, initialMode, initialSlot,
   useLayoutEffect(() => {
     const viewport = window.visualViewport;
     if (!dialog || !viewport) return;
+    let frame: number;
+    const revealPortion = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const input = dialog.querySelector<HTMLInputElement>('.ml-weight input:focus, .nt-field:has(+ .nt-ingredient-nutrition) input:focus');
+        if (!input || !dialog.hasAttribute("data-compact")) return;
+        const area = input.closest<HTMLElement>(".ml-scroll") ?? dialog;
+        const line = input.closest("li, form, .ml-scroll")?.querySelector(".nt-nutrition-line");
+        if (!line) return;
+        const bounds = area.getBoundingClientRect();
+        const top = input.getBoundingClientRect().top - bounds.top - 8;
+        const bottom = line.getBoundingClientRect().bottom - bounds.bottom + 8;
+        // WebKit keeps just the input in view. Scroll its own panel, not the diary behind it.
+        if (top < 0) area.scrollTop += top;
+        else if (bottom > 0) area.scrollTop += Math.min(top, bottom);
+      });
+    };
     // WebKit can pan the visual viewport as well as shrink it when focusing an input.
     const sync = () => {
       dialog.style.setProperty("--nt-visible-top", `${Math.max(0, viewport.offsetTop)}px`);
       dialog.style.setProperty("--nt-visible-height", `${viewport.height}px`);
       dialog.toggleAttribute("data-compact", viewport.height < 570);
+      revealPortion();
     };
     sync();
+    dialog.addEventListener("focusin", revealPortion);
+    dialog.addEventListener("input", revealPortion);
     viewport.addEventListener("resize", sync);
     viewport.addEventListener("scroll", sync);
     return () => {
+      cancelAnimationFrame(frame);
+      dialog.removeEventListener("focusin", revealPortion);
+      dialog.removeEventListener("input", revealPortion);
       viewport.removeEventListener("resize", sync);
       viewport.removeEventListener("scroll", sync);
     };
@@ -403,10 +426,11 @@ export default function MealLogger({ catalog, recipes, initialMode, initialSlot,
                     <IngredientIcon item={row} /><span><strong>{row.label}</strong><small>{matchLabel(row)}</small></span>
                   </button>
                   <label className="ml-weight"><input aria-label={`${row.label} ${row.pack !== undefined ? "meat only " : ""}(${unit})`}
-                    type="number" inputMode="decimal" min="0.1" max="5000" step="any" value={row.amount} placeholder="Enter" disabled={busy}
+                    type="number" inputMode="decimal" enterKeyHint="done" min="0.1" max="5000" step="any" value={row.amount} placeholder="Enter" disabled={busy}
                     onFocus={event => { originalWeight.current = draft; event.target.select(); }}
                     onChange={event => weight(i, event.target.value)} />{unit}</label>
                 </div>
+                {row.food && <IngredientNutrition food={row.food} amount={issue ? undefined : Number(row.amount)} />}
                 {row.pack !== undefined && <button className="ml-pack" disabled={busy} onClick={() => editLine(i)}><CornerDownRight />
                   {row.pack ? `${row.pack} g bone-in pack` : "Pack weight"} · meat only <Pencil /></button>}
                 {issue && <p>{issue}</p>}
@@ -454,16 +478,18 @@ export default function MealLogger({ catalog, recipes, initialMode, initialSlot,
       </>}
       {mode === "Ingredient" && line && <div className="ml-scroll nt-stack">
         <DialogTitle>Edit ingredient</DialogTitle><h3>{line.label}</h3>
-        {line.food && <><p>{line.food.name}</p><CatalogDetails food={line.food} />
-          {line.food.source === "barcode" && <a className="nt-muted" href={`https://world.openfoodfacts.org/product/${line.food.sourceId}`}
-            target="_blank" rel="noreferrer">Open Food Facts package label</a>}</>}
+        {line.food && line.food.name !== line.label && <p>{line.food.name}</p>}
         {line.pack !== undefined && <label className="nt-field">Pack including bones (g)<input type="number" inputMode="decimal"
           value={line.pack} onChange={event => setLine({ ...line, pack: event.target.value })} /></label>}
         <label className="nt-field">{line.pack !== undefined ? "Meat without bone" : "Weight"} ({line.food?.unit ?? line.unit ?? "g"})
           <input type="number" min="0.1" max="5000" step="any" inputMode="decimal" value={line.amount}
             onChange={event => setLine({ ...line, amount: event.target.value, note: undefined })} /></label>
+        {line.food && <IngredientNutrition food={line.food} amount={reviewIssue(line) ? undefined : Number(line.amount)} detailed />}
         {alerts}
         {line.food && <button className="ca-button" onClick={() => applyLine()}>Apply changes</button>}
+        {line.food && <><CatalogDetails food={line.food} />
+          {line.food.source === "barcode" && <a className="nt-muted" href={`https://world.openfoodfacts.org/product/${line.food.sourceId}`}
+            target="_blank" rel="noreferrer">Open Food Facts package label</a>}</>}
         <button className="ca-button ca-button-secondary" onClick={() => open("Search")}>Choose another match</button>
         <button className="ml-link" onClick={() => { setManualName(line.label); open("Manual"); }}>Enter label instead</button>
         {index >= 0 && <button className="ml-link" onClick={() => applyLine(true)}>Remove ingredient</button>}
