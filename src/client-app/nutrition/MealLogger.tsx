@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowRight, ArrowUp, AudioLines, Barcode, BookOpen, ChevronDown, ChevronLeft, CornerDownRight, Keyboard, Leaf, Mic, Pencil, Plus, Search, Sparkles, Square, Undo2 } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { setDiarySheetVisible } from "../app-host";
@@ -96,6 +96,7 @@ export default function MealLogger({ catalog, recipes, initialMode, initialSlot,
   const mode = path[path.length - 1];
   const [slot, setSlot] = useState(initialSlot);
   const [description, setDescription] = useState("");
+  const pendingDictation = useRef(false);
   const reviewedText = useRef("");
   const [edit, setEdit] = useState("");
   const [name, setName] = useState<string>();
@@ -128,7 +129,8 @@ export default function MealLogger({ catalog, recipes, initialMode, initialSlot,
   const inReview = mode === "Review";
   const previous = path[path.length - 2];
   const status = input.state === "interpreting" ? "Reading ingredients…" : listening ? "Listening… Tap Done when you finish." :
-    input.state === "transcribing" ? "Transcribing…" : input.notice;
+    input.state === "transcribing" ? "Transcribing…" :
+    mode === "Describe" && description && catalog.loading ? "Loading ingredients…" : input.notice;
   useLayoutEffect(() => {
     const viewport = window.visualViewport;
     if (!dialog || !viewport) return;
@@ -155,12 +157,20 @@ export default function MealLogger({ catalog, recipes, initialMode, initialSlot,
     dialog.scrollTop = 0;
     dialog.querySelector(".ml-scroll")?.scrollTo(0, 0);
   }, [mode, dialog]);
+  // Dictation can outlive the first catalogue download. Use the latest rendered foods, not those at mic start.
+  useEffect(() => {
+    if (!pendingDictation.current || busy || catalog.loading) return;
+    pendingDictation.current = false;
+    if (mode === "Describe" && !catalog.error) void interpret(description);
+  });
 
   function open(panel: Panel) {
+    pendingDictation.current = false;
     setError("");
     setPath(current => [...current, panel]);
   }
   function back() {
+    pendingDictation.current = false;
     setError("");
     input.setNotice("");
     if (path.length === 1) close();
@@ -263,8 +273,8 @@ export default function MealLogger({ catalog, recipes, initialMode, initialSlot,
     const combined = [field.value.trim(), text].filter(Boolean).join(", ");
     if (inReview) setEdit(combined);
     else {
+      pendingDictation.current = true;
       setDescription(combined);
-      if (!catalog.loading) await interpret(combined);
     }
   }
   function confirm() {
@@ -308,9 +318,9 @@ export default function MealLogger({ catalog, recipes, initialMode, initialSlot,
           <div className="ml-notes">
             <div className="ml-between"><span className="ml-kicker">{input.support.interpret ? <Sparkles /> : <AudioLines />}
               {input.support.interpret ? "Apple Intelligence" : "Meal notes"}</span>
-              <button disabled={busy} onClick={() => { setDescription(""); notes.current?.focus(); }}>Clear</button></div>
+              <button disabled={busy} onClick={() => { pendingDictation.current = false; setDescription(""); notes.current?.focus(); }}>Clear</button></div>
             <textarea aria-label="Meal description" ref={notes} value={description} readOnly={busy} maxLength={1200}
-              onChange={event => setDescription(event.target.value)}
+              onChange={event => { pendingDictation.current = false; setDescription(event.target.value); }}
               placeholder="e.g. 240 g mutton, 40 g curd and 10 g mustard oil" />
             <Wave />
             <div className="ml-modes">{voiceButton}<button disabled={busy} onClick={() => notes.current?.focus()}><Keyboard />Type</button></div>
@@ -323,6 +333,8 @@ export default function MealLogger({ catalog, recipes, initialMode, initialSlot,
           </div>}
         </div>
         <div className="ml-footer">{alerts}
+          {catalog.error && <p className="nt-error" role="alert">{catalog.error}{" "}
+            <button className="ml-link" onClick={catalog.retry}>Retry catalogue</button></p>}
           <button className="ca-button" disabled={!description.trim() || busy || catalog.loading} onClick={() => interpret(description)}>
             {input.support.interpret && <Sparkles />}Review meal <ArrowRight /></button>
         </div>
