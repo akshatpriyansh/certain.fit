@@ -116,6 +116,13 @@ and isolated restore, install only section 14, seed and project the approved
 catalogue, and deploy the authenticated API before shipping the new
 `certainFoodResolution` bridge. Test database-only resolution first with
 `FOOD_LOOKUP_PROVIDER=off`. Enabling paid work is a separate release step.
+For an optimized archive, verify the app and widget signatures and check
+Vision linkage with `xcrun otool -L` and `xcrun nm -u` on the app executable.
+Require `VNRecognizeTextRequest` and `VNImageRequestHandler`. Match UUIDs
+with `xcrun dwarfdump --uuid` on the executable and its `.app.dSYM`, then
+confirm `NutritionLabelReader.swift` in `xcrun dwarfdump --debug-line`
+on that dSYM. The release optimizer can strip the Swift type name and the
+short `scanLabel` literal even when the OCR code is compiled.
 
 **Habit consistency:** Follow the habit checklist in `certain.fit/docs/software-gaps-audit.md`.
 Both habit tables may be absent only before the first section 11 migration. Stop on

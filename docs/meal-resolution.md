@@ -83,6 +83,17 @@ reload or reset to clear the demo. Never connect it to live accounts.
    web lookup requires `FOOD_LOOKUP_SOURCE_DOMAINS`, comma-separated exact
    hostnames with permission for reuse; no domains means no brand searches.
    Google is text-estimate only. Never populate these from arbitrary results.
+   To verify the Vercel Secret without enabling paid lookup, add
+   `--build-env CERTAIN_VERIFY_OPENAI=1` to a **fresh** `vercel --prod --yes`
+   deployment of the tested revision. Use `--force` when no source changed.
+   This is a single-deployment build flag, not a project variable. The
+   [postbuild check](../scripts/verify-food-access.mjs) uses the OpenAI
+   `responses/input_tokens` endpoint with synthetic text and the configured
+   model (default `gpt-6-luna`). Look for “OpenAI Responses input token
+   check passed” in build logs. It does not generate a response, use web
+   search or verify the billing balance, limits or model output quality.
+   Never pull the secret locally, print provider errors or expose a public
+   test route. A secret added after a deployment needs a new deployment.
    Validate the chosen model's structured outputs and search support before
    enabling it. The [worker](../lib/food-provider.js) uses Vercel `waitUntil`.
    For recovery, schedule an authenticated `GET /api/mobile/foods/worker`

@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build && vite build --ssr src/entry-server.tsx --outDir dist-ssr && node scripts/prerender.mjs",
+    "postbuild": "node scripts/verify-food-access.mjs",
     "test:seo": "node --test scripts/test-seo.mjs",
     "build:dev": "vite build --mode development",
     "lint": "eslint .",
