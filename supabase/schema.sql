@@ -839,3 +839,262 @@ REVOKE ALL ON FUNCTION public.sync_food_library(TEXT,JSONB,BIGINT) FROM PUBLIC, 
 GRANT EXECUTE ON FUNCTION public.sync_food_library(TEXT,JSONB,BIGINT) TO service_role;
 NOTIFY pgrst, 'reload schema';
 COMMIT;
+
+-- 14. Food resolution. Install this transaction separately after app_clients.
+BEGIN;
+CREATE TABLE IF NOT EXISTS public.food_publications (
+  revision BIGINT PRIMARY KEY CHECK (revision > 0),
+  food_id TEXT NOT NULL CHECK (length(food_id) BETWEEN 1 AND 70),
+  profile JSONB,
+  identities TEXT[] NOT NULL,
+  published_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK (profile IS NULL OR (jsonb_typeof(profile)='object' AND profile ? 'id'
+    AND profile->>'id'=food_id AND profile ? 'catalog' AND NOT profile ? 'discovery'))
+);
+CREATE TABLE IF NOT EXISTS public.food_profiles (
+  food_id TEXT PRIMARY KEY,
+  revision BIGINT NOT NULL REFERENCES public.food_publications(revision),
+  profile JSONB NOT NULL,
+  identities TEXT[] NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_food_profile_identities ON public.food_profiles USING gin (identities);
+CREATE TABLE IF NOT EXISTS public.app_food_requests (
+  workos_user_id TEXT NOT NULL REFERENCES public.app_clients(workos_user_id) ON DELETE CASCADE,
+  request_id UUID NOT NULL,
+  permission_id UUID,
+  provider TEXT,
+  publication_revision BIGINT NOT NULL CHECK (publication_revision >= 0),
+  products JSONB NOT NULL CHECK (jsonb_typeof(products)='array' AND jsonb_array_length(products) BETWEEN 1 AND 40),
+  results JSONB NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (workos_user_id, request_id)
+);
+CREATE INDEX IF NOT EXISTS ix_food_request_age ON public.app_food_requests (created_at);
+CREATE UNIQUE INDEX IF NOT EXISTS ix_food_permission_once ON public.app_food_requests(workos_user_id,permission_id)
+  WHERE permission_id IS NOT NULL;
+CREATE TABLE IF NOT EXISTS public.app_food_jobs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  workos_user_id TEXT NOT NULL REFERENCES public.app_clients(workos_user_id) ON DELETE CASCADE,
+  request_id UUID NOT NULL,
+  identity_key TEXT NOT NULL,
+  product JSONB NOT NULL,
+  provider TEXT NOT NULL,
+  model TEXT NOT NULL,
+  use_web BOOLEAN NOT NULL,
+  state TEXT NOT NULL DEFAULT 'queued' CHECK (state IN ('queued','running','done','rejected','failed')),
+  lease UUID,
+  answer JSONB,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  started_at TIMESTAMPTZ,
+  expires_at TIMESTAMPTZ NOT NULL DEFAULT now()+interval '10 minutes'
+);
+CREATE INDEX IF NOT EXISTS ix_food_job_identity ON public.app_food_jobs(workos_user_id,identity_key,created_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS ix_food_job_active ON public.app_food_jobs(workos_user_id,identity_key)
+  WHERE state IN ('queued','running');
+CREATE INDEX IF NOT EXISTS ix_food_job_queue ON public.app_food_jobs(created_at) WHERE state='queued';
+CREATE INDEX IF NOT EXISTS ix_food_job_budget ON public.app_food_jobs(workos_user_id,started_at);
+CREATE TABLE IF NOT EXISTS public.food_lookup_usage (
+  usage_day DATE PRIMARY KEY,
+  reserved BIGINT NOT NULL CHECK (reserved >= 0)
+);
+ALTER TABLE public.food_publications ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.food_profiles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.app_food_requests ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.app_food_jobs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.food_lookup_usage ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.food_publications, public.food_profiles, public.app_food_requests,
+  public.app_food_jobs, public.food_lookup_usage FROM PUBLIC, anon, authenticated;
+GRANT SELECT, INSERT ON public.food_publications TO service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.food_profiles, public.app_food_requests, public.app_food_jobs TO service_role;
+GRANT SELECT, INSERT, UPDATE ON public.food_lookup_usage TO service_role;
+
+CREATE OR REPLACE FUNCTION public.publish_food_changes(changes JSONB)
+RETURNS BIGINT LANGUAGE plpgsql SECURITY INVOKER SET search_path=public AS $$
+DECLARE head BIGINT; change RECORD; prior public.food_profiles%ROWTYPE;
+BEGIN
+  -- Allocate revisions in commit order, including alias-only changes and tombstones.
+  PERFORM pg_advisory_xact_lock(14001);
+  SELECT coalesce(max(revision),0) INTO head FROM public.food_publications;
+  FOR change IN SELECT * FROM jsonb_to_recordset(changes) c(id TEXT,profile JSONB,identities TEXT[]) LOOP
+    SELECT * INTO prior FROM public.food_profiles WHERE food_id=change.id;
+    IF change.profile IS NOT DISTINCT FROM prior.profile AND
+       (change.profile IS NULL OR change.identities=prior.identities) THEN CONTINUE; END IF;
+    head := head+1;
+    INSERT INTO public.food_publications(revision,food_id,profile,identities)
+      VALUES(head,change.id,change.profile,change.identities);
+    IF change.profile IS NULL THEN
+      DELETE FROM public.food_profiles WHERE food_id=change.id;
+    ELSE
+      INSERT INTO public.food_profiles(food_id,revision,profile,identities)
+        VALUES(change.id,head,change.profile,change.identities)
+      ON CONFLICT (food_id) DO UPDATE SET
+        revision=excluded.revision,profile=excluded.profile,identities=excluded.identities;
+    END IF;
+  END LOOP;
+  RETURN head;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.food_catalog_snapshot()
+RETURNS JSONB LANGUAGE sql STABLE SECURITY INVOKER SET search_path=public AS $$
+  SELECT jsonb_build_object('revision',coalesce((SELECT max(revision) FROM public.food_publications),0),
+    'profiles',coalesce(jsonb_agg(profile ORDER BY food_id),'[]'::jsonb)) FROM public.food_profiles;
+$$;
+
+CREATE OR REPLACE FUNCTION public.food_resolution_status(owner_id TEXT,batch_id UUID)
+RETURNS JSONB LANGUAGE sql STABLE SECURITY INVOKER SET search_path=public AS $$
+  SELECT jsonb_build_object('requestId',r.request_id,'provider',r.provider,
+    'revision',r.publication_revision,
+    'items',(SELECT jsonb_agg(
+      CASE WHEN NOT (line ? 'job') THEN line
+      ELSE jsonb_build_object('key',line->>'key') || CASE
+        WHEN job.state='rejected' THEN '{"status":"not_found"}'::jsonb
+        WHEN job.id IS NULL OR job.expires_at<=now() OR job.state='failed' THEN '{"status":"unavailable"}'::jsonb
+        WHEN job.state='done' THEN job.answer
+        ELSE '{"status":"pending"}'::jsonb END END ORDER BY pos)
+      FROM jsonb_array_elements(r.results) WITH ORDINALITY AS entries(line,pos)
+      LEFT JOIN public.app_food_jobs job ON job.id=(line->>'job')::uuid AND job.workos_user_id=r.workos_user_id))
+  FROM public.app_food_requests r WHERE r.workos_user_id=owner_id AND r.request_id=batch_id
+    AND r.created_at>now()-interval '24 hours';
+$$;
+
+CREATE OR REPLACE FUNCTION public.request_food_resolution(
+  owner_id TEXT,batch_id UUID,products JSONB,permission_id UUID,service JSONB
+) RETURNS JSONB LANGUAGE plpgsql SECURITY INVOKER SET search_path=public AS $$
+DECLARE prior public.app_food_requests%ROWTYPE; entry JSONB; results JSONB := '[]';
+        answer JSONB; matches JSONB; job public.app_food_jobs%ROWTYPE;
+BEGIN
+  IF jsonb_typeof(products) IS DISTINCT FROM 'array' OR jsonb_array_length(products) NOT BETWEEN 1 AND 40
+    THEN RAISE EXCEPTION 'Invalid lookup'; END IF;
+  PERFORM 1 FROM public.app_clients WHERE workos_user_id=owner_id FOR NO KEY UPDATE;
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  SELECT * INTO prior FROM public.app_food_requests WHERE workos_user_id=owner_id AND request_id=batch_id;
+  IF FOUND THEN
+    IF prior.products<>products OR prior.permission_id IS DISTINCT FROM permission_id OR
+       (permission_id IS NOT NULL AND prior.provider IS DISTINCT FROM service->>'name')
+      THEN RETURN '{"conflict":true}'; END IF;
+    RETURN public.food_resolution_status(owner_id,batch_id);
+  END IF;
+  IF permission_id IS NOT NULL THEN
+    SELECT * INTO prior FROM public.app_food_requests
+      WHERE workos_user_id=owner_id AND request_id=request_food_resolution.permission_id AND provider=service->>'name'
+        AND created_at>now()-interval '10 minutes';
+    IF NOT FOUND OR EXISTS (SELECT 1 FROM public.app_food_requests r WHERE r.workos_user_id=owner_id
+        AND r.permission_id=request_food_resolution.permission_id) OR EXISTS (
+      SELECT 1 FROM jsonb_array_elements(products) p WHERE NOT EXISTS (
+        SELECT 1 FROM jsonb_array_elements(prior.products) previous
+        CROSS JOIN jsonb_array_elements(prior.results) result
+        WHERE p=previous AND result->>'key'=previous->>'key' AND result->>'status'='needs_permission'
+      )
+    ) THEN RETURN '{"conflict":true}'; END IF;
+  END IF;
+  UPDATE public.app_food_jobs SET state='failed' WHERE workos_user_id=owner_id
+    AND state IN ('queued','running') AND expires_at<=now();
+  DELETE FROM public.app_food_requests WHERE workos_user_id=owner_id AND created_at<=now()-interval '24 hours';
+  DELETE FROM public.app_food_jobs WHERE workos_user_id=owner_id AND expires_at<now()-interval '1 day';
+  PERFORM pg_advisory_xact_lock_shared(14001);
+  FOR entry IN SELECT value FROM jsonb_array_elements(products) LOOP
+    SELECT jsonb_agg(profile) INTO matches FROM (
+      SELECT profile FROM public.food_profiles WHERE identities @> ARRAY[entry->>'identity'] ORDER BY food_id LIMIT 8
+    ) candidates;
+    SELECT * INTO job FROM public.app_food_jobs WHERE workos_user_id=owner_id AND identity_key=entry->>'identity'
+      AND expires_at>now() ORDER BY created_at DESC LIMIT 1;
+    IF jsonb_array_length(matches)=1 THEN
+      answer := jsonb_build_object('status','matched','food',matches->0);
+    ELSIF matches IS NOT NULL THEN
+      answer := jsonb_build_object('status','choice','choices',matches);
+    ELSIF job.id IS NOT NULL THEN
+      answer := jsonb_build_object('job',job.id);
+    ELSIF service IS NULL OR ((entry ? 'brand') AND NOT (service->>'web')::boolean) THEN
+      answer := '{"status":"not_found"}';
+    ELSIF permission_id IS NULL THEN
+      answer := '{"status":"needs_permission"}';
+    ELSE
+      INSERT INTO public.app_food_jobs(workos_user_id,request_id,identity_key,product,provider,model,use_web)
+        VALUES(owner_id,batch_id,entry->>'identity',entry-'key'-'identity',service->>'name',service->>'model',
+          (entry ? 'brand') AND (service->>'web')::boolean) RETURNING * INTO job;
+      answer := jsonb_build_object('job',job.id);
+    END IF;
+    results := results || jsonb_build_array(jsonb_build_object('key',entry->>'key') || answer);
+  END LOOP;
+  INSERT INTO public.app_food_requests(workos_user_id,request_id,permission_id,products,provider,results,publication_revision)
+    VALUES(owner_id,batch_id,permission_id,products,service->>'name',results,
+      coalesce((SELECT max(revision) FROM public.food_publications),0));
+  RETURN public.food_resolution_status(owner_id,batch_id);
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.claim_food_job(service JSONB, batch_id UUID, member_id TEXT)
+RETURNS JSONB LANGUAGE plpgsql SECURITY INVOKER SET search_path=public AS $$
+DECLARE job public.app_food_jobs%ROWTYPE; today DATE := (now() AT TIME ZONE 'UTC')::date;
+        cost BIGINT; used_today BIGINT; used_month BIGINT; prior JSONB;
+BEGIN
+  IF service IS NULL THEN RETURN NULL; END IF;
+  -- Never re-dispatch a running job after a timeout: its charge may already have been accepted.
+  SELECT j.* INTO job FROM public.app_food_jobs j JOIN public.app_food_requests r
+    ON r.workos_user_id=j.workos_user_id AND r.request_id=j.request_id
+    WHERE j.state='queued' AND j.expires_at>now() AND r.permission_id IS NOT NULL
+      AND (member_id IS NULL OR j.workos_user_id=member_id) AND (batch_id IS NULL OR j.request_id=batch_id)
+      AND r.provider=j.provider AND j.provider=service->>'name' AND j.model=service->>'model'
+      AND (NOT j.use_web OR (service->>'web')::boolean)
+    ORDER BY j.created_at,j.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED;
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  SELECT jsonb_agg(profile) INTO prior FROM (
+    SELECT profile FROM public.food_profiles WHERE identities @> ARRAY[job.identity_key] ORDER BY food_id LIMIT 8
+  ) matches;
+  IF prior IS NOT NULL THEN
+    UPDATE public.app_food_jobs SET state='done',answer=CASE WHEN jsonb_array_length(prior)=1
+      THEN jsonb_build_object('status','matched','food',prior->0)
+      ELSE jsonb_build_object('status','choice','choices',prior) END WHERE id=job.id;
+    RETURN '{"skipped":true}';
+  END IF;
+  PERFORM pg_advisory_xact_lock(14002);
+  cost := coalesce((service->>'reserve')::bigint,1);
+  SELECT coalesce(sum(reserved) FILTER (WHERE usage_day=today),0),coalesce(sum(reserved),0)
+    INTO used_today,used_month FROM public.food_lookup_usage WHERE usage_day>=date_trunc('month',today)::date;
+  IF cost<=0 OR used_today+cost>(service->>'daily')::bigint OR used_month+cost>(service->>'monthly')::bigint
+     OR (SELECT count(*) FROM public.app_food_jobs WHERE workos_user_id=job.workos_user_id
+         AND started_at >= (today::timestamp AT TIME ZONE 'UTC')) >= (service->>'member')::integer THEN
+    UPDATE public.app_food_jobs SET state='failed',expires_at=now()+interval '1 minute' WHERE id=job.id;
+    RETURN '{"skipped":true}';
+  END IF;
+  INSERT INTO public.food_lookup_usage(usage_day,reserved) VALUES(today,cost)
+    ON CONFLICT (usage_day) DO UPDATE SET reserved=food_lookup_usage.reserved+excluded.reserved;
+  UPDATE public.app_food_jobs SET state='running',lease=gen_random_uuid(),started_at=now(),
+    expires_at=now()+interval '45 seconds' WHERE id=job.id RETURNING * INTO job;
+  RETURN jsonb_build_object('id',job.id,'lease',job.lease,'product',job.product,'web',job.use_web);
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.finish_food_job(job_id UUID, lease_id UUID, answer JSONB)
+RETURNS BOOLEAN LANGUAGE plpgsql SECURITY INVOKER SET search_path=public AS $$
+BEGIN
+  IF answer->>'status' NOT IN ('matched','estimate','not_found','unavailable') THEN
+    RAISE EXCEPTION 'Invalid lookup result';
+  END IF;
+  UPDATE public.app_food_jobs SET state=CASE WHEN finish_food_job.answer->>'status'='unavailable' THEN 'failed' ELSE 'done' END,
+    answer=finish_food_job.answer,lease=NULL,expires_at=now()+CASE finish_food_job.answer->>'status'
+      WHEN 'unavailable' THEN interval '1 minute' WHEN 'not_found' THEN interval '15 minutes'
+      WHEN 'estimate' THEN interval '7 days' ELSE interval '30 days' END
+    WHERE id=job_id AND state='running' AND lease=lease_id AND expires_at>now();
+  RETURN FOUND;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.reject_food_discovery(owner_id TEXT,food_id UUID)
+RETURNS BOOLEAN LANGUAGE plpgsql SECURITY INVOKER SET search_path=public AS $$
+BEGIN
+  UPDATE public.app_food_jobs SET state='rejected',expires_at=now()+interval '30 days'
+    WHERE id=food_id AND workos_user_id=owner_id AND state IN ('done','rejected')
+      AND answer->'food'->>'id'=food_id::text;
+  RETURN FOUND;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.publish_food_changes(JSONB), public.food_catalog_snapshot(), public.food_resolution_status(TEXT,UUID),
+  public.request_food_resolution(TEXT,UUID,JSONB,UUID,JSONB), public.claim_food_job(JSONB,UUID,TEXT),
+  public.finish_food_job(UUID,UUID,JSONB), public.reject_food_discovery(TEXT,UUID) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.publish_food_changes(JSONB), public.food_catalog_snapshot(), public.food_resolution_status(TEXT,UUID),
+  public.request_food_resolution(TEXT,UUID,JSONB,UUID,JSONB), public.claim_food_job(JSONB,UUID,TEXT),
+  public.finish_food_job(UUID,UUID,JSONB), public.reject_food_discovery(TEXT,UUID) TO service_role;
+NOTIFY pgrst, 'reload schema';
+COMMIT;

@@ -3,6 +3,7 @@ import { ChefHat, ChevronLeft, ChevronRight, Plus, Search } from "lucide-react";
 import { DialogTitle } from "@/components/ui/dialog";
 import { findIngredients } from "./catalog";
 import { IngredientNutrition, NutritionLine } from "./IngredientNutrition";
+import { normalizeLabel, type LabelReading } from "./nutrition-label";
 import { recipePlate } from "./meal-card";
 import {
   catalogLabels, macros, mealSlots, nutrientInfo, number, portionNutrition, recipeNutrients, youtubeVideoId,
@@ -67,9 +68,9 @@ export function CatalogDetails({ food }: { food: Food }) {
   if (!info) return null;
   const [provider, code] = info.reference.split(":");
   const usda = provider === "usda" || provider === "label";
-  const url = usda ? `https://fdc.nal.usda.gov/food-details/${code}/nutrients` :
+  const url = info.sourceUrl ?? (usda ? `https://fdc.nal.usda.gov/food-details/${code}/nutrients` :
     provider === "maker" ? "https://www.themakhana.in/products/raw-phool-makhana" :
-    provider === "katori" ? `https://getkatori.com/calories/${code}` : undefined;
+    provider === "katori" ? `https://getkatori.com/calories/${code}` : undefined);
   return (
     <div className="nt-muted">
       <p>{catalogLabels[info.method]} · {number(food.nutrients.calories, 0)} kcal per 100 g · {info.preparation}</p>
@@ -162,11 +163,14 @@ export function FoodSearch({ catalog, onPick, onManual, initialQuery = "", recip
 
 const labelNutrients: Nutrient[] = ["calories", ...macros, "fiber", "sugar", "saturatedFat", "sodium", "calcium", "iron", "magnesium", "potassium", "zinc", "vitaminC", "vitaminB12", "vitaminD", "folate", "vitaminA"];
 
-export function ManualFood({ onFood, initialName = "" }: { onFood: (food: Food) => void; initialName?: string }) {
-  const [unit, setUnit] = useState<Food["unit"]>("g");
+export function ManualFood({ onFood, initialName = "", reading }: {
+  onFood: (food: Food) => void; initialName?: string; reading?: LabelReading;
+}) {
+  const [unit, setUnit] = useState<Food["unit"] | "">(reading ? reading.unit ?? "" : "g");
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
+    if (!unit) { event.currentTarget.reportValidity(); return; }
     const name = String(data.get("name") ?? "").trim();
     if (!name) {
       const input = event.currentTarget.elements.namedItem("name");
@@ -178,36 +182,53 @@ export function ManualFood({ onFood, initialName = "" }: { onFood: (food: Food) 
       const value = data.get(key);
       if (typeof value === "string" && value.trim()) nutrients[key] = Number(value);
     }
+    const basis = reading ? Number(data.get("basis")) : 100;
     onFood({ id: crypto.randomUUID(), name, category: "Manual", unit, aliases: [],
-      portion: 100, portionLabel: `100 ${unit}`, source: "manual", nutrients });
+      portion: 100, portionLabel: `100 ${unit}`, source: "manual", nutrients: normalizeLabel(nutrients, basis) });
   }
   return (
     <form className="nt-stack" onSubmit={submit}>
       <label className="nt-field">Food name<input name="name" defaultValue={initialName.slice(0, 100)} required maxLength={100} onChange={(event) => event.currentTarget.setCustomValidity("")} /></label>
-      <label className="nt-field">Label basis
-        <select value={unit} onChange={(event) => setUnit(event.currentTarget.value === "ml" ? "ml" : "g")}>
-          <option value="g">Per 100 g</option><option value="ml">Per 100 ml</option>
-        </select>
-      </label>
-      <p className="nt-muted">Enter the label values per 100 {unit}. Leave unreported nutrients blank.</p>
+      {reading ? <>
+        <p className="nt-notice">Check each value against a single column. Leave missing nutrients blank.</p>
+        <div className="nt-fields">
+          <label className="nt-field">Values per
+            <input type="number" name="basis" inputMode="decimal" step="any" min={0.1} max={5000} required
+              defaultValue={reading.basis} placeholder="Printed amount" />
+          </label>
+          <label className="nt-field">Label unit
+            <select value={unit} required onChange={event => setUnit(event.currentTarget.value === "ml" ? "ml" : "g")}>
+              <option value="" disabled>Choose unit</option><option value="g">grams (g)</option><option value="ml">millilitres (ml)</option>
+            </select>
+          </label>
+        </div>
+      </> : <>
+        <label className="nt-field">Label basis
+          <select value={unit} onChange={(event) => setUnit(event.currentTarget.value === "ml" ? "ml" : "g")}>
+            <option value="g">Per 100 g</option><option value="ml">Per 100 ml</option>
+          </select>
+        </label>
+        <p className="nt-muted">Enter the label values per 100 {unit}. Leave unreported nutrients blank.</p>
+      </>}
       <div className="nt-fields">
         {labelNutrients.slice(0, 4).map((key) => (
           <label className="nt-field" key={key}>{nutrientInfo[key].label} ({nutrientInfo[key].unit})
-            <input name={key} type="number" inputMode="decimal" min={0} step="any" max={100000} required={key === "calories"} />
+            <input name={key} type="number" inputMode="decimal" min={0} step="any" max={100000} required={key === "calories"}
+              defaultValue={reading?.values[key]} />
           </label>
         ))}
       </div>
       <details className="nt-disclosure">
-        <summary>More nutrients <ChevronRight size={16} aria-hidden="true" /></summary>
+        <summary>More nutrients{reading && ` (${labelNutrients.slice(4).filter(key => reading.values[key] !== undefined).length} read)`} <ChevronRight size={16} aria-hidden="true" /></summary>
         <div className="nt-fields">
           {labelNutrients.slice(4).map((key) => (
             <label className="nt-field" key={key}>{nutrientInfo[key].label} ({nutrientInfo[key].unit})
-              <input name={key} type="number" inputMode="decimal" min={0} max={100000} step="any" />
+              <input name={key} type="number" inputMode="decimal" min={0} max={100000} step="any" defaultValue={reading?.values[key]} />
             </label>
           ))}
         </div>
       </details>
-      <button className="ca-button" type="submit">Continue to portion</button>
+      <button className="ca-button" type="submit">{reading ? "Confirm label" : "Continue to portion"}</button>
     </form>
   );
 }

@@ -2,7 +2,7 @@ import { z } from "zod";
 import { foodSchema, type Food, type Nutrients } from "./model";
 
 // Combining marks carry vowels and other distinctions in Indian scripts.
-function normalize(text: string) {
+export function normalize(text: string) {
   return text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
 }
 
@@ -51,6 +51,7 @@ export function findIngredients(foods: Food[], query: string, category = "All") 
   const matches = findFoods(foods, query, category);
   if (matches.length) return { matches, alternatives: false };
   // A brand or bone-in cut isn't an alias for a specific edible-meat profile.
+  if (/\b(cooked|fried|roasted|boiled|stewed|grilled|baked|after cooking)\b/i.test(query)) return { matches: [], alternatives: false };
   const meat = normalize(query).split(" ").find(term => ["mutton", "goat", "lamb", "chicken"].includes(term));
   const alternatives = meat ? findFoods(foods, meat, category).filter(food =>
     food.category === "Meat and poultry" && food.catalog?.preparation === "raw" &&

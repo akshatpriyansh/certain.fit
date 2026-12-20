@@ -45,6 +45,35 @@ function fixture(t, database) {
 // Half a second of synthetic silence, mono AAC, 24 kHz.
 const clip = readFileSync(new URL("./fixtures/voice-silence.m4a", import.meta.url));
 
+test("the food resolver uses a single member-scoped batch and polls without submitting a second job", async t => {
+  t.mock.method(console, "warn", () => {});
+  const old = process.env.FOOD_LOOKUP_PROVIDER;
+  process.env.FOOD_LOOKUP_PROVIDER = "off";
+  t.after(() => { if (old === undefined) delete process.env.FOOD_LOOKUP_PROVIDER; else process.env.FOOD_LOOKUP_PROVIDER = old; });
+  const requestId = randomUUID();
+  const batch = { requestId, items: [{ key: "a", market: "IN", product: "tempeh", preparation: "cooked", unit: "g" }] };
+  let calls = 0;
+  const call = fixture(t, (url, method, body) => {
+    calls++;
+    assert.equal(method, "POST");
+    assert.equal(body.owner_id, owner);
+    assert.equal(body.batch_id, requestId);
+    if (calls === 1) {
+      assert.equal(url.pathname, "/rest/v1/rpc/request_food_resolution");
+      assert.equal(body.service, null);
+      assert.equal(body.products.length, 1);
+    } else assert.equal(url.pathname, "/rest/v1/rpc/food_resolution_status");
+    return { requestId, revision: 1, items: [{ key: "a", status: "not_found" }], provider: null };
+  });
+  assert.equal((await call("foods/resolve", { ...batch, transcript: "do not send" })).status, 400);
+  assert.equal((await call("foods/resolve", batch)).status, 200);
+  assert.equal(calls, 1);
+  assert.equal((await call(`foods/resolutions/${requestId}`)).status, 200);
+  assert.equal((await call(`foods/resolutions/${requestId}`, {})).status, 405);
+  assert.equal((await call("foods/worker")).status, 403);
+  assert.equal(calls, 2);
+});
+
 test("a private label and its recipe sync under the signed-in account only with a complete receipt", async t => {
   const label = { id: randomUUID(), source: "manual", name: "My curd", category: "Manual", aliases: [],
     portion: 100, portionLabel: "100 g", unit: "g", nutrients: { calories: 70 } };

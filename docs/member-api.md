@@ -59,6 +59,9 @@ fictional `PUT /daily-checkin` body:
 | `POST` or `PATCH /sync/telemetry` | `summary`, `workouts` (up to 40), `measurements` (120), `nutrition_days` (30), optional string `backup_snapshot` (2,000,000 UTF-8 bytes). At least one section. | Check `synced`, `partial_updates`, `activity_version`, `backup_saved`, `updated_at`. Acknowledge a pending backup only when it was actually saved. |
 | `POST /sync/habits` | `habits`, `entries`, integer `cursor` starting at 0. At most 300 registrations and edits combined. | `habits`, `entries`, `accepted`, `cursor`, `more`. Apply winning edits, persist the returned cursor and repeat while `more`. |
 | `POST /sync/food-library` | `cursor` starting at 0 and `changes` (0–8 saved foods or recipes). Both tiers. | `items`, `cursor`, `more`. A successful write returns the stored item, not just a count. |
+| `POST /foods/resolve` | Section 14. `requestId` (UUID), 1–40 unique `items` with product, optional brand, market, preparation, unit and key. For an approved external request only, include `consent` tied to a prior request. | `requestId`, `revision`, `provider` and ordered `items` with matches, choices, pending work, permission requirements or explicit misses. |
+| `GET /foods/resolutions/{requestId}` | Section 14. Own receipt only, no body. | Same response, updated job results. Never starts a provider call. |
+| `POST /foods/report` | Section 14. `foodId` (private discovery UUID). | `reported: true` after invalidation. Does not change the diary or another account. |
 | `GET /events` | `limit` defaults to 50; maximum 200 | Recent account events, sorted by occurrence time. |
 | `POST /events` | One event or `events` array, up to 100 per request. Use stable `event_uuid`, `event_name`, `client_ts` and minimal event-specific fields. | `saved`, `accepted`. Accepted inputs are not necessarily new rows. Never send audio, access tokens or journal text. |
 
@@ -102,6 +105,15 @@ Habit registrations contain `key`, `title`, `category`, `started_on` and
 `personal:` or `coach:` identity. Never join by title.
 
 ## Private food library
+
+See [meal resolution and rollout](meal-resolution.md#rollout-and-rollback)
+for section 14, the `certainFoodResolution` handler and publication. These
+routes require a separate migration; do not infer deployment from this file.
+Discovery snapshots can be ingredients of a saved recipe, never standalone
+private label uploads. The `discovery` field distinguishes a sourced match
+from an explicitly accepted estimate, and retains method, provider, checked
+time, preparation, note and optional HTTPS citation. A reviewed package
+instead has `catalog` with optional `sourceUrl`, `brand` and `product`.
 
 This is a collection of reusable items, not a backup of the diary, an AI
 transcript, or a submission to the public catalogue. Store the original label
@@ -147,6 +159,95 @@ per 100 **g or ml**, not the calories scaled to today's portion. For example:
   Validate all winners, keep edits made in flight, and commit items and cursor
   together. Continue while `more` or pending edits remain. Missing rows never
   mean deletion. Removing a meal doesn't remove its reusable ingredients.
+
+### Checking on-device nutrition labels
+
+1. Ship the hosted diary before the iOS build containing `NutritionLabelReader`
+   and the updated camera usage description. Neither alone enables scanning.
+   Check `certainMealInput` capabilities at runtime: `scanLabel: true` means
+   Apple Vision is available independently of dictation and Apple Intelligence.
+   With the flag absent (including build 58), **Enter label** must still work,
+   including on a short screen. No additional API, bucket or migration is needed.
+2. Use a synthetic nutrition table on an isolated account. In **Log meal**,
+   type one ingredient, then **Scan label**. Check both **Take photo** on a
+   phone and **Choose photo**. The image (up to 12 MiB) crosses the local
+   WebKit bridge only; Vision returns text rows to the requesting view.
+   Verify cancellation and a retry without losing the typed ingredient.
+3. Compare the editable fields to the photo. Prefer the per-100 column, not
+   the serving or daily-value percentage beside it. For a serving-only label,
+   120 kcal per 30 g should store 400 kcal per 100 g and log 60 kcal for 15 g.
+   Keep ml separate from grams and preserve blanks rather than recording zero.
+   Replace an existing row and check **Undo** restores its previous values.
+4. Confirming a label only updates the draft. Close without saving and check
+   that no item was queued. Repeat and **Save**. Inspect the isolated
+   `certainFoodLibrary` batch: expect a `manual` food with per-100 values and,
+   if selected, a recipe. Never persist a photo, preview URL or raw OCR rows
+   in the diary, telemetry or sync payload.
+
+### Private Cloud Compute preflight
+
+This is a release checklist, not an enabled service. `MealInterpreter` uses
+`SystemLanguageModel.default` on-device. A successful Siri answer is not a
+capability check for this app. Private Cloud Compute (PCC) is a separate
+native model, not an API key or a hosted setting.
+
+1. Check [Apple's eligibility rules](https://developer.apple.com/private-cloud-compute/)
+   for the team that owns `fit.certain.app`. Eligible developers have no
+   cloud API charge. If eligibility is lost, Apple allows six months to migrate.
+
+   - The Account Holder must confirm **enrollment**, not just eligibility,
+     in the [App Store Small Business Program](https://developer.apple.com/app-store/small-business-program/).
+     A working TestFlight account is not proof. To enroll, check **App Store
+     Connect → Business → Agreements → Paid Apps** for the latest accepted
+     agreement, even if the app is free. Include associated developer accounts
+     and applicable transfers when checking Apple's USD 1 million proceeds
+     ceiling for the previous calendar year and the current year to date.
+   - Check **App Store Connect → Analytics → First-Time Downloads** for each
+     app. Each must have fewer than two million. Apple permits TestFlight and
+     ad hoc testing and excludes those installs from this count.
+   - In **Certificates, Identifiers & Profiles → Identifiers → fit.certain.app
+     → Capability Requests**, [check status](https://developer.apple.com/help/account/capabilities/capability-requests/)
+     before the Account Holder [requests PCC](https://developer.apple.com/contact/request/private-cloud-compute/).
+     The App Store Connect API's list of enabled capabilities does not tell
+     you whether a managed request is pending, approved or declined. Approval,
+     enabling the capability on the app ID and signing a new app are separate.
+
+2. Before testing a cloud-enabled build, check the signed app, not just its
+   source entitlements. With `ARCHIVE_PATH` set to that build's `.xcarchive`,
+   run the following on macOS. Both checks must print `True`. Build 58
+   has neither grant. Do **not** send a probe prompt without the grant:
+   [Apple documents](https://developer.apple.com/documentation/foundationmodels/detecting-available-apple-foundation-models)
+   that `isAvailable` can be true but the first request can terminate the app.
+
+   ```bash
+   app="$ARCHIVE_PATH/Products/Applications/Certain.app"
+   codesign -d --entitlements - --xml "$app" |
+     python3 -c 'import plistlib,sys; print(plistlib.loads(sys.stdin.buffer.read()).get("com.apple.developer.private-cloud-compute") is True)'
+   security cms -D -i "$app/embedded.mobileprovision" |
+     python3 -c 'import plistlib,sys; print(plistlib.loads(sys.stdin.buffer.read())["Entitlements"].get("com.apple.developer.private-cloud-compute") is True)'
+   ```
+
+3. Only in entitled iOS 27+ builds, check `PrivateCloudComputeLanguageModel`
+   availability **and** `quotaUsage.isLimitReached`. Test approaching and
+   exhausted quotas under **Edit Scheme → Run → Options → Simulated Apple
+   Foundation Models Availability**. Also test no network, a service failure,
+   and an older device. Keep local matching, manual entry and the draft
+   usable in all cases. Never promise a fixed number of requests or require
+   cloud access to save a meal. See [Apple's usage guidance](https://developer.apple.com/documentation/foundationmodels/adding-server-side-intelligence-with-private-cloud-compute).
+4. Distinguish [missing food references](../README.md#nutrition-diary-and-coach-handoff)
+   from interpretation failures. A cloud session using the current extraction
+   instructions still cannot supply missing nutrition. Prefer verified matches.
+   If estimating an unknown food, disclose that its description goes to PCC,
+   send only the necessary ingredient details, and show the editable estimate
+   separately from verified data. Never send diary history, account details,
+   recordings or label photos with a lookup.
+5. Treat App Review separately from entitlement approval. Before releasing
+   cloud entry, check the in-app disclosure, `public/privacy.html` and App
+   Store privacy answers against the actual data flow. Distinguish processing
+   a food description from retaining a saved food or recipe in the member's
+   library. Keep estimates subject to review, not automated medical decisions.
+   See [Foundation Models use requirements](https://developer.apple.com/support/terms/acceptable-use-requirements-for-the-foundation-models-framework/)
+   and [App Review guidelines 1.4 and 5.1](https://developer.apple.com/app-store/review/guidelines/).
 
 ### Food library rollout
 

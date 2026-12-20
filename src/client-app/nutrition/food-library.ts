@@ -28,7 +28,7 @@ function enqueue(diary: Diary, kind: Edit["kind"], id: string): Diary {
 
 export function rememberFood(diary: Diary, food: Food): Diary {
   // V1 recipe snapshots also use source "manual" for catalog ingredients.
-  if (food.catalog || (food.source !== "manual" && food.source !== "barcode")) return diary;
+  if (food.catalog || food.discovery || (food.source !== "manual" && food.source !== "barcode")) return diary;
   const foods = diary.personalFoods ?? [];
   if (foods.some(row => row.id === food.id)) return diary;
   return enqueue({ ...diary, personalFoods: [food, ...foods] }, "food", food.id);

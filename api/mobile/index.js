@@ -1,8 +1,11 @@
 import crypto from "node:crypto";
+import { waitUntil } from "@vercel/functions";
 import { coachingRequest, day, readCoachingVoice } from "../../lib/coaching.js";
 import { voiceStorage } from "../../lib/coaching-voice.js";
 import { confirmsHabitBatch, habitBatch } from "../../lib/habits.js";
 import { confirmsFoodLibrary, foodLibraryBatch } from "../../lib/food-library.js";
+import { resolutionRequest } from "../../lib/food-resolution.js";
+import { foodService, runFoodJobs } from "../../lib/food-provider.js";
 
 const MAX_REPORT_BYTES = 25 * 1024 * 1024;
 const ALLOWED_MIME_TYPES = new Set(["application/pdf", "image/png", "image/jpeg"]);
@@ -534,7 +537,24 @@ export default async function handler(req, res) {
   }
 
   try {
+    if (route === "foods/worker") {
+      if (req.method !== "GET" || !process.env.CRON_SECRET || req.headers.authorization !== `Bearer ${process.env.CRON_SECRET}`) {
+        return res.status(403).json({ error: "Worker authorization required." });
+      }
+      await runFoodJobs((path, options) => sbRest(sb, path, options), null, null);
+      return res.status(200).json({ ok: true });
+    }
     const identity = await verifyWorkOSAccessToken(req);
+
+    if (route === "foods/resolve" || route === "foods/report" || route.startsWith("foods/resolutions/")) {
+      const rest = (path, options) => sbRest(sb, path, options);
+      const owner = identity.workosUserId;
+      const result = await resolutionRequest(rest, owner, req.method, route, parseJsonBody(req), foodService());
+      if (route === "foods/resolve" && result.items.some(item => item.status === "pending")) {
+        waitUntil(runFoodJobs(rest, owner, result.requestId).catch(() => console.warn("Food lookup worker interrupted.")));
+      }
+      return res.status(200).json(result);
+    }
 
     if (route === "sync/food-library") {
       if (req.method !== "POST") return res.status(405).json({ error: "Use POST." });

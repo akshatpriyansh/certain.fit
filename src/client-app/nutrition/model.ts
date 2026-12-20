@@ -49,6 +49,8 @@ const carbBasis = z.enum(["total", "available", "available_monosaccharide", "uns
 const catalogInfo = z.object({
   preparation: z.string().min(1).max(30), method, carbBasis,
   reference: z.string().regex(/^(usda|cofid|ausnut|mext|katori|barbell|ai-upper|label|maker):[\w-]+$/).max(70),
+  sourceUrl: z.string().max(512).url().startsWith("https://").optional(),
+  brand: z.string().trim().min(1).max(80).optional(), product: z.string().trim().min(1).max(100).optional(),
   note: z.string().max(200).optional(), gtin: z.string().regex(/^\d{8,14}$/).optional(),
   excludeFromRecipes: z.literal(true).optional(),
 });
@@ -58,11 +60,18 @@ export const catalogLabels: Record<z.infer<typeof method>, string> = {
   ai_upper_estimate: "AI upper estimate", label_only: "Package label",
 };
 
+export const discoverySchema = z.object({
+  method: z.enum(["estimate", "sourced"]), provider: z.enum(["openai", "google"]),
+  preparation: z.enum(["raw", "cooked", "as-sold"]), checkedAt: z.number().int().positive(),
+  note: z.string().trim().min(1).max(200), url: z.string().max(512).url().startsWith("https://").optional(),
+}).refine(value => value.method !== "sourced" || !!value.url);
+
 export const foodSchema = z.object({
   id, name, category: z.string().max(80), aliases: z.array(z.string()),
   unit: z.enum(["g", "ml"]), portion: amount, portionLabel: z.string().max(80),
   source: z.enum(["usda", "barcode", "manual", "catalog"]), sourceId: z.string().max(70).optional(),
   catalog: catalogInfo.extend({ revision }).optional(),
+  discovery: discoverySchema.optional(),
   nutrients: nutrientsSchema,
 });
 export type Food = z.infer<typeof foodSchema>;
@@ -73,6 +82,18 @@ export const catalogItemSchema = foodSchema.pick({ id: true, name: true, categor
     method: method.exclude(["recipe_estimate"]),
   }),
   nutrients: nutrientsSchema.required({ protein: true, carbs: true, fat: true }),
+});
+export const preparedIngredientSchema = catalogItemSchema.extend({
+  catalog: z.union([
+    catalogItemSchema.shape.catalog.extend({
+      preparation: z.enum(["cooked", "boiled"]), method: z.literal("reference"),
+      carbBasis: z.literal("total"), reference: z.string().regex(/^usda:\d+$/),
+    }),
+    catalogItemSchema.shape.catalog.extend({
+      preparation: z.literal("cooked"), method: z.literal("label_only"), reference: z.string().regex(/^maker:[a-f0-9]{32}$/),
+      carbBasis: z.literal("total"),
+    }).required({ sourceUrl: true, brand: true, product: true }),
+  ]),
 });
 const ingredientSchema = z.object({ food: foodSchema, amount, label: name.optional(), packGrams: amount.optional() });
 export type Ingredient = z.infer<typeof ingredientSchema>;

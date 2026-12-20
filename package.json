@@ -10,7 +10,7 @@
     "build:dev": "vite build --mode development",
     "lint": "eslint .",
     "test:estimator": "node --test scripts/test-estimator.cjs",
-    "test:nutrition": "node --test scripts/test-nutrition.cjs",
+    "test:nutrition": "node --test scripts/test-nutrition.cjs scripts/test-food-resolution.mjs",
     "preview": "vite preview"
   },
   "dependencies": {
@@ -43,6 +43,7 @@
     "@radix-ui/react-toggle-group": "^1.1.10",
     "@radix-ui/react-tooltip": "^1.2.7",
     "@tanstack/react-query": "^5.83.0",
+    "@vercel/functions": "^4.0.0",
     "@zxing/browser": "0.1.5",
     "@zxing/library": "0.21.3",
     "class-variance-authority": "^0.7.1",
@@ -67,6 +68,7 @@
     "zod": "^3.25.76"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
     "@eslint/js": "^9.32.0",
     "@tailwindcss/typography": "^0.5.16",
     "@types/node": "^22.16.5",

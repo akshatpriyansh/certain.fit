@@ -23,6 +23,11 @@ export function IngredientNutrition({ food, amount, detailed = false }: {
       {amount === undefined ? <span className="nt-nutrition-basis">Per 100 {food.unit}</span> :
         detailed && <span className="nt-nutrition-basis">For {number(amount, 3)} {food.unit}</span>}
       <NutritionLine values={nutrients} />
+      {food.discovery && <div className="ml-evidence">
+        <span>{food.discovery.method === "estimate" ? "AI estimate" : "Web match"} · {food.discovery.provider === "openai" ? "OpenAI" : "Google Gemini"}</span>
+        <p>{food.discovery.note}</p>
+        {food.discovery.url && <a href={food.discovery.url} target="_blank" rel="noreferrer">Source: {new URL(food.discovery.url).hostname}</a>}
+      </div>}
       {reportedCarbs !== undefined && <span className="nt-muted">
         {food.catalog.carbBasis === "unspecified" ? "Reported" : "Available"} carbs: {number(reportedCarbs)} g · not counted as total carbs
       </span>}

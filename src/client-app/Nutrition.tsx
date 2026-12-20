@@ -4,6 +4,7 @@ import { useLocation, useSearchParams } from "react-router-dom";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { loadCatalog, watchCatalog } from "./nutrition/catalog-cache";
 import { rememberFood, savePersonalRecipe } from "./nutrition/food-library";
+import { resumeDiscoveries } from "./nutrition/food-resolution";
 import { type DiaryDestination, foodLibraryBridge, listenForDiaryDestination, memberFeatures, openMealFeedback, publishNativeEvent, publishNativeTargets } from "./app-host";
 import bowlImage from "./nutrition/assets/meal-bowl.webp";
 import {
@@ -791,6 +792,18 @@ function WeeklyShoppingPanel({
 export default function Nutrition({ diary, changeDiary, coachPlan = null, onCloseMealSheet }: Props) {
   const catalog = useCatalog(diary.personalFoods);
   const library = useFoodLibrarySync(changeDiary);
+  useEffect(() => {
+    const recover = () => void resumeDiscoveries().catch(() => console.warn("Food lookup recovery unavailable."));
+    recover();
+    window.addEventListener("online", recover);
+    window.addEventListener("certain:member-features", recover);
+    document.addEventListener("visibilitychange", recover);
+    return () => {
+      window.removeEventListener("online", recover);
+      window.removeEventListener("certain:member-features", recover);
+      document.removeEventListener("visibilitychange", recover);
+    };
+  }, []);
   const [params, setParams] = useSearchParams();
   const location = useLocation();
   const [view, setView] = useState<Panel>("Diary");
@@ -1175,7 +1188,7 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
           {foodLibraryBridge() && " Your custom foods and recipes sync privately with your account."}</p>
       </>}
 
-      <MealActions open={openLogger} />
+      <MealActions open={openLogger} hidden={!!picker} />
       {mealDialogs}
       {editingTargets && <TargetsEditor targets={diary.targets} editable={canEditTargets} close={() => setEditingTargets(false)}
         save={(targets) => {

@@ -2,6 +2,7 @@
 import { createServer } from "node:http";
 import { coachingRequest, readCoachingVoice } from "../lib/coaching.js";
 import { foodLibraryBatch } from "../lib/food-library.js";
+import { foodBatch } from "../lib/food-resolution.js";
 import { habitBatch } from "../lib/habits.js";
 
 const owner = "user_uitest";
@@ -129,7 +130,7 @@ const server = createServer(async (req, res) => {
     return respond(200, { saved: true, accepted: events.length });
   }
   const url = new URL(req.url, "http://127.0.0.1");
-  if (!["/api/mobile/coaching","/api/mobile/coaching/voice","/api/mobile/sync/habits","/api/mobile/sync/food-library"].includes(url.pathname)) return respond(404, { error: "Unknown fixture route." });
+  if (!["/api/mobile/coaching","/api/mobile/coaching/voice","/api/mobile/sync/habits","/api/mobile/sync/food-library","/api/mobile/foods/resolve"].includes(url.pathname)) return respond(404, { error: "Unknown fixture route." });
   const rest = async (path, options = {}) => {
     const now = new Date().toISOString();
     if (path.startsWith("app_weekly_checkins")) {
@@ -165,6 +166,15 @@ const server = createServer(async (req, res) => {
     }
     let data = "";
     for await (const chunk of req) data += chunk;
+    if (url.pathname === "/api/mobile/foods/resolve") {
+      const { requestId, items } = foodBatch(JSON.parse(data));
+      if (items.length !== 1 || items[0].product !== "fixture curd") return respond(400, { error: "Expected one isolated miss." });
+      return respond(200, { requestId, revision: 1, items: [{ key: items[0].key, status: "matched", food: {
+        id: "fixture-curd", name: "Fixture curd", source: "catalog", category: "Dairy", unit: "g", aliases: [],
+        portion: 100, portionLabel: "100 g", nutrients: { calories: 68, protein: 3.2, carbs: 4.8, fat: 4 },
+        catalog: { revision: "a".repeat(64), preparation: "as-sold", method: "reference", reference: "usda:171284", carbBasis: "total" },
+      } }] });
+    }
     if (url.pathname === "/api/mobile/sync/food-library") return respond(200, fixtureLibrary(JSON.parse(data)));
     if (url.pathname === "/api/mobile/sync/habits") return respond(200, fixtureHabits(JSON.parse(data)));
     respond(200, await coachingRequest(rest, owner, req.method, JSON.parse(data || "{}"), voiceStorage));

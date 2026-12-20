@@ -298,15 +298,18 @@ the person can do more.
 
 ### Nutrition diary and coach handoff
 
-1. In **Nutrition**, select a day and tap **Log food** above the app tabs.
+1. In **Nutrition**, select a day and tap **Log meal** above the app tabs.
    Type a whole meal or use **Dictate**. Include ingredient weights in grams.
-   For example, `350 g bone-in mutton (240 g meat), 40 g curd, 10 g mustard oil`.
-   **Review meal** shows the matches, grams, calories and macros. Tap a name
+   For example, `350 g raw bone-in mutton (240 g meat), 40 g curd, 10 g mustard oil`.
+   Tap **Log meal** inside the card to see every ingredient. Answer the
+   highlighted questions or dictate a correction. Tap **Log meal** again
+   to jump to the first missing detail or open **Meal details** when ready.
+   Closing that dialog returns to the same draft. Tap a name in the review
    to correct a match or enter a label. Only edible grams count. Do not use
    a generic ingredient as an exact brand match or convert ml to g.
    Say or type a correction such as `oil to 8 g`, then **Apply**. Tap the
    calorie total to override it; changing an ingredient recalculates it.
-   Edit the suggested name or leave it as is. **Save meal** logs the portion
+   Edit the suggested name or leave it as is. **Save** logs the portion
    once; **Save to Recipes** optionally keeps a reusable copy. Open a logged
    meal and choose **Edit meal** to change that entry rather than add another.
 2. **Recipes → New recipe** saves ingredients and yield. Paste a YouTube video
@@ -319,7 +322,11 @@ the person can do more.
 3. **Scan** uses the camera on supported HTTPS devices, an uploaded barcode
    photo or a typed EAN/UPC. Only the barcode goes to Open Food Facts for lookup;
    the camera frame or photo is decoded on the device. Match the result to the
-   package and use the label manually if the product or its values are missing.
+   package. On iOS builds with **Log meal → Scan label**, photograph the
+   nutrition table or choose a photo. Check the amount, unit, calories and
+   nutrients against one printed column before confirming. Then enter the
+   amount eaten, not the size of the package. To replace an ingredient, tap
+   its name and **Scan label instead**. Older builds still offer **Enter label**.
 4. Finish the full day's log and select **Mark day complete**. The trend looks
    back seven days and needs at least four complete days with values for each
    nutrient. Missing values are not zero. An average under 75% of the FDA
@@ -343,25 +350,56 @@ measurement chart are separate. The static Home step target is not a pedometer.
 **On-device meal input.** The signed-in iOS app exposes `certainMealInput`
 only to the Nutrition main frame in the active account's WebKit store. It
 uses Apple’s on-device Foundation Models on compatible iOS 26+ devices when
-available. There is no paid provider fallback. The model extracts food names
-and phrases; measured quantities are checked against the user's text. The
+available. This path does not automatically escalate to
+[Private Cloud Compute](docs/member-api.md#private-cloud-compute-preflight).
+Simple descriptions bypass the model. For complex text the phone can start
+after a 400 ms pause and reuse the same extraction on submit. A changed
+description cancels the old request. Quantities and preparation must be
+grounded in the user's text or supplied by the member, not guessed. The
 diary calculates nutrients locally and never auto-saves a model result.
 Without model support, enter measured ingredients separated by commas,
 search manually or scan. Direct dictation requires permission and an
 available on-device speech recognizer. Otherwise use keyboard dictation.
 No microphone recording, raw prompt or model transcript is sent to the API.
 
+**Diagnosing a missing food.** If **Meal details** shows the right name and
+weight but asks for a match, check the personal library and the active
+ingredient catalogue before troubleshooting Apple Intelligence. For example,
+`cooked rice 100g` needs the v2 catalogue or a personal cooked rice label.
+The first release's snapshot did not contain cooked ingredients.
+Do not substitute dry rice: USDA long-grain white rice is
+130 kcal/100 g cooked without salt (169757) versus 365 dry (169756). Changing
+the model or enabling cloud inference would not change this lookup. To reuse
+a known value, tap the unmatched ingredient, choose **Enter label instead**,
+keep the exact name and enter its per-100-g values. Apply the change and
+save the meal. Reopen **Log meal** and repeat the phrase to check the match.
+
+**Before changing meal matching or AI providers**, check interpretation and
+food selection separately. Replay `100 g dry rice`, `100 g cooked rice` and
+`100 g chawal` in a clean diary. The first two must never share a profile.
+If both states are offered, do not resolve the third by name length or
+catalogue order: `rice`, `chawal` and `चावल` occur on both records in the
+authoring data. Also check `150 g homemade dal` with the model search term
+`dal`: a dry lentil match would count 537 kcal without knowing the recipe.
+Test replacements, missing oil and bone-in weights with and without AI.
+For a nutrition estimate comparison, use public or synthetic examples, hide
+reference values from the prompt, and compare per-100-g energy and protein
+against the **same preparation**. Count large errors, omitted ingredients
+and incorrect matches separately from requests for clarification.
+
 **Food catalogue delivery.** Nutrition and the embedded Home meal sheet use
-`public/foods/catalog.json` and its immutable `india-<sha256>.json` file.
-The manifest must have `scope: "ingredients"`. This release uses a separate
-`ingredients` cache key so a fresh older, mixed catalogue cannot populate
-ingredient search. Each item must be tagged `kind: "ingredient"` and have a
-raw, dry or as-sold preparation. The exporter also excludes breads, blends
+`public/foods/v2/catalog.json` and its immutable `india-<sha256>.json` file.
+Keep v1 and its URL intact for older readers. The v2 manifest must have
+`scope: "ingredients"` and uses the separate `ingredients-v2` cache key.
+The last valid v1 ingredients can bootstrap offline upgrades. Each item must
+be tagged `kind: "ingredient"`. In addition to raw, dry or as-sold foods,
+v2 accepts 54 reviewed cooked or boiled single-ingredient USDA references
+with total carbohydrate. The exporter still excludes breads, blends
 and prepared pantry products. Keep the broader diary schema for old entries
 and saved recipes; never remove a member's history to refresh the catalogue.
 After the first download, IndexedDB stores the last valid public catalogue
 separately from the personal diary. A fresh copy needs no network request.
-On opening or resuming after 24 hours, the saved copy remains usable while
+On opening or resuming after 15 minutes, the saved copy remains usable while
 the manifest is checked. A changed payload replaces it only after digest,
 schema, count and unique-ID checks. Web Locks coordinate downloads between
 views where supported. With storage disabled, the page uses memory only.
@@ -371,12 +409,13 @@ names and aliases once; searches and gram calculations are local.
 The picker distinguishes composition-table references, provisional estimates,
 AI upper estimates and named package labels. An AI
 upper estimate describes a higher-calorie preparation, not a guaranteed
-maximum. No runtime model is used. Only total carbohydrate contributes to
-the diary's total; other carb figures are shown separately when weighing.
+maximum. No runtime model calculates catalogue nutrients. Only total
+carbohydrate contributes to the diary's total; other carb figures are shown
+separately when weighing.
 Each new entry snapshots its grams, release digest, method and scaled values.
 Subsequent catalogue updates never recalculate historical entries.
 
-To cut a release, run `python3 scripts/export-foods.py /path/to/reviewed/india.sqlite`
+To build a v2 seed, run `python3 scripts/export-foods.py /path/to/reviewed/india.sqlite --version 2`
 from the repository root with a reviewed authoring snapshot. Review the
 manifest and generated file together. Only publish the public projection;
 never upload the authoring database, source archives or private review notes.

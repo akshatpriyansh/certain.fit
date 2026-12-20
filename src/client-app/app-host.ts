@@ -1,13 +1,18 @@
 type NativeMessageBridge = { postMessage: (message: unknown) => void };
 type FoodLibraryBridge = { postMessage: (batch: string) => Promise<string> };
+export type FoodResolutionBridge = { postMessage: (message: {
+  action: "resolve" | "status" | "report"; payload: string;
+}) => Promise<string> };
 type MealInputBridge = { postMessage: (message: {
-  action: "capabilities" | "interpret" | "dictate" | "finish" | "cancel";
+  action: "capabilities" | "interpret" | "dictate" | "scanLabel" | "finish" | "cancel";
   id?: string;
   text?: string;
   items?: string[];
+  photo?: string;
 }) => Promise<unknown> };
 type NativeWindow = Window & {
-  webkit?: { messageHandlers?: { certainDiary?: NativeMessageBridge; certainFoodLibrary?: FoodLibraryBridge; certainMealInput?: MealInputBridge } };
+  webkit?: { messageHandlers?: { certainDiary?: NativeMessageBridge; certainFoodLibrary?: FoodLibraryBridge;
+    certainMealInput?: MealInputBridge; certainFoodResolution?: FoodResolutionBridge } };
   __certainMemberFeatures?: { mealFeedback: boolean; managedTargets: boolean; mealSheet?: boolean };
   __certainCoachNutritionPlan?: unknown;
   __certainPendingDiaryDestination?: DiaryDestination;
@@ -21,6 +26,11 @@ function getBridge(): NativeMessageBridge | undefined {
 export function foodLibraryBridge(): FoodLibraryBridge | undefined {
   if (typeof window === "undefined" || !getBridge()) return undefined;
   return (window as NativeWindow).webkit?.messageHandlers?.certainFoodLibrary;
+}
+
+export function foodResolutionBridge(): FoodResolutionBridge | undefined {
+  if (typeof window === "undefined" || !getBridge()) return undefined;
+  return (window as NativeWindow).webkit?.messageHandlers?.certainFoodResolution;
 }
 
 export function mealInputBridge(): MealInputBridge | undefined {

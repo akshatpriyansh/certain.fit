@@ -1,15 +1,17 @@
 import { z } from "zod";
-import { catalogItemSchema, type Food } from "./model";
+import { catalogItemSchema, preparedIngredientSchema, type Food } from "./model";
 
 const manifestSchema = z.object({
-  schemaVersion: z.literal(1), scope: z.literal("ingredients"), basisGrams: z.literal(100),
+  schemaVersion: z.union([z.literal(1), z.literal(2)]), scope: z.literal("ingredients"), basisGrams: z.literal(100),
   count: z.number().int().positive().max(10000), sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  revision: z.number().int().positive().safe().optional(),
 });
 const savedSchema = manifestSchema.extend({ checkedAt: z.number().finite(), bytes: z.instanceof(ArrayBuffer) });
 type Manifest = z.infer<typeof manifestSchema>;
 type Saved = z.infer<typeof savedSchema>;
 type Catalog = { saved: Saved; foods: Food[] };
-const day = 24 * 60 * 60 * 1000;
+const refreshInterval = 15 * 60 * 1000;
+const cacheKey = "ingredients-v2";
 const listeners = new Set<(foods: Food[]) => void>();
 let active: Catalog | undefined;
 let loading: Promise<Food[]> | undefined;
@@ -17,7 +19,7 @@ let refreshing: Promise<void> | undefined;
 let retryAfter = 0;
 
 // Only public food data belongs here. A single transaction replaces the entire previous release.
-async function cache(write?: Saved): Promise<unknown> {
+async function cache(write?: Saved, key = cacheKey): Promise<unknown> {
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open("certain-public-foods", 1);
     const timeout = setTimeout(() => {
@@ -35,7 +37,7 @@ async function cache(write?: Saved): Promise<unknown> {
     return await new Promise<unknown>((resolve, reject) => {
       const tx = db.transaction("releases", write ? "readwrite" : "readonly");
       const store = tx.objectStore("releases");
-      const request = write ? store.put(write, "ingredients") : store.get("ingredients");
+      const request = write ? store.put(write, key) : store.get(key);
       tx.oncomplete = () => resolve(request.result);
       tx.onabort = () => reject(tx.error ?? new Error("Food cache update interrupted."));
     });
@@ -45,6 +47,7 @@ async function cache(write?: Saved): Promise<unknown> {
 }
 
 export async function decodeCatalog(manifest: Manifest, bytes: ArrayBuffer): Promise<Food[]> {
+  manifestSchema.parse(manifest);
   const hash = await crypto.subtle.digest("SHA-256", bytes);
   const digest = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("");
   if (digest !== manifest.sha256) throw new Error("Food catalogue checksum mismatch.");
@@ -54,7 +57,8 @@ export async function decodeCatalog(manifest: Manifest, bytes: ArrayBuffer): Pro
   const foods: Food[] = [];
   let start = performance.now();
   for (const row of rows) {
-    const food = catalogItemSchema.parse(row);
+    const cooked = ["cooked", "boiled"].includes(row?.catalog?.preparation);
+    const food = manifest.schemaVersion === 2 && cooked ? preparedIngredientSchema.parse(row) : catalogItemSchema.parse(row);
     if (ids.has(food.id)) throw new Error("Duplicate food in catalogue.");
     ids.add(food.id);
     foods.push({
@@ -74,15 +78,18 @@ async function download(previous?: Catalog): Promise<Catalog> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15000);
   try {
-    const response = await fetch("/foods/catalog.json", { signal: controller.signal, cache: "no-cache" });
+    const response = await fetch("/foods/v2/catalog.json", { signal: controller.signal, cache: "no-cache" });
     if (!response.ok) throw new Error(`Food manifest unavailable (${response.status}).`);
     const manifest = manifestSchema.parse(await response.json());
+    if (manifest.schemaVersion !== 2 || (manifest.revision ?? 0) < (previous?.saved.revision ?? 0)) {
+      throw new Error("Unexpected food catalogue version.");
+    }
     let foods: Food[], bytes: ArrayBuffer;
     if (previous && manifest.sha256 === previous.saved.sha256 && manifest.count === previous.foods.length) {
       foods = previous.foods;
       bytes = previous.saved.bytes;
     } else {
-      const payload = await fetch(`/foods/india-${manifest.sha256}.json`, { signal: controller.signal });
+      const payload = await fetch(`/foods/v2/india-${manifest.sha256}.json`, { signal: controller.signal });
       if (!payload.ok) throw new Error(`Food catalogue unavailable (${payload.status}).`);
       bytes = await payload.arrayBuffer();
       foods = await decodeCatalog(manifest, bytes);
@@ -97,12 +104,12 @@ async function download(previous?: Catalog): Promise<Catalog> {
 
 function isFresh(saved: Saved) {
   const age = Date.now() - saved.checkedAt;
-  return age >= 0 && age < day;
+  return saved.schemaVersion === 2 && age >= 0 && age < refreshInterval;
 }
 
 async function restore(freshOnly = false): Promise<Catalog | undefined> {
   try {
-    const record = await cache();
+    const record = await cache() ?? (freshOnly ? undefined : await cache(undefined, "ingredients"));
     if (record === undefined) return;
     const saved = savedSchema.parse(record);
     if (freshOnly && !isFresh(saved)) return;
@@ -112,7 +119,7 @@ async function restore(freshOnly = false): Promise<Catalog | undefined> {
   }
 }
 
-async function update(previous?: Catalog) {
+async function update(previous?: Catalog, revision = 0) {
   if (!navigator.locks) return download(previous);
   // The Home sheet and Nutrition tab share storage but have separate JS runtimes.
   const waiting = new AbortController();
@@ -120,7 +127,8 @@ async function update(previous?: Catalog) {
   try {
     return await navigator.locks.request("certain-public-foods:update", { signal: waiting.signal }, async () => {
       clearTimeout(timeout);
-      return await restore(true) ?? download(previous);
+      const saved = await restore(true);
+      return saved && (saved.saved.revision ?? 0) >= revision ? saved : download(previous);
     });
   } catch (error) {
     if (!waiting.signal.aborted) throw error;
@@ -131,11 +139,17 @@ async function update(previous?: Catalog) {
   }
 }
 
-function refreshIfDue() {
-  if (!active || refreshing || Date.now() < retryAfter || navigator.onLine === false || isFresh(active.saved)) return;
-  refreshing = update(active).then(next => {
+export function catalogRevision() {
+  return active?.saved.revision ?? 0;
+}
+
+export function refreshIfDue(revision = 0) {
+  if (!active || refreshing || Date.now() < retryAfter || navigator.onLine === false ||
+      (isFresh(active.saved) && revision <= catalogRevision())) return;
+  refreshing = update(active, revision).then(next => {
     const changed = active?.foods !== next.foods;
     active = next;
+    if (revision > catalogRevision()) retryAfter = Date.now() + 60_000;
     if (changed) listeners.forEach(listener => listener(next.foods));
   }).catch(error => {
     retryAfter = Date.now() + 60_000;
