@@ -208,7 +208,7 @@ export function ManualFood({ onFood, initialName = "", reading }: {
             <option value="g">Per 100 g</option><option value="ml">Per 100 ml</option>
           </select>
         </label>
-        <p className="nt-muted">Enter the label values per 100 {unit}. Leave unreported nutrients blank.</p>
+        <p className="nt-muted">Enter calories per 100 {unit} from the label. Other nutrients are optional.</p>
       </>}
       <div className="nt-fields">
         {labelNutrients.slice(0, 4).map((key) => (

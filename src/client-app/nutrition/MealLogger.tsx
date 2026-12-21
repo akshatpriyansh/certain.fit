@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
-import { ArrowRight, ArrowUp, AudioLines, Barcode, BookOpen, Camera, Check, CheckCircle2, ChevronDown, ChevronLeft, CircleHelp, CornerDownRight, Leaf, Mic, Pencil, Plus, Search, Sparkles, Square, Undo2 } from "lucide-react";
+import { ArrowRight, ArrowUp, AudioLines, Barcode, BookOpen, Camera, Check, CheckCircle2, ChevronDown, ChevronLeft, CircleHelp, Leaf, Mic, Pencil, Plus, Search, Sparkles, Square, Undo2 } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { foodResolutionBridge, setDiarySheetVisible } from "../app-host";
 import BarcodeLookup from "./BarcodeLookup";
@@ -46,12 +46,17 @@ function IngredientIcon({ item }: { item: MealLine }) {
     <i style={{ backgroundPositionX: `${plate * 25}%` }} />}</span>;
 }
 
+function needsNutrition(row: MealLine) {
+  return !row.food && !row.lookup?.choices && row.lookup?.status !== "pending" && row.lookup?.status !== "needs_permission";
+}
+
 function matchLabel(item: MealLine) {
   const food = item.food;
   if (item.lookup?.status === "pending") return "Checking nutrition…";
-  if (item.lookup?.status === "needs_permission") return "Needs a lookup";
+  if (item.lookup?.status === "needs_permission") return "Waiting for permission";
+  if (item.lookup?.status === "unavailable") return "Nutrition lookup unavailable";
   if (item.lookup?.status === "choice") return "Choose a product";
-  if (!food) return "Choose a match or enter a label";
+  if (!food) return "Nutrition missing";
   if (food.discovery) return `${food.discovery.method === "estimate" ? "AI estimate" : "Web source"} · ${item.lookup?.status === "cached" ? "On this phone" : food.discovery.preparation}`;
   if (item.lookup?.status === "matched") return `Certain · ${food.name}`;
   const info = food.catalog;
@@ -172,9 +177,13 @@ function useMealViewport(dialog: HTMLDivElement | null) {
     const revealPortion = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
-        const input = dialog.querySelector<HTMLInputElement>('.ml-weight input:focus, .nt-field:has(+ .nt-ingredient-nutrition) input:focus');
+        const input = dialog.querySelector<HTMLInputElement>('.ml-weight input:focus, .nt-field:has(+ .nt-ingredient-nutrition) input:focus, .ml-label-entry input:focus');
         if (!input || !dialog.hasAttribute("data-compact")) return;
         const area = input.closest<HTMLElement>(".ml-scroll") ?? dialog;
+        if (input.closest(".ml-label-entry")) {
+          input.scrollIntoView({ block: "nearest", behavior: "instant" });
+          return;
+        }
         const line = input.closest("li, form, .ml-scroll")?.querySelector(".nt-nutrition-line") ?? input;
         const bounds = area.getBoundingClientRect();
         const invalid = input.closest<HTMLElement>(".ml-checks li[data-invalid]");
@@ -254,13 +263,17 @@ export default function MealLogger({ catalog, recipes, initialMode, initialSlot,
   const listening = input.state === "listening";
   const busy = input.busy;
   const missing = draft.rows.filter(reviewIssue);
+  const invalid = missing.find(row => questions(row).length);
+  const blocker = invalid ?? missing.find(row => row.lookup?.status !== "pending") ?? missing[0];
   const needsLabel = draft.rows.find(row => row.food?.catalog?.excludeFromRecipes);
   const ready = !missing.length && draft.rows.length > 0 && (!template || (Number(servings) >= .1 && Number(servings) <= 50));
   const preview = inReview && ready ? recipeForMeal(draft, "preview", name ?? "") : undefined;
   const totals = preview && recipeNutrients(preview);
-  const incomplete = draft.rows.some(row => questions(row).length);
+  const incomplete = !!invalid;
   const permission = draft.rows.find(row => row.lookup?.status === "needs_permission")?.lookup;
   const pending = draft.rows.some(row => row.lookup?.status === "pending");
+  const checking = !incomplete && !permission && blocker && !blocker.food &&
+    (blocker.lookup?.status === "pending" || (!blocker.lookup && catalog.loading));
   const retryable = draft.rows.some(row => row.lookup?.status === "unavailable");
   const previous = path[path.length - 2];
   const status = input.state === "interpreting" ? "Reading ingredients…" : listening ? "Listening… Tap Done when you finish." :
@@ -396,10 +409,12 @@ export default function MealLogger({ catalog, recipes, initialMode, initialSlot,
       setPath([...path.slice(0, path.indexOf("Review") + 1), "Ingredient"]);
     }
   }
-  function editLine(i: number) {
+  function editLine(i: number, panel: "Ingredient" | "Search" | "Manual" | "Label" = i === -1 ? "Search" : "Ingredient") {
+    const row = draft.rows[i];
     setIndex(i);
-    setLine(draft.rows[i]);
-    open(i === -1 ? "Search" : "Ingredient");
+    setLine(row);
+    if (panel === "Manual" || panel === "Label") setManualName(row.label);
+    open(panel);
   }
   async function scanLabel(replace = false, panel: Panel = "Label") {
     const meal = describing && !listed && description.trim() ? await collect() : draft;
@@ -427,13 +442,13 @@ export default function MealLogger({ catalog, recipes, initialMode, initialSlot,
     setLine(undefined);
     back();
   }
-  function weight(index: number, amount: string) {
+  function weight(index: number, field: "amount" | "pack", amount: string) {
     if (originalWeight.current) {
       const before = originalWeight.current;
       setHistory(prior => [...prior.slice(-19), before]);
       originalWeight.current = undefined;
     }
-    const rows = draft.rows.map((row, i) => i === index ? { ...row, amount, note: undefined } : row);
+    const rows = draft.rows.map((row, i) => i === index ? answerLine(row, field, amount) : row);
     setDraft({ ...draft, rows, kcal: undefined });
     setChange("Weight updated");
     setTemplate(undefined);
@@ -539,6 +554,28 @@ export default function MealLogger({ catalog, recipes, initialMode, initialSlot,
     if (reply) setEdit(combined);
     else changeDescription(combined);
   }
+  function focusReview(selector: string) {
+    const target = dialog?.querySelector<HTMLElement>(selector);
+    if (target) {
+      target.focus({ preventScroll: true });
+      scrollToCardPart(target.closest("li") ?? target);
+    } else if (blocker) editLine(draft.rows.indexOf(blocker));
+  }
+  function reviewAction() {
+    if (edit.trim()) return { label: "Apply change", run: () => void applyEdit(edit) };
+    if (ready) return { label: existing ? "Save changes" : "Save", run: confirm, save: true };
+    if (!draft.rows.length) return { label: "Add ingredient", run: () => editLine(-1) };
+    if (invalid) return { label: invalid.unit === "ml" ? "Fix volume" : "Fix weight",
+      run: () => focusReview(".ml-lines [data-blocker] input[data-first]") };
+    if (permission) return { label: "Review lookup", run: () => focusReview(".ml-consent") };
+    if (checking) return { label: "Checking nutrition…" };
+    if (!blocker) return { label: "Fix servings", run: () => focusReview(".ml-servings input") };
+    if (needsNutrition(blocker)) return { label: "Add nutrition", run: () => editLine(draft.rows.indexOf(blocker)) };
+    return { label: blocker.lookup?.choices ? "Choose product" : "Review estimate",
+      run: () => focusReview(".ml-lines [data-blocker] .ml-link") };
+  }
+  const action = reviewAction();
+
   function confirm() {
     if (!ready || submitted.current || busy || edit.trim()) return;
     submitted.current = true;
@@ -652,10 +689,10 @@ export default function MealLogger({ catalog, recipes, initialMode, initialSlot,
         <FoodSearch catalog={catalog} initialQuery={line?.label} onPick={useFood}
           onManual={title => { setManualName(title); open("Manual"); }} />
       </>}
-      {mode === "Manual" && <div className="ml-scroll nt-stack">
+      {mode === "Manual" && <div className="ml-scroll nt-stack ml-label-entry" onPointerDown={keepKeyboard}>
         <DialogTitle>Enter a label</DialogTitle><ManualFood initialName={manualName} onFood={useFood} />
       </div>}
-      {mode === "Label" && <div className="ml-scroll nt-stack">
+      {mode === "Label" && <div className="ml-scroll nt-stack ml-label-entry" onPointerDown={keepKeyboard}>
         <DialogTitle>Scan nutrition label</DialogTitle>
         <LabelScanner initialName={manualName} onFood={useFood} />
       </div>}
@@ -677,7 +714,7 @@ export default function MealLogger({ catalog, recipes, initialMode, initialSlot,
               setServings(value);
               if (+value >= .1 && +value <= 50) setDraft(draftFromRecipe(template, +value));
             }} /></label>}
-          {permission?.provider && <div className="ml-consent">
+          {permission?.provider && <div className="ml-consent" tabIndex={-1}>
             <h3>Look up with {permission.provider === "openai" ? "OpenAI" : "Google Gemini"}?</h3>
             <p>{[...new Set(draft.rows.filter(row => row.lookup?.requestId === permission.requestId &&
               row.lookup?.status === "needs_permission").map(row => row.label))].join(", ")}</p>
@@ -693,38 +730,59 @@ export default function MealLogger({ catalog, recipes, initialMode, initialSlot,
               <strong>{number(totals.calories, 0)}</strong><small>{draft.kcal != null && "Edited · "}kcal <Pencil /></small></button>
             {macros.map(key => <div className={`nt-${key}`} key={key}><small>{nutrientInfo[key].label}</small>
               <strong>{totals[key] === undefined ? "—" : `${number(totals[key], 1)} g`}</strong></div>)}
-          </div> : (!permission || incomplete) && <p className="nt-notice" role="status">{catalog.loading || pending ?
+          </div> : (!permission || incomplete) && <p className="nt-notice ml-review-notice" role="status">{checking ?
             `Checking nutrition… ${draft.rows.length - missing.length} of ${draft.rows.length} ready` : !draft.rows.length ? "Add an ingredient to continue." :
-            missing.length ? "Check the highlighted ingredients before saving." : "Enter 0.1 to 50 servings."}</p>}
+            blocker ? <><strong>{blocker.label}:</strong> {reviewIssue(blocker)}</> : "Enter 0.1 to 50 servings."}</p>}
           {retryable && <button className="ml-link" disabled={incomplete || resolving || busy} onClick={retryLookup}>Retry lookup</button>}
           {catalog.error && !ready && <p className="nt-error" role="alert">{catalog.error}{" "}
             <button className="ml-link" onClick={catalog.retry}>Retry catalogue</button></p>}
           <div className="ml-between ml-subhead">
             <span>{change || `${draft.rows.length} ingredient${draft.rows.length !== 1 ? "s" : ""}`}</span>
             {history.length > 0 && <button className="ml-link" disabled={busy} onClick={undo}><Undo2 /> Undo</button>}
-            {input.support.scanLabel && <button className="ml-link" disabled={busy || draft.rows.length >= 40}
+            {input.support.scanLabel && draft.rows.every(row => row.food) && <button className="ml-link" disabled={busy || draft.rows.length >= 40}
               onClick={() => scanLabel()}><Camera />Scan label</button>}
             <button className="ml-link" disabled={busy || draft.rows.length >= 40} onClick={() => editLine(-1)}><Plus /> Add</button>
           </div>
-          {draft.rows.length > 0 && <ul className="ml-lines">
+          {draft.rows.length > 0 && <ul className="ml-lines" onPointerDown={keepKeyboard}>
             {draft.rows.map((row, i) => {
-              const issue = reviewIssue(row);
+              const issues = questions(row);
+              const unmatched = needsNutrition(row) && !catalog.loading;
               const generic = !incomplete && !pending && !permission && !catalog.loading && !row.lookup?.choices &&
                 genericAlternative(row, catalog.foods);
               const unit = row.unit;
-              return <li key={row.id} data-missing={!!issue || undefined} data-changed={history.length && history[history.length - 1].rows[i] !== row || undefined}>
+              const weightInput = (field: "amount" | "pack") => {
+                const problem = issues.find(issue => issue.field === field);
+                const basis = field === "pack" ? " pack including bones" : row.pack !== undefined ? " meat only" : "";
+                return <label className="ml-weight" data-missing={!!problem || undefined}>
+                  <input aria-label={`${row.label}${basis} (${unit})`} aria-invalid={!!problem}
+                    aria-describedby={problem ? `issue-${row.id}-${field}` : undefined} data-first={issues[0]?.field === field || undefined}
+                    type="number" inputMode="decimal" enterKeyHint="done" min="0.1"
+                    max={field === "amount" && row.pack || 5000} step="any" value={row[field]} placeholder="Enter" disabled={busy}
+                    onFocus={event => { originalWeight.current = draft; event.target.select(); }}
+                    onChange={event => weight(i, field, event.target.value)} />{unit}
+                </label>;
+              };
+              return <li key={row.id} data-blocker={blocker === row || undefined} data-changed={history.length && history[history.length - 1].rows[i] !== row || undefined}>
                 <div className="ml-between">
                   <button className="ml-identity" disabled={busy} onClick={() => editLine(i)} aria-label={`Edit ${row.label}`}>
-                    <IngredientIcon item={row} /><span><strong>{row.label}</strong><small>{matchLabel(row)}</small></span>
+                    <IngredientIcon item={row} /><span><strong>{row.label}</strong>
+                      <small className={unmatched ? "ml-missing" : undefined}>{!row.food && catalog.loading ? "Checking nutrition…" : matchLabel(row)}</small>
+                      {row.pack !== undefined && <small>Meat only</small>}</span>
                   </button>
-                  <label className="ml-weight"><input aria-label={`${row.label} ${row.pack !== undefined ? "meat only " : ""}(${unit})`}
-                    type="number" inputMode="decimal" enterKeyHint="done" min="0.1" max="5000" step="any" value={row.amount} placeholder="Enter" disabled={busy}
-                    onFocus={event => { originalWeight.current = draft; event.target.select(); }}
-                    onChange={event => weight(i, event.target.value)} />{unit}</label>
+                  {weightInput("amount")}
                 </div>
-                {row.food && <IngredientNutrition food={row.food} amount={questions(row).length ? undefined : Number(row.amount)} />}
+                {row.pack !== undefined && <div className="ml-between ml-pack-weight">
+                  <span>Pack including bones</span>{weightInput("pack")}
+                </div>}
+                {issues.map(issue => <p key={issue.field} id={`issue-${row.id}-${issue.field}`}>{issue.message}</p>)}
+                {unmatched && <div className="ml-match-actions" role="group" aria-label={`Nutrition for ${row.label}`}>
+                  <button className="ml-link" disabled={busy} onClick={() => editLine(i, "Search")}>Find match</button>
+                  {input.support.scanLabel && <button className="ml-link" disabled={busy} onClick={() => editLine(i, "Label")}>Scan label</button>}
+                  <button className="ml-link" disabled={busy} onClick={() => editLine(i, "Manual")}>Enter label</button>
+                </div>}
+                {row.food && <IngredientNutrition food={row.food} amount={issues.length ? undefined : Number(row.amount)} />}
                 {row.food?.discovery?.method === "estimate" && !row.accepted &&
-                  <button className="ml-link" disabled={!!questions(row).length || busy} onClick={() =>
+                  <button className="ml-link" disabled={!!issues.length || busy} onClick={() =>
                     update({ ...draft, rows: draft.rows.map(r => r === row ? { ...r, accepted: true } : r) }, "Estimate accepted")}>
                     <Check />Use this estimate</button>}
                 {row.lookup?.choices?.map(food => <button key={food.id} className="ml-link" disabled={busy}
@@ -734,9 +792,6 @@ export default function MealLogger({ catalog, recipes, initialMode, initialSlot,
                 {generic && <button className="ml-link" disabled={busy} onClick={() =>
                   update({ ...draft, kcal: undefined, rows: draft.rows.map(r => r === row ? replaceLineFood(r, generic) : r) }, "Generic match")}>
                   Use generic {generic.name} · {number(generic.nutrients.calories, 0)} kcal / 100 g</button>}
-                {row.pack !== undefined && <button className="ml-pack" disabled={busy} onClick={() => editLine(i)}><CornerDownRight />
-                  {row.pack ? `${row.pack} g bone-in pack` : "Pack weight"} · meat only <Pencil /></button>}
-                {issue && (questions(row).length > 0 || !["pending", "needs_permission", "choice"].includes(row.lookup?.status)) && <p>{issue}</p>}
               </li>;
             })}
           </ul>}
@@ -753,8 +808,8 @@ export default function MealLogger({ catalog, recipes, initialMode, initialSlot,
           {!permission && composer(true)}
           <div className="ml-between ml-confirm">
             <button disabled={busy} onClick={() => open("Discard")}>Discard</button>
-            <button className="ca-button ml-save" disabled={!ready || busy || !!edit.trim()} onClick={confirm}>
-              {existing ? "Save changes" : "Save"} <Check /></button>
+            <button key={action.label} className="ca-button ml-save" disabled={busy || !action.run} onClick={action.run}>
+              {action.label} {action.save ? <Check /> : action.run && <ArrowRight />}</button>
           </div>
         </div>
       </>}
@@ -765,7 +820,8 @@ export default function MealLogger({ catalog, recipes, initialMode, initialSlot,
         <button className="ml-link" onClick={back}>Keep editing</button>
       </div>}
       {mode === "Ingredient" && line && <div className="ml-scroll nt-stack">
-        <DialogTitle>Edit ingredient</DialogTitle><h3>{line.label}</h3>
+        <DialogTitle>{needsNutrition(line) ? "Add nutrition" : "Edit ingredient"}</DialogTitle><h3>{line.label}</h3>
+        {needsNutrition(line) && <p className="nt-notice">Find the product or use its nutrition label. You only need the calories per 100 {line.unit} to continue.</p>}
         {line.food && line.food.name !== line.label && <p>{line.food.name}</p>}
         {line.pack !== undefined && <label className="nt-field">Pack including bones (g)<input type="number" inputMode="decimal"
           value={line.pack} onChange={event => setLine({ ...line, pack: event.target.value })} /></label>}
@@ -780,9 +836,9 @@ export default function MealLogger({ catalog, recipes, initialMode, initialSlot,
         {line.food && <><CatalogDetails food={line.food} />
           {line.food.source === "barcode" && <a className="nt-muted" href={`https://world.openfoodfacts.org/product/${line.food.sourceId}`}
             target="_blank" rel="noreferrer">Open Food Facts package label</a>}</>}
-        <button className="ca-button ca-button-secondary" onClick={() => open("Search")}>Choose another match</button>
-        {input.support.scanLabel && <button className="ml-link" onClick={() => scanLabel(true)}><Camera />Scan label instead</button>}
-        <button className="ml-link" onClick={() => { setManualName(line.label); open("Manual"); }}>Enter label instead</button>
+        <button className="ca-button ca-button-secondary" onClick={() => open("Search")}>{line.food ? "Choose another match" : "Find match"}</button>
+        {input.support.scanLabel && <button className="ml-link" onClick={() => scanLabel(true)}><Camera />{line.food ? "Scan label instead" : "Scan label"}</button>}
+        <button className="ml-link" onClick={() => { setManualName(line.label); open("Manual"); }}>{line.food ? "Enter label instead" : "Enter label"}</button>
         {index >= 0 && <button className="ml-link" onClick={() => applyLine(true)}>Remove ingredient</button>}
       </div>}
       {mode === "Calories" && <div className="ml-scroll nt-stack">

@@ -168,6 +168,9 @@ const server = createServer(async (req, res) => {
     for await (const chunk of req) data += chunk;
     if (url.pathname === "/api/mobile/foods/resolve") {
       const { requestId, items } = foodBatch(JSON.parse(data));
+      if (items.length === 1 && items[0].product === "chicken sausages" && items[0].preparation === "as-sold") {
+        return respond(200, { requestId, revision: 1, items: [{ key: items[0].key, status: "not_found" }] });
+      }
       if (items.length !== 1 || items[0].product !== "fixture curd") return respond(400, { error: "Expected one isolated miss." });
       return respond(200, { requestId, revision: 1, items: [{ key: items[0].key, status: "matched", food: {
         id: "fixture-curd", name: "Fixture curd", source: "catalog", category: "Dairy", unit: "g", aliases: [],

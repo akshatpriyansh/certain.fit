@@ -64,7 +64,7 @@ reload or reset to clear the demo. Never connect it to live accounts.
 4. **Native build.** Follow the isolated runner instructions in `CertainApp/AGENTS.md`
    with `node scripts/coaching-fixture.mjs` and a local server serving `dist/app.html`
    for `/app/nutrition`. Run `MobileSyncTests/testFoodResolutionUsesOnlyTheCurrentMemberAndKnownEndpoints`,
-   the existing private-library test, the three `ClientTabsTests/testMealLogger…`
+   the existing private-library test, the `ClientTabsTests/testMealLogger…`
    journeys and `testHomeMealSwapUsesTheSameCardAndOnlyCommitsOnSave`.
    Confirm no skips. Use a fresh synthetic member; a prior recipe may already
    be in the fixture. The card and diary have the same button title, so hide
@@ -264,6 +264,27 @@ review editable while other rows load. Enable Save only when all lines have
 valid measurements and usable profiles and the member has accepted any
 estimates. Never reopen a dismissed sheet.
 
+### Resolving a blocked meal
+
+In **Meal details**, name the ingredient and the problem. A missing food
+profile is not a weight error. For `20 g chicken sausages, 120 g raw eggs`,
+keep the sausage portion in grams and show the eggs separately. Do not ask
+for a chicken cut or suggest plain raw meat. Keep explicit preparation when
+given; otherwise look for the packaged product as sold.
+
+1. For a missing match, use **Find match**, **Scan label** (on supported
+   iPhones) or **Enter label** on the affected row. **Add nutrition** opens
+   that ingredient when it is offscreen. Manual entry needs calories per
+   100 g or 100 ml; leave unknown nutrients blank. Check the portion and
+   tap **Apply changes**. This replaces the unmatched row, not the meal.
+2. For a real bone-in cut, edit **Meat only** or **Pack including bones**.
+   **Fix weight** focuses the invalid field. The edible amount must not
+   exceed the pack weight. Never correct the value by silently capping it.
+3. Verify that **Save** appears only after all issues are resolved. Run
+   `ClientTabsTests/testMealLoggerResolvesMissingSausageNutritionWithoutAddingAnotherIngredient`
+   with the local fixture. Its synthetic 200 kcal / 100 g label should give
+   one 212 kcal entry with two ingredients. This is not a product reference.
+
 ## What can finish in 100 ms
 
 Measure from each **Log meal** tap, **Apply**, or final transcript delivery to the
@@ -333,7 +354,7 @@ questions from missing evidence, not from the model's confidence.
    ask for the correct unit rather than substituting a number or calling AI.
 3. **Clarify known ambiguities locally.** A small set of input rules covers
    common cases without any nutrition records: `rice`, `chawal` and `चावल`
-   require the weighing state, chicken needs a cut when unspecified, and
+   require the weighing state, plain chicken needs a cut when unspecified, and
    bone-in weight is not edible weight. Require evidence from the same line
    or an explicit answer. Never borrow `cooked` from the adjacent ingredient.
    Show all missing fields together. Apply a reply like `after cooking,

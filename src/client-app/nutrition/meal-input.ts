@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { findFoods, normalize as words } from "./catalog";
+import { findFoods, isProcessedMeat, normalize as words } from "./catalog";
 import { makeFoodEntry, makeRecipeEntry, number, type DiaryEntry, type Food, type MealSlot, type Recipe } from "./model";
 
 export const interpretationSchema = z.object({
@@ -70,7 +70,12 @@ function weighingState(text: string): WeighingState | undefined {
 }
 
 function requiresState(label: string) {
-  return weighing.test(label) && !/\b(flour|powder|bran oil|puffed|flakes|butter chicken|fried rice|curd rice|biryani|curry(?! cut)|homemade|dal makhani|dal tadka)\b/i.test(label);
+  return weighing.test(label) && !isProcessedMeat(label) &&
+    !/\b(flour|powder|bran oil|puffed|flakes|butter chicken|fried rice|curd rice|biryani|curry(?! cut)|homemade|dal makhani|dal tadka)\b/i.test(label);
+}
+
+function takesChickenCut(label: string) {
+  return /\bchicken\b/i.test(label) && !isProcessedMeat(label) && !/\b(butter chicken|biryani|chicken curry(?! cut))\b/i.test(label);
 }
 
 function plainName(label: string) {
@@ -166,7 +171,7 @@ export function questions(row: MealLine): MealQuestion[] {
   if (row.unparsed) return [{ field: "description", message: "Separate each ingredient and its weight with a comma." }];
   const items: MealQuestion[] = [];
   if (!row.food) {
-    if (/\bchicken\b/i.test(row.label) && !row.cut && !/\b(butter chicken|biryani|chicken curry)\b/i.test(row.label)) {
+    if (!row.cut && takesChickenCut(row.label)) {
       items.push({ field: "cut", message: choices.cut.message });
     }
     if (oil.test(row.label)) items.push({ field: "oil", message: choices.oil.message });
@@ -174,7 +179,7 @@ export function questions(row: MealLine): MealQuestion[] {
   }
   if (row.pack !== undefined && !valid(row.pack)) items.push({ field: "pack", message: "Enter pack weight in grams." });
   if (row.pack !== undefined && +row.amount > +row.pack && valid(row.pack)) {
-    items.push({ field: "amount", message: `Edible meat must be ${row.pack} g or less.` });
+    items.push({ field: "amount", message: `Edible meat (${row.amount} g) exceeds the ${row.pack} g pack. Check both weights.` });
   } else if (!valid(row.amount)) {
     const unit = row.unit;
     items.push({ field: "amount", message: row.note || (row.amount ? `Use 0.1 to 5,000 ${unit}.` :
@@ -194,6 +199,7 @@ export function answerLine(row: MealLine, field: QuestionField, value: string): 
     }
     next.state = value;
   } else if (field === "cut") {
+    if (!takesChickenCut(row.label)) throw new Error("This ingredient doesn’t need a chicken cut.");
     if (value === "curry cut" && row.pack === undefined) {
       next.pack = row.amount;
       next.amount = "";
@@ -219,7 +225,7 @@ function parseLine(phrase: string, hint?: Interpretation["changes"][number]): Me
   }
   if (!/\p{L}/u.test(raw) || !plainName(raw) || raw.length > 200) throw new Error("Give each weight a food name (up to 200 characters).");
   const amounts = measured(phrase.replace(edible, ""));
-  const cut = raw.match(cutPattern)?.[0].toLowerCase();
+  const cut = isProcessedMeat(raw) ? undefined : raw.match(cutPattern)?.[0].toLowerCase();
   const boneIn = bone.test(phrase) || cut === "curry cut";
   const weight = amounts.length === 1 ? amounts[0] : undefined;
   const pack = boneIn ? (weight?.unit === "g" ? weight.amount : "") : undefined;
@@ -291,7 +297,7 @@ export function replaceLineFood(row: MealLine | undefined, food: Food): MealLine
   const conflict = row.state && state && state !== row.state;
   const portion = !conflict && row.unit === food.unit ? row.amount : "";
   return { ...lineFor(food, portion), id: row.id, phrase: row.phrase, attached: row.attached,
-    pack: food.unit === "g" && !conflict ? row.pack : undefined,
+    pack: food.unit === "g" && !conflict && !isProcessedMeat(food.name) ? row.pack : undefined,
     note: conflict ? `Enter the weight ${state} cooking for this match.` : undefined };
 }
 
@@ -370,7 +376,7 @@ export function editMeal(draft: MealDraft, text: string, ai?: Interpretation): M
     const adding = /^add\b/i.test(phrase);
     let targets = adding ? [] : hits(key);
     if (!adding && !targets.length && !alias(key) && state) targets = next.filter(row => !row.state && requiresState(row.label));
-    if (!adding && !targets.length && cut) targets = next.filter(row => !row.cut && /\bchicken\b/i.test(row.label));
+    if (!adding && !targets.length && cut) targets = next.filter(row => !row.cut && takesChickenCut(row.label));
     if (!adding && !targets.length && hint && contains(phrase, hint.ingredient)) targets = hits(hint.ingredient);
     if (!adding && !key && !targets.length) targets = next.filter(row => !row.amount);
     if (targets.length > 1 && state && targets.some(row => row.state === state)) targets = targets.filter(row => row.state === state);
@@ -396,8 +402,8 @@ export function editMeal(draft: MealDraft, text: string, ai?: Interpretation): M
       continue;
     }
     const index = next.indexOf(row);
-    if (state && requiresState(row.label) && state !== row.state) row = answerLine(row, "state", state);
-    if (cut && /\bchicken\b/i.test(row.label) && cut !== row.cut) row = answerLine(row, "cut", cut);
+    if (state && (requiresState(row.label) || isProcessedMeat(row.label)) && state !== row.state) row = answerLine(row, "state", state);
+    if (cut && takesChickenCut(row.label) && cut !== row.cut) row = answerLine(row, "cut", cut);
     if (oil.test(row.label) && !oil.test(key) && /\boil$/i.test(key)) row = answerLine(row, "oil", key);
     if (!weight && row !== next[index]) {
       next[index] = row;
@@ -424,9 +430,10 @@ export function reviewIssue(row: MealLine) {
   if (issue) return issue.message;
   if (row.food?.discovery?.method === "estimate" && !row.accepted) return "Review the estimate before saving.";
   if (!row.food && row.lookup?.status === "pending") return "Checking nutrition…";
-  if (!row.food && row.lookup?.status === "needs_permission") return "Needs permission to look up.";
-  if (!row.food && row.lookup?.status === "unavailable") return "Lookup unavailable. Retry or enter a label.";
-  if (!row.food) return "Choose a match or enter a label.";
+  if (!row.food && row.lookup?.status === "needs_permission") return "Choose whether to look up nutrition.";
+  if (!row.food && row.lookup?.status === "choice") return "Choose the product you used.";
+  if (!row.food && row.lookup?.status === "unavailable") return "Nutrition lookup unavailable. Retry or enter a label.";
+  if (!row.food) return "Nutrition missing. Find a match or add a label.";
   return "";
 }
 

@@ -47,11 +47,17 @@ export function findFoods(foods: Food[], query: string, category = "All") {
   return buckets.flat();
 }
 
+export function isProcessedMeat(name: string) {
+  return /\b(?:sausages?|salami|frankfurters?|hot[ -]?dogs?|nuggets?|patt(?:y|ies)|meatballs?|cold cuts?|pepperoni|bacon|ham)\b/i.test(name);
+}
+
 export function findIngredients(foods: Food[], query: string, category = "All") {
   const matches = findFoods(foods, query, category);
   if (matches.length) return { matches, alternatives: false };
   // A brand or bone-in cut isn't an alias for a specific edible-meat profile.
-  if (/\b(cooked|fried|roasted|boiled|stewed|grilled|baked|after cooking)\b/i.test(query)) return { matches: [], alternatives: false };
+  if (isProcessedMeat(query) || /\b(cooked|fried|roasted|boiled|stewed|grilled|baked|after cooking)\b/i.test(query)) {
+    return { matches: [], alternatives: false };
+  }
   const meat = normalize(query).split(" ").find(term => ["mutton", "goat", "lamb", "chicken"].includes(term));
   const alternatives = meat ? findFoods(foods, meat, category).filter(food =>
     food.category === "Meat and poultry" && food.catalog?.preparation === "raw" &&

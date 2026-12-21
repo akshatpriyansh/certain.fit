@@ -174,6 +174,53 @@ test("preparation belongs to one literal portion; model hints and nearby text ca
   assert.equal(answerLine(boneIn, "cut", "breast").pack, undefined);
 });
 
+test("chicken sausages keep the eaten grams and need a product label, not a cut or a bone-in pack", async () => {
+  const foods = await preparedFoods();
+  const { lookupItems } = load("food-resolution");
+  const draft = parseMeal("10 g chicken sausages, 120 g eggs");
+  assert.deepEqual(questions(draft.rows[0]), []);
+  assert.deepEqual(questions(draft.rows[1]).map(q => q.field), ["state"]);
+  assert.deepEqual(lookupItems(draft), []);
+  const meal = reviseMeal(draft, "sausages to 20 g, raw eggs", foods);
+  const [sausage, eggs] = meal.rows;
+  assert.equal(eggs.food.id, "in-whole-hen-egg-without-shell");
+  assert.equal(sausage.pack, undefined);
+  assert.equal(sausage.food, undefined);
+  assert.equal(sausage.amount, "20");
+  assert.deepEqual(lookupItems(meal).map(item => [item.product, item.preparation]), [["chicken sausages", "as-sold"]]);
+  assert.match(reviewIssue(sausage), /nutrition/i);
+  assert.throws(() => recipeForMeal(meal, "incomplete", ""), /Chicken sausages.*label/i);
+  assert.deepEqual(findIngredients(foods, sausage.label).matches, []);
+  const label = { ...catalog[0], id: "test-label", name: sausage.label, aliases: [], source: "manual",
+    unit: "g", nutrients: { calories: 200, protein: 15 } };
+  const matched = replaceLineFood(sausage, label);
+  assert.equal(matched.id, sausage.id);
+  const saved = recipeForMeal({ ...meal, rows: [matched, eggs] }, "breakfast", "");
+  assert.deepEqual(saved.ingredients.map(i => i.amount), [20, 120]);
+  assert.equal(saved.ingredients[0].packGrams, undefined);
+  assert.equal(Math.round(mealEntry(saved, "Breakfast").nutrients.calories), 212);
+  assert.equal(mealFromText("20 g chicken sausages", [label, ...foods]).rows[0].food.id, label.id);
+});
+
+test("processed chicken is distinct from fresh cuts during edits, lookup and ingredient search", async () => {
+  const foods = await preparedFoods();
+  const { lookupItems } = load("food-resolution");
+  for (const name of ["Chicken sausage", "Licious chicken nuggets", "Chicken salami", "Chicken patties"]) {
+    const row = parseMeal(name).rows[0];
+    assert.deepEqual(questions(row).map(q => q.field), ["amount"], name);
+    assert.deepEqual(findIngredients(foods, name).matches, [], name);
+  }
+  const pair = editMeal(parseMeal("20 g cooked chicken sausages, 150 g raw chicken"), "curry cut");
+  assert.equal(pair.rows[0].pack, undefined);
+  assert.equal(pair.rows[1].pack, "150");
+  assert.deepEqual(lookupItems(pair), []);
+  const bad = editMeal(pair, "160 g chicken curry cut");
+  assert.match(reviewIssue(bad.rows[1]), /160 g.*150 g/);
+  const fixed = editMeal(bad, "140 g chicken curry cut");
+  assert.equal(lookupItems(fixed)[0].preparation, "cooked");
+  assert.throws(() => editMeal(parseMeal("20 g chicken sausages"), "curry cut"), /ingredient/i);
+});
+
 test("unweighed, ambiguous, malformed and ungrounded instructions cannot sneak past preflight", () => {
   for (const text of ["rice and curd 100 g", "2 katori curd", "0 g curd", "6 kg oats", "-10g dahi", "100 curd", "1/2kg curd", "1.5.2g curd"]) {
     const meal = parseMeal(text);

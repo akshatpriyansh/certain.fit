@@ -103,7 +103,11 @@
 .ml-photo-actions label { width: 100%; padding-inline: 6px; }
 .ml-label-photo { width: 100%; height: auto; max-height: 220px; object-fit: contain; border-radius: 13px; background: var(--surface-raised); }
 .ml-dialog[data-mode="Label"] .ml-scroll { gap: 12px; }
-.ml-dialog[data-mode="Label"] form .ca-button { width: 100%; }
+.ml-label-entry { scroll-padding-bottom: 68px; }
+.ml-label-entry form > .ca-button {
+  position: sticky; bottom: 0; z-index: 1; width: 100%;
+  box-shadow: 0 12px 0 12px var(--canvas);
+}
 .ml-dialog[data-mode="Label"] .nt-notice { margin: 0; }
 .ml-footer { flex: none; padding: 12px var(--pad) 16px; border-top: 1px solid var(--nt-line); background: var(--canvas); }
 .ml-footer p { margin-bottom: 9px; }
@@ -142,10 +146,12 @@
 .ml-weight input::-webkit-inner-spin-button { appearance: none; }
 .ml-lines [data-changed] .ml-weight { border-color: var(--spark); }
 .ml-lines [data-changed] .ml-weight input { color: var(--spark); }
-.ml-lines [data-missing] .ml-weight { border-color: var(--sun); }
-.ml-lines li p, .ml-dialog button.ml-pack { margin: 4px 0 0 3px; color: var(--sun); font-size: 12px; min-height: 0; }
-.ml-dialog button.ml-pack { padding-block: 6px; }
-.ml-dialog button.ml-pack svg { width: 14px; height: 14px; }
+.ml-review-notice { overflow-wrap: anywhere; }
+.ml-lines .ml-weight[data-missing] { border-color: var(--sun); }
+.ml-lines .ml-weight[data-missing] input, .ml-identity small.ml-missing { color: var(--sun); }
+.ml-lines li p { margin: 4px 0 0 3px; color: var(--sun); font-size: 13px; }
+.ml-match-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.ml-dialog .ml-match-actions button.ml-link { flex: 1 0 auto; padding-inline: 7px; background: var(--wash); border-radius: 12px; }
 .ml-dialog .ml-keep { flex: none; min-height: 50px; padding-inline: var(--pad); }
 .ml-keep i { margin-left: auto; width: 45px; border-radius: 18px; padding: 3px; background: var(--nt-line); }
 .ml-keep i::after { content: ""; width: 21px; height: 21px; border-radius: 50%; background: white; display: block; }
