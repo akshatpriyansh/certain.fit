@@ -70,6 +70,9 @@ reload or reset to clear the demo. Never connect it to live accounts.
    be in the fixture. The card and diary have the same button title, so hide
    the inactive controls from iOS accessibility. Verify tapping Close dismisses
    only the top dialog, and retry scrolls the error above the decimal keyboard.
+   Continue through [editing and deleting a logged meal](#editing-and-deleting-a-logged-meal)
+   in both Nutrition and Home. The controls are hosted; a diary-only fix can
+   ship to installed builds without a new native binary.
    Distribute a new signed build only after the hosted endpoints are ready.
 5. **Optional AI last.** Set `FOOD_LOOKUP_PROVIDER=openai` or `google`,
    `FOOD_LOOKUP_MODEL` and the corresponding server-only `OPENAI_API_KEY` or
@@ -572,6 +575,29 @@ last event; cap pages by rows and bytes. Avoid offset pagination.
   overlay until sync catches up; never let an old page overwrite it or let
   it advance the feed cursor. Remove stale associations on supersession or
   retirement. The private `sync/food-library` cursor is unrelated.
+
+## Editing and deleting a logged meal
+
+Use a fresh synthetic member for each journey. **Recipes** holds reusable
+copies, not the day's log. Test the actual diary entry after **Save**:
+
+1. **Nutrition → Diary:** Log `100 g cooked rice`, enable **Save to Recipes**
+   and save. Reopen the 130 kcal entry. Choose **Edit meal**, change the weight
+   to 150 g and tap **Save changes**. Reload the diary: there should be one
+   195 kcal entry. Choose **Delete meal → Cancel** and check it is still there.
+   Confirm **Delete meal → Delete**. The day's totals should return to their
+   starting values and **Recipes** should still show the 130 kcal portion.
+2. **Home → planned meal → Had something else:** Repeat the log. Reopen the
+   **Swapped** meal from Home and from Nutrition. The logged portion and its
+   actions must appear above the coach's ingredients, even for a long recipe.
+   Edit the grams from Home and check the updated amount in Nutrition. The
+   original slot, meal ID and plan versions stay attached. If there are two
+   logged swaps for that meal, deleting one keeps the other **Swapped**.
+   Deleting the last one returns the coach meal to **Planned**, not **Logged**.
+3. **Shared storage:** With the same account's diary open in two views,
+   start editing in one and save a change or delete in the other. Saving the
+   older draft must report the conflict, not overwrite or recreate the entry.
+   Verify that the daily summary reaches Home before its sheet closes.
 
 ## Acceptance checks
 

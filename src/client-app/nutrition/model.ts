@@ -293,6 +293,26 @@ export function withEntry(diary: Diary, date: string, entry: DiaryEntry): Diary 
   };
 }
 
+export function reviseEntry(diary: Diary, date: string, original: DiaryEntry, replacement: DiaryEntry | null): Diary | string {
+  const entries = diary.days[date]?.entries.slice() ?? [];
+  const index = entries.findIndex(entry => entry.id === original.id);
+  if (index < 0) return "This entry was removed. Reopen the diary to log it again.";
+  const saved = entries[index];
+  // Home and Nutrition share the diary. Each save gives the meal snapshot a new ID.
+  if (saved.meal?.id !== original.meal?.id || saved.plannedMeal !== original.plannedMeal) {
+    return "This meal has changed. Reopen it before making another change.";
+  }
+  if (replacement) {
+    entries[index] = {
+      ...replacement, id: saved.id, slot: saved.plannedMeal ? saved.slot : replacement.slot,
+      plannedMeal: saved.plannedMeal, coachPlanVersion: saved.coachPlanVersion, coachDietVersion: saved.coachDietVersion,
+    };
+  } else {
+    entries.splice(index, 1);
+  }
+  return { ...diary, days: { ...diary.days, [date]: { entries, complete: false } } };
+}
+
 export function savedRoutineName(value: string | null) {
   const name = value?.trim();
   return name && name.length <= 100 && !/\p{Cc}/u.test(name) ? name : undefined;

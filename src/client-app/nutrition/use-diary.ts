@@ -30,10 +30,11 @@ export function useDiary() {
     return () => window.removeEventListener("storage", refresh);
   }, []);
 
-  const change = useCallback((update: (current: Diary) => Diary): string | null => {
+  const change = useCallback((update: (current: Diary) => Diary | string): string | null => {
     const latest = restore();
     if (latest.error) return latest.error;
     const next = update(latest.diary);
+    if (typeof next === "string") return next;
     if (next === latest.diary) return null;
     const result = diarySchema.safeParse(next);
     if (!result.success) return "This change exceeds the diary's limits. Check the portions and the number of items.";

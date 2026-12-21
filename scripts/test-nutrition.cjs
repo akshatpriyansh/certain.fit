@@ -21,7 +21,7 @@ function load(name) {
 }
 
 const { foodSchema, scaled, sumNutrients, nutrientReading, recipeNutrients, daysFrom, isDayKey,
-  youtubeVideoId, programmeWeekSchema, withEntry, withImportedProgramme, diarySchema, emptyDiary, workoutLinks } = load("model");
+  youtubeVideoId, programmeWeekSchema, withEntry, reviseEntry, withImportedProgramme, diarySchema, emptyDiary, workoutLinks } = load("model");
 const { nutrientTrends } = load("trends");
 const { mealCardLook, mealCardTheme, recipePlate } = load("meal-card");
 const { rememberFood, savePersonalRecipe, queueSavedRecipes, libraryBatch, mergeLibrary } = load("food-library");
@@ -264,6 +264,55 @@ test("meal snapshot, recipe sync and reuse preserve source, edible basis and cus
   assert.equal(saved.days["2026-12-20"].entries[0].nutrients.calories, 410);
   assert.equal(saved.recipes[0].ingredients[2].amount, 10);
   assert.equal(batch.changes.length, 1);
+});
+
+test("editing a logged portion replaces only that entry and deleting it leaves the saved recipe alone", async () => {
+  const foods = await decodeCatalog(manifest, payload);
+  const day = "2026-12-20";
+  const recipe = recipeForMeal(mealFromText("40 g curd", foods), "saved", "Lunch");
+  const entry = mealEntry(recipe, "Lunch");
+  const other = mealEntry(recipe, "Lunch");
+  const diary = diarySchema.parse(savePersonalRecipe({ ...emptyDiary, days: { [day]: { entries: [entry, other], complete: true } } }, recipe));
+  const changed = recipeForMeal(mealFromText("80 g curd, 10 g mustard oil", foods), "updated", "Bowl");
+  const updated = diarySchema.parse(reviseEntry(diary, day, entry, mealEntry(changed, "Dinner")));
+  const [current, untouched] = updated.days[day].entries;
+  assert.equal(updated.days[day].complete, false);
+  assert.equal(current.id, entry.id);
+  assert.equal(current.slot, "Dinner");
+  assert.equal(current.name, "Bowl");
+  assert.equal(current.loggedGrams, undefined);
+  assert.deepEqual(current.nutrients, recipeNutrients(changed));
+  assert.deepEqual(untouched, diary.days[day].entries[1]);
+  assert.match(reviseEntry(updated, day, entry, null), /changed/i);
+  const deleted = reviseEntry(updated, day, current, null);
+  assert.deepEqual(deleted.days[day].entries, [untouched]);
+  assert.deepEqual(deleted.recipes, diary.recipes);
+  assert.deepEqual(deleted.foodLibrary, diary.foodLibrary);
+  assert.match(reviseEntry(deleted, day, current, entry), /removed/i);
+});
+
+test("editing and deleting a swap keeps the original coach evidence until its last entry is gone", async () => {
+  const { summarizeDiaryDay, mealLogState } = load("coach-plan");
+  const day = "2026-12-20";
+  const plan = { meal_id: "lunch-1" };
+  const recipe = recipeForMeal(mealFromText("40 g curd", await decodeCatalog(manifest, payload)), "swap", "Curd");
+  const swap = { ...mealEntry(recipe, "Lunch"), plannedMeal: "offplan:lunch-1", coachPlanVersion: 8, coachDietVersion: 4 };
+  const sibling = { ...swap, id: "second" };
+  const diary = withEntry(withEntry(emptyDiary, day, sibling), day, swap);
+  const doubled = mealEntry({ ...recipe, id: "edited", ingredients: [{ ...recipe.ingredients[0], amount: 80 }] }, "Snack");
+  const updated = reviseEntry(diary, day, swap, doubled);
+  const entries = updated.days[day].entries;
+  assert.deepEqual(entries.map(e => e.id), [sibling.id, swap.id]);
+  assert.equal(entries[1].slot, "Lunch");
+  assert.equal(entries[1].nutrients.calories, 2 * swap.nutrients.calories);
+  const partial = reviseEntry(updated, day, sibling, null);
+  const remaining = partial.days[day].entries;
+  assert.equal(mealLogState(remaining, plan), "Swapped");
+  assert.deepEqual(summarizeDiaryDay(day, remaining, null).mealEvidence,
+    [{ mealID: plan.meal_id, state: "swapped", planVersion: 8, dietVersion: 4 }]);
+  const last = reviseEntry(partial, day, remaining[0], null);
+  assert.equal(mealLogState(last.days[day].entries, plan), "Planned");
+  assert.equal(summarizeDiaryDay(day, last.days[day].entries, null).calories, 0);
 });
 
 test("an upgrade queues existing saved recipes once, preserves pending edits and yields to newer cloud copies", () => {

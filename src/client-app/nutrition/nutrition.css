@@ -222,6 +222,7 @@ html[data-certain-ios-wallpaper-panels] .ca-app-native .nt-summary {
 .nt-log { display: grid; margin: 9px 0 0; padding: 0; list-style: none; }
 .nt-log > li { display: grid; gap: 6px; padding: 9px 0 2px; border-top: 1px solid var(--nt-line); }
 .nt-log-row > div { min-width: 0; overflow-wrap: anywhere; }
+.nt-log-row .nt-text-button { min-width: 44px; min-height: 44px; justify-content: center; }
 .nt-entry-detail { min-width: 0; flex: 1; text-align: left; overflow-wrap: anywhere; min-height: 44px; }
 .nt-log-row strong, .nt-choice strong { display: block; font-size: 0.86rem; font-weight: 750; }
 .nt-log-row small, .nt-choice small { display: block; color: var(--nt-muted); font-size: 0.74rem; }
@@ -893,6 +894,8 @@ html[data-certain-meal-sheet] .nt-dialog.nt-food-picker {
 .nt-role-chip strong { color: var(--certain-ios-bright, #ffa26b); font-variant-numeric: tabular-nums; }
 .nt-swap-box {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
   gap: 6px;
   padding: 9px 11px;
   border: 1px solid var(--nt-line);
@@ -905,6 +908,9 @@ html[data-certain-meal-sheet] .nt-dialog.nt-food-picker {
   gap: 8px;
   padding-top: 4px;
 }
+.nt-entry-actions .ca-button { width: 100%; padding-inline: 6px; }
+.nt-entry-actions > p, .nt-entry-actions > :only-child { grid-column: 1 / -1; }
+.nt-entry-actions > p { margin: 0; font-size: .86rem; text-align: center; }
 .nt-ate-btn, .nt-swap-btn {
   display: inline-flex;
   align-items: center;

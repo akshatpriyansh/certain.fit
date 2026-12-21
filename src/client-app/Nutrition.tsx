@@ -21,7 +21,7 @@ import { MealSheet } from "./nutrition/MealSheet";
 import { mealCardLook, mealCardTheme } from "./nutrition/meal-card";
 import {
   blankDay, dayKey, daysFrom, formatDay, isDayKey, macros, mealSlots,
-  nutrientInfo, nutrientReading, number, otherNutrients, withEntry,
+  nutrientInfo, nutrientReading, number, otherNutrients, reviseEntry, withEntry,
   type Diary, type DiaryEntry, type Food, type MealSlot, type Nutrient, type Nutrients, type Recipe,
 } from "./nutrition/model";
 import { dailyValuesUrl, lowThreshold, minimumCompleteDays, nutrientTrends, trendWindow } from "./nutrition/trends";
@@ -32,7 +32,7 @@ type Panel = "Diary" | "Shopping" | "Nutrients";
 type MealSelection =
   | { kind: "quick"; day: string; version?: number }
   | { kind: "plan"; day: string; version?: number; id: string }
-  | { kind: "entry"; day: string; id: string };
+  | { kind: "entry"; day: string; id: string; confirmDelete?: boolean };
 
 const mealIcons = { Breakfast: Coffee, Lunch: Sun, Dinner: Soup, Snack: Leaf };
 const macroClass = { protein: "nt-protein", carbs: "nt-carbs", fat: "nt-fat" };
@@ -378,6 +378,30 @@ function LoggedIngredients({ meal }: { meal: Recipe }) {
   </ul>;
 }
 
+function canEditMeal(entry: DiaryEntry) {
+  return !!entry.meal && (!entry.plannedMeal || entry.plannedMeal.startsWith("offplan:"));
+}
+
+function LoggedMealActions({ entry, confirmDelete = false, onEdit, onDelete }: {
+  entry: DiaryEntry;
+  confirmDelete?: boolean;
+  onEdit: (entry: DiaryEntry) => void;
+  onDelete: (entry: DiaryEntry) => void;
+}) {
+  const snapshotId = entry.meal?.id ?? entry.id;
+  const [deleting, setDeleting] = useState(confirmDelete ? snapshotId : undefined);
+  return <div className="nt-modal-actions nt-entry-actions" role="group" aria-label={entry.name}>
+    {deleting === snapshotId ? <>
+      <p role="alert">Delete this meal from your diary?</p>
+      <button type="button" className="ca-button ca-button-secondary" onClick={() => setDeleting(undefined)}>Cancel</button>
+      <button type="button" className="ca-button" onClick={() => onDelete(entry)}>Delete</button>
+    </> : <>
+      <button type="button" className="ca-button ca-button-secondary" onClick={() => setDeleting(snapshotId)}>Delete meal</button>
+      {canEditMeal(entry) && <button type="button" className="ca-button" onClick={() => onEdit(entry)}>Edit meal</button>}
+    </>}
+  </div>;
+}
+
 function CoachMealModal({
   slot,
   meals,
@@ -388,6 +412,7 @@ function CoachMealModal({
   onClose,
   onToggleAteAsPlanned,
   onSwapOffPlan,
+  onEditSwap,
   onRemoveSwap,
   onFeedback,
   error,
@@ -401,7 +426,8 @@ function CoachMealModal({
   onClose: () => void;
   onToggleAteAsPlanned: () => void;
   onSwapOffPlan: () => void;
-  onRemoveSwap: (id: string) => void;
+  onEditSwap: (entry: DiaryEntry) => void;
+  onRemoveSwap: (entry: DiaryEntry) => void;
   onFeedback?: () => void;
   error?: string;
 }) {
@@ -452,11 +478,21 @@ function CoachMealModal({
   return (
     <MealSheet nativeSheet={nativeSheet} caption={`${slot} · ${formatDay(day)}${time ? ` · ${time}` : ""}`}
       onClose={onClose} actions={actions}>
+        {swappedEntries.map(sw => (
+          <div key={sw.id} className="nt-swap-box">
+            <span className="nt-slot-tag">Logged swap</span>
+            <div className="nt-log-row">
+              <div><strong>{sw.name}</strong><small>{sw.portion} · {number(sw.nutrients.calories, 0)} kcal</small></div>
+            </div>
+            <LoggedMealActions entry={sw} onEdit={onEditSwap} onDelete={onRemoveSwap} />
+            {sw.meal && <LoggedIngredients meal={sw.meal} />}
+          </div>
+        ))}
         <div className="nt-modal-head">
           <div className="nt-dish-heading">
             {showsBowl(combinedName) ? <img src={bowlImage} alt="" /> : <Soup size={62} aria-hidden="true" />}
             <div>
-              <span className="nt-slot-tag">{isAteAsPlanned ? "Logged" : swappedEntries.length ? "Swapped" : "Coach’s plan"}</span>
+              <span className="nt-slot-tag">{isAteAsPlanned ? "Logged" : "Coach’s plan"}</span>
               <DialogTitle className="nt-modal-title">{combinedName}</DialogTitle>
               <span className="nt-muted">{[recipe?.prep_minutes ? `${recipe.prep_minutes} min` : "", recipe?.difficulty].filter(Boolean).join(" · ")}</span>
             </div>
@@ -606,21 +642,6 @@ function CoachMealModal({
                 </ol>
               </div>
             )}
-          </div>
-        )}
-
-        {swappedEntries.length > 0 && (
-          <div className="nt-swap-box">
-            <span className="nt-slot-tag">LOGGED SWAP</span>
-            {swappedEntries.map((sw) => (
-              <div key={sw.id}>
-                <div className="nt-log-row">
-                  <div><strong>{sw.name}</strong><small>{sw.portion} · {number(sw.nutrients.calories, 0)} kcal</small></div>
-                  <button type="button" className="nt-text-button" onClick={() => onRemoveSwap(sw.id)}>Remove</button>
-                </div>
-                {sw.meal && <LoggedIngredients meal={sw.meal} />}
-              </div>
-            ))}
           </div>
         )}
 
@@ -897,6 +918,27 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
     setPicker({ slot, mode });
   }
 
+  function openLoggedMeal(item: DiaryEntry, confirmDelete = false) {
+    setError("");
+    setSelection({ kind: "entry", day, id: item.id, confirmDelete });
+  }
+
+  function editLoggedMeal(item: DiaryEntry) {
+    setError("");
+    if (selection?.kind === "entry" && selection.confirmDelete) openLoggedMeal(item);
+    setPicker({ mode: "Describe", entry: item, slot: item.slot });
+  }
+
+  function deleteLoggedMeal(item: DiaryEntry) {
+    const result = changeDiary(current => reviseEntry(current, day, item, null));
+    setError(result ?? "");
+    if (result) return;
+    closeMeal();
+    setStatus(`${item.name} deleted.`);
+    publishNativeEvent("nutrition.diary_food_removed",
+      { day, slot: item.slot, name: item.name, calories: Math.round(item.nutrients.calories) }, "diary_entry", item.id);
+  }
+
   function togglePlannedMeal(meal: CoachPlanMeal) {
     const undo = mealLogState(data.entries, meal) === "Logged";
     const err = changeDiary(current => {
@@ -933,21 +975,11 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
     const entry = mealEntry(recipe, slot);
     const taggedEntry: DiaryEntry = offplanTag
       ? { ...entry, plannedMeal: offplanTag.slice(0, 70), ...mealAttribution(coachPlan) }
-      : editing ? { ...entry, id: editing.id } : entry;
-    let removed = false;
+      : entry;
     const result = changeDiary((current) => {
-      const existing = current.days[day]?.entries ?? [];
-      if (editing && !existing.some(item => item.id === editing.id)) {
-        removed = true;
-        return current;
-      }
       let base = keep ? savePersonalRecipe(current, recipe)
         : recipe.ingredients.reduce((state, item) => rememberFood(state, item.food), current);
-      if (editing) {
-        return { ...base, days: { ...base.days, [day]: {
-          complete: false, entries: existing.map(item => item.id === editing.id ? taggedEntry : item),
-        } } };
-      }
+      if (editing) return reviseEntry(base, day, editing, taggedEntry);
       if (replacing) {
         base = {
           ...base,
@@ -964,7 +996,6 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
       }
       return withEntry(base, day, taggedEntry);
     });
-    if (removed) return "This entry was removed. Reopen the diary to log it again.";
     if (!result) {
       setView("Diary");
       setStatus(`${taggedEntry.slot} ${editing ? "updated" : "saved"} · ${number(taggedEntry.nutrients.calories, 0)} kcal${keep ? " · Saved to Recipes" : ""}`);
@@ -982,7 +1013,7 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
           fat_g: Math.round((taggedEntry.nutrients.fat || 0) * 10) / 10,
         },
         offplanTag ? "coach_meal" : "diary_entry",
-        taggedEntry.id,
+        editing?.id ?? taggedEntry.id,
       );
       if (offplanTag || editing) closeMeal();
     }
@@ -1008,8 +1039,12 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
       )}
       {entry && !picker && (
         <MealSheet caption={`${entry.slot} · ${formatDay(day)}`} onClose={closeMeal}
-          actions={entry.meal && !entry.plannedMeal && <button className="ca-button" type="button"
-            onClick={() => setPicker({ mode: "Describe", entry, slot: entry.slot })}>Edit meal</button>}>
+          actions={<>
+            {error && <p role="alert" className="nt-error">{error}</p>}
+            <LoggedMealActions entry={entry}
+              confirmDelete={selection?.kind === "entry" && selection.confirmDelete}
+              onEdit={editLoggedMeal} onDelete={deleteLoggedMeal} />
+          </>}>
           <DialogTitle className="nt-modal-title">{entry.name}</DialogTitle>
           <DialogDescription className="nt-muted">{entry.portion}</DialogDescription>
           {entry.meal && <LoggedIngredients meal={entry.meal} />}
@@ -1036,22 +1071,15 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
           onSwapOffPlan={() => {
             setPicker({ slot: modalMeal.slot, mode: "Describe", offplanTag: `offplan:${modalMeal.meal_id}` });
           }}
-          onRemoveSwap={(entryId) => {
-            const result = changeDiary((current) => ({
-              ...current,
-              days: {
-                ...current.days,
-                [day]: { complete: false, entries: (current.days[day]?.entries ?? []).filter((e) => e.id !== entryId) },
-              },
-            }));
-            setError(result ?? "");
-          }}
+          onEditSwap={editLoggedMeal}
+          onRemoveSwap={deleteLoggedMeal}
         />
       )}
 
       {picker && <MealLogger catalog={catalog} recipes={diary.recipes} initialMode={picker.mode} initialSlot={picker.slot}
         date={day === today ? "Today" : formatDay(day)} existing={picker.entry?.meal}
-        slots={picker.offplanTag ? [picker.slot] : activeSlots} close={() => setPicker(undefined)} save={saveMeal}
+        slots={picker.offplanTag || picker.entry?.plannedMeal ? [picker.slot] : activeSlots}
+        close={() => setPicker(undefined)} save={saveMeal}
         saveRecipe={(recipe) => {
           const err = changeDiary((current) => savePersonalRecipe(current, recipe));
           if (!err) publishNativeEvent("nutrition.recipe_saved", { name: recipe.name, servings: recipe.servings }, "recipe", recipe.id);
@@ -1151,29 +1179,15 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
                   {entries.map((entry) => (
                     <li key={entry.id}>
                       <div className="nt-log-row">
-                        <button type="button" className="nt-entry-detail"
-                          onClick={() => setSelection({ kind: "entry", day, id: entry.id })}>
+                        <button type="button" className="nt-entry-detail" onClick={() => openLoggedMeal(entry)}>
                           {entry.meal ? <span className="nt-recipe-label"><RecipeIcon recipe={entry.meal} />
                             <span><strong>{entry.name}</strong><small>{entry.portion} · {number(entry.nutrients.calories, 0)} kcal</small></span></span> :
                             <><strong>{entry.name}</strong><small>{entry.portion} · {number(entry.nutrients.calories, 0)} kcal</small></>}
                         </button>
-                        <button className="nt-text-button" type="button" aria-label={`Remove ${entry.name}`} onClick={() => {
-                          const result = changeDiary((current) => ({
-                            ...current,
-                            days: { ...current.days, [day]: { complete: false, entries: (current.days[day]?.entries ?? []).filter(({ id }) => id !== entry.id) } },
-                          }));
-                          if (result) setError(result);
-                          else {
-                            setError("");
-                            setStatus(`${entry.name} removed.`);
-                            publishNativeEvent(
-                              "nutrition.diary_food_removed",
-                              { day, slot: entry.slot, name: entry.name, calories: Math.round(entry.nutrients.calories || 0) },
-                              "diary_entry",
-                              entry.id,
-                            );
-                          }
-                        }}>Remove</button>
+                        {canEditMeal(entry) && <button className="nt-text-button" type="button" aria-label={`Edit ${entry.name}`}
+                          onClick={() => editLoggedMeal(entry)}>Edit</button>}
+                        <button className="nt-text-button" type="button" aria-label={`Delete ${entry.name}`}
+                          onClick={() => openLoggedMeal(entry, true)}>Delete</button>
                       </div>
                       {entry.videoId && <RecipeVideo videoId={entry.videoId} />}
                       {entry.barcode && <a className="nt-muted" href={`https://world.openfoodfacts.org/product/${entry.barcode}`} target="_blank" rel="noreferrer">Open Food Facts</a>}
