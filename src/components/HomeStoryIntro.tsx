@@ -13,9 +13,8 @@ const HomeStoryIntro = () => (
       <div className="container editorial-hero-grid">
         <div className="showcase-copy">
           <h1 id="home-story-title">
-            The Best Version of Yourself
+            Become the Best Version of Yourself
           </h1>
-          <p className="editorial-hero-subtext">is only a decision away</p>
           <div className="showcase-body">
             <p>
               I help people in stressful jobs like tech transform into their best
