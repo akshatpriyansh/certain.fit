@@ -1,4 +1,4 @@
-import { daysFrom, isDayKey, mealSlots, youtubeVideoId, type DiaryEntry, type MealSlot, type Nutrients } from "./model";
+import { daysFrom, isDayKey, mealSlots, sumNutrients, youtubeVideoId, type DiaryEntry, type MealSlot, type Nutrients } from "./model";
 import type { NativeDayNutritionSummary } from "../app-host";
 
 export type CoachMealLink = {
@@ -491,6 +491,7 @@ export function mealLogState(entries: DiaryEntry[], meal: CoachPlanMeal) {
 }
 
 export function summarizeDiaryDay(dayKey: string, entries: DiaryEntry[], scheduled: CoachScheduledDay | null) {
+  const totals = sumNutrients(entries.map(entry => entry.nutrients));
   const meals = scheduled?.meals ?? [];
   const loggedMealIDs = meals.filter(meal => mealLogState(entries, meal) === "Logged").map(meal => meal.meal_id);
   const swappedMealIDs = [...new Set(entries.flatMap(entry =>
@@ -506,9 +507,9 @@ export function summarizeDiaryDay(dayKey: string, entries: DiaryEntry[], schedul
       { mealID, state, planVersion: entry.coachPlanVersion, dietVersion: entry.coachDietVersion });
   }
   return {
-    dayKey, entriesCount: entries.length,
-    calories: Math.round(entries.reduce((sum, e) => sum + e.nutrients.calories, 0)),
-    protein: Math.round(entries.reduce((sum, e) => sum + (e.nutrients.protein ?? 0), 0)),
+    ...totals, dayKey, entriesCount: entries.length,
+    calories: Math.round(totals.calories),
+    protein: entries.length && totals.protein === undefined ? undefined : Math.round(totals.protein ?? 0),
     offplanMeals: swappedMealIDs.length, loggedMealIDs, swappedMealIDs, mealEvidence: [...mealEvidence.values()],
   };
 }

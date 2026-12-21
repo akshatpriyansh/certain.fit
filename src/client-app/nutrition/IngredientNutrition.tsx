@@ -1,12 +1,12 @@
 import { ChevronRight } from "lucide-react";
-import { macros, nutrientInfo, nutrientKeys, number, portionNutrition, type Food, type Nutrients } from "./model";
+import { macros, nutrientInfo, nutrientKeys, nutrientLabel, number, portionNutrition, type Food, type NutrientTotals } from "./model";
 
-export function NutritionLine({ values }: { values: Partial<Nutrients> }) {
+export function NutritionLine({ values }: { values: Partial<NutrientTotals> }) {
   return (
     <span className="nt-nutrition-line">
       <b>{values.calories === undefined ? "—" : number(values.calories, 0)} kcal</b>
       {macros.map(key => <span key={key} className={`nt-${key}`}>
-        <span>{nutrientInfo[key].label}</span> {values[key] === undefined ? "—" : `${number(values[key])} g`}
+        <span>{nutrientInfo[key].label}</span> {nutrientLabel(values, key, 1)}
       </span>)}
     </span>
   );

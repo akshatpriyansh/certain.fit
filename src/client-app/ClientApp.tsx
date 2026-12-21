@@ -181,7 +181,7 @@ export default function ClientApp() {
   return (
     <Routes>
       <Route element={<ClientLayout storageError={storageError ?? bridgeError} />}>
-        <Route index element={<Home targets={diary.targets} />} />
+        <Route index element={<Home diary={diary} />} />
         <Route path="workouts" element={<Workouts />} />
         <Route
           path="programme"

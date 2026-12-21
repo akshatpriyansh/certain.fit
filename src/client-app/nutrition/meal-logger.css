@@ -8,7 +8,7 @@
 .nt-page:has(.ml-actions) .nt-macros { grid-column: 1/-1; gap: 15px; }
 .nt-page:has(.ml-actions) .nt-macros > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px; }
 .nt-page:has(.ml-actions) .nt-macros dt { width: 100%; font-size: 12px; font-weight: 600; }
-.nt-page:has(.ml-actions) .nt-macros .nt-muted { font-size: 11px; }
+.nt-page:has(.ml-actions) .nt-macros .nt-muted { width: 100%; font-size: 11px; }
 .nt-page:has(.ml-actions) .nt-macros progress { width: 100%; }
 .nt-page:has(.ml-actions) .nt-summary-main > div:last-child { flex-direction: column; }
 .nt-page:has(.ml-actions) .nt-summary h2 { font-size: 21px; }

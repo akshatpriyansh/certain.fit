@@ -33,8 +33,11 @@ export const nutrientsSchema = z.object({
 export type Nutrient = keyof typeof nutrientInfo;
 export type Nutrients = z.infer<typeof nutrientsSchema>;
 export const nutrientKeys = Object.keys(nutrientInfo) as Nutrient[];
+const totalsSchema = nutrientsSchema.extend({
+  partial: z.array(nutrientsSchema.keyof()).max(nutrientKeys.length).optional(),
+});
+export type NutrientTotals = z.infer<typeof totalsSchema>;
 export const macros = ["protein", "carbs", "fat"] as const;
-export const otherNutrients = ["fiber", "sugar", "saturatedFat", "sodium"] as const;
 export const mealSlots = ["Breakfast", "Lunch", "Dinner", "Snack"] as const;
 export type MealSlot = typeof mealSlots[number];
 export const dayPattern = /^\d{4}-\d{2}-\d{2}$/;
@@ -111,11 +114,17 @@ export type Recipe = z.infer<typeof recipeSchema>;
 
 const entrySchema = z.object({
   id, slot: z.enum(mealSlots), name, portion: z.string().max(90),
-  nutrients: nutrientsSchema, videoId: videoId.optional(), barcode: z.string().regex(/^\d{8,14}$/).optional(), plannedMeal: id.optional(),
+  nutrients: totalsSchema, videoId: videoId.optional(), barcode: z.string().regex(/^\d{8,14}$/).optional(), plannedMeal: id.optional(),
   coachPlanVersion: z.number().int().positive().optional(), coachDietVersion: z.number().int().positive().optional(),
   foodId: id.optional(), catalogRevision: revision.optional(), loggedGrams: amount.optional(),
   catalogMethod: method.optional(), carbBasis: carbBasis.optional(), reportedCarbs: value.optional(),
   meal: recipeSchema.optional(),
+}).transform(entry => {
+  // Older meals dropped an entire nutrient if one ingredient omitted it. Use only the saved portions.
+  if (!entry.meal || entry.meal.ingredients.length < 2 || entry.nutrients.partial) return entry;
+  const recovered = recipeNutrients(entry.meal);
+  if (!recovered.partial) return entry;
+  return { ...entry, nutrients: { ...recovered, ...entry.nutrients } };
 });
 export type DiaryEntry = z.infer<typeof entrySchema>;
 const daySchema = z.object({
@@ -207,30 +216,42 @@ export function ingredientPortion(item: Ingredient, servings = 1) {
   return `${number(weight / servings, 3)} ${item.food.unit}${item.estimatedFromPack ? " · Bone-in estimate" : ""}`;
 }
 
-export function scaled(nutrients: Nutrients, factor: number): Nutrients {
-  const result: Nutrients = { calories: nutrients.calories * factor };
+export function nutrientLabel(totals: Partial<NutrientTotals>, key: Nutrient, precision = 2) {
+  const amount = totals[key];
+  if (amount === undefined) return "—";
+  return `${totals.partial?.includes(key) ? "≥ " : ""}${number(amount, precision)} ${nutrientInfo[key].unit}`;
+}
+
+export function scaled(nutrients: NutrientTotals, factor: number): NutrientTotals {
+  const result: NutrientTotals = { calories: nutrients.calories * factor };
+  if (nutrients.partial) result.partial = nutrients.partial;
   for (const key of nutrientKeys) {
     if (key !== "calories" && nutrients[key] !== undefined) result[key] = nutrients[key] * factor;
   }
   return result;
 }
 
-export function sumNutrients(rows: Nutrients[]): Nutrients {
-  const result: Nutrients = { calories: rows.reduce((total, row) => total + row.calories, 0) };
+export function sumNutrients(rows: NutrientTotals[]): NutrientTotals {
+  const result: NutrientTotals = { calories: rows.reduce((total, row) => total + row.calories, 0) };
   for (const key of nutrientKeys) {
     if (key === "calories") continue;
     const reading = nutrientReading(rows, key);
-    if (reading.complete && reading.amount !== undefined) result[key] = reading.amount;
+    if (reading.amount === undefined) continue;
+    result[key] = reading.amount;
+    if (!reading.complete) (result.partial ??= []).push(key);
   }
   return result;
 }
 
-export function nutrientReading(rows: Nutrients[], nutrient: Nutrient) {
-  const known = rows.flatMap((row) => row[nutrient] === undefined ? [] : [row[nutrient]]);
-  return {
-    amount: known.length ? known.reduce((total, value) => total + value, 0) : undefined,
-    complete: known.length > 0 && known.length === rows.length,
-  };
+export function nutrientReading(rows: NutrientTotals[], nutrient: Nutrient) {
+  let amount: number | undefined;
+  let complete = rows.length > 0;
+  for (const row of rows) {
+    const value = row[nutrient];
+    if (value === undefined || row.partial?.includes(nutrient)) complete = false;
+    if (value !== undefined) amount = (amount ?? 0) + value;
+  }
+  return { amount, complete };
 }
 
 export function portionNutrition(food: Food, amount: number) {

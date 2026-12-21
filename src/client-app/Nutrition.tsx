@@ -21,8 +21,8 @@ import { MealSheet } from "./nutrition/MealSheet";
 import { mealCardLook, mealCardTheme } from "./nutrition/meal-card";
 import {
   blankDay, dayKey, daysFrom, formatDay, ingredientPortion, isDayKey, macros, mealSlots,
-  nutrientInfo, nutrientReading, number, otherNutrients, reviseEntry, withEntry,
-  type Diary, type DiaryEntry, type Food, type MealSlot, type Nutrient, type Nutrients, type Recipe,
+  nutrientInfo, nutrientKeys, nutrientLabel, number, reviseEntry, sumNutrients, withEntry,
+  type Diary, type DiaryEntry, type Food, type MealSlot, type NutrientTotals, type Recipe,
 } from "./nutrition/model";
 import { dailyValuesUrl, lowThreshold, minimumCompleteDays, nutrientTrends, trendWindow } from "./nutrition/trends";
 import { useFoodLibrarySync, type ChangeDiary } from "./nutrition/use-diary";
@@ -113,15 +113,16 @@ function useCatalog(personalFoods: Food[] | undefined) {
   return { foods: searchable, loading: pending, error, retry: () => { setError(""); setPending(true); setAttempt((n) => n + 1); } };
 }
 
-function readingLabel(rows: Nutrients[], key: Nutrient) {
-  const reading = nutrientReading(rows, key);
-  return reading.amount === undefined ? "—" :
-    `${!reading.complete ? "≥ " : ""}${number(reading.amount, 2)} ${nutrientInfo[key].unit}`;
+function NutrientReadings({ totals, knownOnly = false }: { totals: NutrientTotals; knownOnly?: boolean }) {
+  return <dl className="nt-readings">
+    {nutrientKeys.filter(key => !knownOnly || totals[key] !== undefined).map(key => (
+      <div key={key}><dt>{nutrientInfo[key].label}</dt><dd>{nutrientLabel(totals, key)}</dd></div>
+    ))}
+  </dl>;
 }
 
-function NutritionSummary({ entries, targets }: { entries: DiaryEntry[]; targets: Diary["targets"] }) {
-  const rows = entries.map((entry) => entry.nutrients);
-  const calories = rows.reduce((total, row) => total + row.calories, 0);
+function NutritionSummary({ totals, empty, targets }: { totals: NutrientTotals; empty: boolean; targets: Diary["targets"] }) {
+  const { calories } = totals;
   const percentage = Math.min(1, calories / targets.calories);
   const remaining = Math.round(targets.calories - calories);
   return (
@@ -148,14 +149,13 @@ function NutritionSummary({ entries, targets }: { entries: DiaryEntry[]; targets
       <dl className="nt-macros">
         {macros.map((key) => {
           const macroTarget = key === "protein" ? targets.protein : key === "carbs" ? targets.carbs : targets.fat;
-          const reading = nutrientReading(rows, key);
           return (
             <div className={macroClass[key]} key={key}>
               <dt>{nutrientInfo[key].label}</dt>
-              <dd>{!rows.length ? "0 g" : readingLabel(rows, key)}</dd>
+              <dd>{empty ? "0 g" : nutrientLabel(totals, key)}</dd>
               {macroTarget !== undefined && <>
                 <span className="nt-muted">of {number(macroTarget)} g</span>
-                <progress max={Math.max(1, macroTarget)} value={Math.min(Math.max(1, macroTarget), reading.amount ?? 0)} aria-label={`Logged ${nutrientInfo[key].label.toLowerCase()} against target`} />
+                <progress max={Math.max(1, macroTarget)} value={Math.min(Math.max(1, macroTarget), totals[key] ?? 0)} aria-label={`Logged ${nutrientInfo[key].label.toLowerCase()} against target`} />
               </>}
             </div>
           );
@@ -165,8 +165,7 @@ function NutritionSummary({ entries, targets }: { entries: DiaryEntry[]; targets
   );
 }
 
-function NutrientBreakdown({ diary, day, entries }: { diary: Diary; day: string; entries: DiaryEntry[] }) {
-  const rows = entries.map((entry) => entry.nutrients);
+function NutrientBreakdown({ diary, day, totals }: { diary: Diary; day: string; totals: NutrientTotals }) {
   const { completedDays, metrics } = nutrientTrends(diary.days, day > dayKey() ? dayKey() : day);
   const lows = metrics.filter((metric) => metric.low);
   const anyAverage = metrics.some((metric) => metric.average !== undefined);
@@ -175,11 +174,7 @@ function NutrientBreakdown({ diary, day, entries }: { diary: Diary; day: string;
       <section className="nt-panel">
         <h2>Daily breakdown</h2>
         <p className="nt-muted">Amounts from the foods you logged. “≥” means some labels didn’t report that nutrient.</p>
-        <dl className="nt-readings">
-          {(["calories", ...macros, ...otherNutrients, ...metrics.map(({ key }) => key)] as Nutrient[]).map((key) => (
-            <div key={key}><dt>{nutrientInfo[key].label}</dt><dd>{readingLabel(rows, key)}</dd></div>
-          ))}
-        </dl>
+        <NutrientReadings totals={totals} />
       </section>
 
       <section className="nt-panel nt-trends">
@@ -481,8 +476,9 @@ function CoachMealModal({
           <div key={sw.id} className="nt-swap-box">
             <span className="nt-slot-tag">Logged swap</span>
             <div className="nt-log-row">
-              <div><strong>{sw.name}</strong><small>{sw.portion} · {number(sw.nutrients.calories, 0)} kcal</small></div>
+              <div><strong>{sw.name}</strong><small>{sw.portion}</small></div>
             </div>
+            <NutritionLine values={sw.nutrients} />
             <LoggedMealActions entry={sw} onEdit={onEditSwap} onDelete={onRemoveSwap} />
             {sw.meal && <LoggedIngredients meal={sw.meal} />}
           </div>
@@ -853,6 +849,7 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
   const today = dayKey();
   const day = isDayKey(selected) ? selected : today;
   const data = diary.days[day] ?? blankDay;
+  const totals = useMemo(() => sumNutrients(data.entries.map(item => item.nutrients)), [data.entries]);
   const coachDay = resolveCoachNutritionDay(coachPlan, day);
   const isCoachMode = Boolean(coachDay && coachDay.meals.length > 0);
   const activeSlots = visibleMealSlotsForDay(coachDay, data.entries);
@@ -1007,9 +1004,10 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
           name: taggedEntry.name,
           portion: taggedEntry.portion,
           calories: Math.round(taggedEntry.nutrients.calories || 0),
-          protein_g: Math.round((taggedEntry.nutrients.protein || 0) * 10) / 10,
-          ...(taggedEntry.nutrients.carbs === undefined ? {} : { carbs_g: Math.round(taggedEntry.nutrients.carbs * 10) / 10 }),
-          fat_g: Math.round((taggedEntry.nutrients.fat || 0) * 10) / 10,
+          ...Object.fromEntries(macros.flatMap(key => {
+            const amount = taggedEntry.nutrients[key];
+            return amount === undefined ? [] : [[`${key}_g`, Math.round(amount * 10) / 10]];
+          })),
         },
         offplanTag ? "coach_meal" : "diary_entry",
         editing?.id ?? taggedEntry.id,
@@ -1047,10 +1045,7 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
           <DialogTitle className="nt-modal-title">{entry.name}</DialogTitle>
           <DialogDescription className="nt-muted">{entry.portion}</DialogDescription>
           {entry.meal && <LoggedIngredients meal={entry.meal} />}
-          <dl className="nt-readings">
-            {(["calories", ...macros, ...otherNutrients] as Nutrient[]).filter(key => entry.nutrients[key] !== undefined)
-              .map(key => <div key={key}><dt>{nutrientInfo[key].label}</dt><dd>{readingLabel([entry.nutrients], key)}</dd></div>)}
-          </dl>
+          <NutrientReadings totals={entry.nutrients} knownOnly />
           {entry.videoId && <RecipeVideo videoId={entry.videoId} />}
         </MealSheet>
       )}
@@ -1124,7 +1119,7 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
           <button key={item} type="button" aria-pressed={view === item} onClick={() => setView(item)}>{item}</button>
         ))}
       </div>
-      <NutritionSummary entries={data.entries} targets={diary.targets} />
+      <NutritionSummary totals={totals} empty={!data.entries.length} targets={diary.targets} />
       {view === "Diary" && alertCount > 0 && (
         <button type="button" className="nt-trend-alert" onClick={() => setView("Nutrients")}>
           <ArrowDownRight size={17} aria-hidden="true" />
@@ -1143,7 +1138,7 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
       ) : view === "Nutrients" ? (
         <>
           <p className="nt-muted">From logged meals only. Planned food is not counted until you log it.</p>
-          <NutrientBreakdown diary={diary} day={day} entries={data.entries} />
+          <NutrientBreakdown diary={diary} day={day} totals={totals} />
         </>
       ) : <>
         {coachPlan && !coachDay && <p className="nt-muted">No coach meals scheduled for this date.</p>}

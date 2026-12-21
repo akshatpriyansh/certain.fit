@@ -284,6 +284,10 @@ html[data-certain-ios-wallpaper-panels] .ca-app-native .ca-card {
 .ca-home-header h1 span { display: block; margin-bottom: 4px; color: var(--ca-muted); font-size: 0.95rem; font-weight: 500; letter-spacing: normal; }
 .ca-home-targets, .ca-programme-shortcut { border-color: transparent; }
 .ca-home-targets { padding: 4px 14px 14px; }
+.ca-logged-today { display: grid; gap: 5px; margin-top: 12px; }
+.ca-logged-today .nt-nutrition-line { display: grid; grid-template-columns: repeat(3, 1fr); }
+.ca-logged-today .nt-nutrition-line b { grid-column: 1 / -1; }
+.ca-logged-today .nt-nutrition-line > span > span { display: block; }
 .ca-home-link { display: flex; align-items: center; min-height: 44px; gap: 10px; font-size: 0.95rem; font-weight: 700; }
 .ca-home-link svg { flex: none; margin-inline-start: auto; color: var(--ca-accent); }
 .ca-programme-shortcut { min-height: 56px; padding: 8px 14px; }

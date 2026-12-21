@@ -35,7 +35,8 @@ export function nutrientTrends(days: Diary["days"], end: string) {
   return {
     completedDays: completed.length,
     metrics: micronutrients.map((nutrient) => {
-      const observed = completed.flatMap((day) => day[nutrient.key] === undefined ? [] : [day[nutrient.key]]);
+      const observed = completed.flatMap((day) =>
+        day[nutrient.key] === undefined || day.partial?.includes(nutrient.key) ? [] : [day[nutrient.key]]);
       const average = observed.length >= minimumCompleteDays
         ? observed.reduce((sum, value) => sum + value, 0) / observed.length
         : undefined;

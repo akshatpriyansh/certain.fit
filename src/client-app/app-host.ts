@@ -1,3 +1,5 @@
+import type { NutrientTotals } from "./nutrition/model";
+
 type NativeMessageBridge = { postMessage: (message: unknown) => void };
 type FoodLibraryBridge = { postMessage: (batch: string) => Promise<string> };
 export type FoodResolutionBridge = { postMessage: (message: {
@@ -101,10 +103,8 @@ export function openMealFeedback(day: string, mealID: string) {
   if (memberFeatures().mealFeedback) getBridge()?.postMessage({ action: "mealFeedback", day, mealID });
 }
 
-export type NativeDayNutritionSummary = {
+export type NativeDayNutritionSummary = NutrientTotals & {
   dayKey: string;
-  calories: number;
-  protein: number;
   entriesCount: number;
   offplanMeals?: number;
   loggedMealIDs?: string[];

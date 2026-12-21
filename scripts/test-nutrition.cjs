@@ -20,7 +20,7 @@ function load(name) {
   return module.exports;
 }
 
-const { foodSchema, scaled, sumNutrients, nutrientReading, recipeNutrients, daysFrom, isDayKey,
+const { foodSchema, scaled, sumNutrients, nutrientReading, nutrientLabel, recipeNutrients, daysFrom, isDayKey,
   youtubeVideoId, programmeWeekSchema, withEntry, reviseEntry, withImportedProgramme, diarySchema, emptyDiary, workoutLinks } = load("model");
 const { nutrientTrends } = load("trends");
 const { mealCardLook, mealCardTheme, recipePlate } = load("meal-card");
@@ -124,7 +124,9 @@ test("recipe nutrition respects yield and serving count without inventing unknow
   }] };
   const single = recipeNutrients(recipe, 1);
   assert.equal(single.calories, 174.5);
-  assert.equal(single.iron, undefined);
+  assert.deepEqual(nutrientReading([single], "iron"), { amount: 1.1, complete: false });
+  assert.equal(nutrientLabel(single, "iron"), "≥ 1.1 mg");
+  assert.equal(nutrientReading([single], "protein").complete, true);
   assert.equal(recipeNutrients(recipe, 2).calories, 349);
   const partial = nutrientReading([{ calories: 100, iron: 0 }, { calories: 20 }], "iron");
   assert.deepEqual(partial, { amount: 0, complete: false });
@@ -201,6 +203,52 @@ test("chicken sausages keep the eaten grams and need a product label, not a cut 
   assert.equal(saved.ingredients[0].packGrams, undefined);
   assert.equal(Math.round(mealEntry(saved, "Breakfast").nutrients.calories), 212);
   assert.equal(mealFromText("20 g chicken sausages", [label, ...foods]).rows[0].food.id, label.id);
+});
+
+test("Log meal keeps known nutrients through a calorie-only label, restore, edit and deletion", async () => {
+  const { summarizeDiaryDay } = load("coach-plan");
+  const day = "2026-12-21";
+  const draft = mealFromText("20 g chicken sausages, 120 g raw eggs", await preparedFoods());
+  const [sausage, eggs] = draft.rows;
+  const label = { ...catalog[0], id: "sausage-label", name: sausage.label, source: "manual", aliases: [],
+    unit: "g", nutrients: { calories: 200 } };
+  const matched = { ...draft, rows: [replaceLineFood(sausage, label), eggs] };
+  const entry = mealEntry(recipeForMeal(matched, "breakfast", ""), "Breakfast");
+  assert.equal(nutrientLabel(entry.nutrients, "protein"), "≥ 15.07 g");
+  assert.equal(nutrientLabel(entry.nutrients, "carbs"), "≥ 0.86 g");
+  assert.equal(nutrientLabel(entry.nutrients, "fat"), "≥ 11.41 g");
+  assert.equal(nutrientLabel(entry.nutrients, "iron"), "≥ 2.1 mg");
+  assert.equal(nutrientLabel(entry.nutrients, "fiber"), "≥ 0 g");
+  assert.equal(nutrientLabel(label.nutrients, "fiber"), "—");
+  const onlyLabel = mealEntry(recipeForMeal({ ...draft, rows: [matched.rows[0]] }, "label", ""), "Snack");
+  assert.equal(summarizeDiaryDay(day, [onlyLabel], null).protein, undefined);
+
+  const old = { ...entry, nutrients: { calories: 234 }, meal: { ...entry.meal, calorieOverride: 234 } };
+  const stored = withEntry(emptyDiary, day, old);
+  const restored = diarySchema.parse(JSON.parse(JSON.stringify(stored)));
+  const [saved] = restored.days[day].entries;
+  assert.deepEqual(saved.nutrients, { ...entry.nutrients, calories: 234 });
+  assert.deepEqual(diarySchema.parse(JSON.parse(JSON.stringify(restored))), restored);
+  const extra = { ...saved, id: "extra", meal: undefined, nutrients: { calories: 66, protein: 5, fat: 0, iron: 1 } };
+  const summary = summarizeDiaryDay(day, [saved, extra], null);
+  assert.equal(summary.calories, 300);
+  assert.equal(summary.protein, 20);
+  assert.ok(summary.partial.includes("protein"));
+  assert.equal(summary.carbs, entry.nutrients.carbs);
+  assert.equal(summary.fat, entry.nutrients.fat);
+  assert.equal(summary.iron, 3.1);
+  const known = replaceLineFood(sausage, { ...label, nutrients: { calories: 200, protein: 15, fat: 0 } });
+  const changed = mealEntry(recipeForMeal({ ...draft, rows: [known, eggs] }, "edited", ""), "Breakfast");
+  const updated = diarySchema.parse(reviseEntry(restored, day, saved, changed));
+  const after = summarizeDiaryDay(day, updated.days[day].entries, null);
+  assert.equal(after.protein, 18);
+  assert.equal(after.calories, 212);
+  assert.ok(!after.partial.includes("protein") && after.partial.includes("carbs"));
+  const deleted = reviseEntry(updated, day, updated.days[day].entries[0], null);
+  const cleared = summarizeDiaryDay(day, deleted.days[day].entries, null);
+  assert.equal(cleared.protein, 0);
+  assert.equal(cleared.fat, undefined);
+  assert.equal(cleared.partial, undefined);
 });
 
 test("processed chicken is distinct from fresh cuts during edits, lookup and ingredient search", async () => {
@@ -498,7 +546,8 @@ test("a saved personal recipe restores its labels, not public ingredient copies 
   const restored = mergeLibrary(emptyDiary, libraryBatch(emptyDiary), receipt);
   assert.deepEqual(restored.personalFoods, [milk]);
   assert.equal(restored.recipes[0].ingredients[0].food.catalog.revision, manifest.sha256);
-  assert.equal(recipeNutrients(restored.recipes[0]).protein, undefined);
+  assert.deepEqual(nutrientReading([recipeNutrients(restored.recipes[0])], "protein"),
+    { amount: rice.nutrients.protein / 2, complete: false });
   assert.deepEqual(restored.days, {});
   assert.equal(rememberFood(restored, milk), restored);
   assert.equal(rememberFood(restored, rice), restored);
@@ -596,6 +645,11 @@ test("weighed entries keep the release, evidence and nutrient snapshot without m
   assert.equal(dal.nutrients.carbs, undefined);
   assert.ok(dal.reportedCarbs > 0);
   assert.equal(nutrientReading([logged.nutrients, dal.nutrients], "carbs").complete, false);
+  const mixed = sumNutrients([logged.nutrients, dal.nutrients]);
+  assert.equal(mixed.carbs, logged.nutrients.carbs);
+  assert.ok(mixed.partial.includes("carbs"));
+  assert.equal(mixed.protein, logged.nutrients.protein + dal.nutrients.protein);
+  assert.ok(!mixed.partial.includes("protein"));
 });
 
 test("ingredient nutrition follows the edible portion and does not redistribute a manual meal override", async () => {
@@ -888,12 +942,14 @@ test("trends evaluate logged days within the 7-day window and never diagnose mis
     days[daysFrom(end, offset)] = { complete: false, entries: [{ nutrients }] };
   };
   for (let i = 0; i < 3; i++) add(-i, { calories: 1600, iron: 2, vitaminC: 100 });
+  add(-4, sumNutrients([{ calories: 800, iron: 1 }, { calories: 300 }]));
   add(-5, { calories: 1500 });
   add(-7, { calories: 1600, iron: 0 });
   assert.equal(nutrientTrends(days, end).metrics.find(({ key }) => key === "iron").low, false);
   add(-3, { calories: 1600, iron: 2, vitaminC: 100 });
   const result = nutrientTrends(days, end);
-  assert.equal(result.completedDays, 5);
+  assert.equal(result.completedDays, 6);
+  assert.equal(result.metrics.find(({ key }) => key === "iron").observations, 4);
   assert.deepEqual(result.metrics.filter(({ low }) => low).map(({ key }) => key), ["iron"]);
   assert.equal(result.metrics.find(({ key }) => key === "vitaminC").average, 100);
   assert.equal(result.metrics.find(({ key }) => key === "vitaminD").average, undefined);

@@ -98,6 +98,30 @@ Session and measurement removals use explicit `workout.deleted` and
 `measurement.deleted` events with the original `entity_id`. Never infer a
 deletion from a shorter window.
 
+### Logged nutrient totals
+
+`certainDiary` still posts whole-number `caloriesLogged` and `proteinLogged`
+for older hosts. `recentDaysJson` carries the daily totals forwarded in
+`nutrition_days`. It includes the known nutrient amounts in the diary's
+[units](../src/client-app/nutrition/model.ts), not the ingredient list.
+`partial` lists keys for which some, but not all, ingredients report a value.
+For example, `protein: 15` with `partial: ["protein"]` means at least 15 g.
+Omission means unknown on a logged day; an explicit zero is a measurement.
+Do not include partial values in micronutrient trends, or unreported protein
+days in the protein average. An empty day clears prior progress.
+
+To verify a release, use the isolated iPhone fixture in `CertainApp/AGENTS.md`:
+
+1. Log `20 g chicken sausages, 120 g raw eggs`. Enter only **200 kcal per
+   100 g** for the sausages. Save and check **212 kcal**, **≥ 15.07 g**
+   protein and **≥ 2.1 mg** iron on Nutrients, then check Home and Progress.
+2. Reopen the diary. Older multi-ingredient entries recover dropped amounts
+   from their own ingredient snapshots, never from a newer catalogue. Keep
+   the original calories, portion, ID and coach attribution.
+3. Edit the eggs to 100 g. Expect 183 kcal and 13 g of known protein on
+   Home, not a second entry. Delete the meal and check the original daily
+   totals return. A separately saved recipe must still be available.
+
 Habit registrations contain `key`, `title`, `category`, `started_on` and
 `removed`. Entries contain `key`, `day`, `kind`, `value` and millisecond
 `stamp`. Day values are `done` or `undone`; Monday review values are

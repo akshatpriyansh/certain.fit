@@ -9,7 +9,7 @@ import { IngredientNutrition } from "./IngredientNutrition";
 import { answerLine, choices, draftFromRecipe, editMeal, genericAlternative, mealPortion, parseMeal, questions, recipeForMeal, replaceLineFood, resolveMeal,
   reviewIssue, suggestedName, type MealDraft, type MealLine, type QuestionField } from "./meal-input";
 import { mealCardTheme } from "./meal-card";
-import { catalogLabels, macros, nutrientInfo, number, recipeNutrients, type Food, type MealSlot, type Recipe } from "./model";
+import { catalogLabels, macros, nutrientInfo, nutrientLabel, number, recipeNutrients, type Food, type MealSlot, type Recipe } from "./model";
 import { useMealInput } from "./use-meal-input";
 import { lookupItems, markLookup, mergeResolution, reportMatch, resolveMisses, type Consent, type LookupItem } from "./food-resolution";
 import "./meal-logger.css";
@@ -156,7 +156,7 @@ function RecipeList({ recipes, onPick, build }: {
           <button className="nt-choice" onClick={() => onPick(item)}>
             <span className="nt-recipe-label"><RecipeIcon recipe={item} />
               <span><strong>{item.name}</strong><small>{number(values.calories, 0)} kcal
-                {values.protein !== undefined && ` · ${number(values.protein, 0)} g protein`} per serving</small></span>
+                {values.protein !== undefined && ` · ${nutrientLabel(values, "protein", 1)} protein`} per serving</small></span>
             </span><ArrowRight size={17} />
           </button>
           <button className="ml-link" aria-label={`Edit ${item.name}`} onClick={() => build(item)}><Pencil /></button>
@@ -727,10 +727,12 @@ export default function MealLogger({ catalog, recipes, initialMode, initialSlot,
               onClick={() => { setCalories(String(+totals.calories.toFixed(2))); open("Calories"); }}>
               <strong>{number(totals.calories, 0)}</strong><small>{draft.kcal != null && "Edited · "}kcal <Pencil /></small></button>
             {macros.map(key => <div className={`nt-${key}`} key={key}><small>{nutrientInfo[key].label}</small>
-              <strong>{totals[key] === undefined ? "—" : `${number(totals[key], 1)} g`}</strong></div>)}
+              <strong>{nutrientLabel(totals, key, 1)}</strong></div>)}
           </div> : (!permission || incomplete) && <p className="nt-notice ml-review-notice" role="status">{checking ?
             `Checking nutrition… ${draft.rows.length - missing.length} of ${draft.rows.length} ready` : !draft.rows.length ? "Add an ingredient to continue." :
             blocker ? <><strong>{blocker.label}:</strong> {reviewIssue(blocker)}</> : "Enter 0.1 to 50 servings."}</p>}
+          {totals && macros.some(key => totals[key] === undefined || totals.partial?.includes(key)) &&
+            <p className="nt-muted">“≥” shows the known amount. “—” means no ingredient reported that nutrient.</p>}
           {retryable && <button className="ml-link" disabled={incomplete || resolving || busy} onClick={retryLookup}>Retry lookup</button>}
           {catalog.error && !ready && <p className="nt-error" role="alert">{catalog.error}{" "}
             <button className="ml-link" onClick={catalog.retry}>Retry catalogue</button></p>}
