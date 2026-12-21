@@ -6,7 +6,7 @@ import { IngredientNutrition, NutritionLine } from "./IngredientNutrition";
 import { normalizeLabel, type LabelReading } from "./nutrition-label";
 import { recipePlate } from "./meal-card";
 import {
-  catalogLabels, macros, mealSlots, nutrientInfo, number, portionNutrition, recipeNutrients, youtubeVideoId,
+  catalogLabels, ingredientPortion, macros, mealSlots, nutrientInfo, number, portionNutrition, recipeNutrients, youtubeVideoId,
   type Food, type Ingredient, type MealSlot, type Nutrient, type Nutrients, type Recipe,
 } from "./model";
 
@@ -76,7 +76,7 @@ export function CatalogDetails({ food }: { food: Food }) {
       <p>{catalogLabels[info.method]} · {number(food.nutrients.calories, 0)} kcal per 100 g · {info.preparation}</p>
       {info.method === "ai_upper_estimate" && <p>A higher-calorie example, not a maximum.</p>}
       {info.method === "label_only" && <p>Use only for this product{info.gtin ? ` (${info.gtin})` : ""}. Check your pack.</p>}
-      {info.note && info.note !== food.name && <p>{info.note}</p>}
+      {info.note && info.note !== food.name && <p>{food.id === "in-goat-meat-raw" ? "Generic raw goat meat." : info.note}</p>}
       {info.carbBasis !== "total" && <p>{info.carbBasis === "unspecified" ? "Carb definition unspecified" : "Available carbs only"}. Shown here but not added to total carbs.</p>}
       {url ? <a href={url} target="_blank" rel="noreferrer">{usda ? `USDA ${code}` : "Source details"}</a>
         : provider !== "ai-upper" && <p>Source: {provider === "barbell" ? "TheBarbellCrew" : provider.toUpperCase()} · {code}</p>}
@@ -136,7 +136,7 @@ export function FoodSearch({ catalog, onPick, onManual, initialQuery = "", recip
         {catalog.error && <div role="alert" className="nt-stack"><p className="nt-error">{catalog.error}</p>
           <button type="button" className="nt-text-button" onClick={catalog.retry}>Retry catalogue</button></div>}
         {!catalog.loading && !catalog.error && !matches.length && <p className="nt-muted" role="status">No ingredient found. Try another spelling or enter it manually.</p>}
-        {alternatives && <p className="nt-muted" role="status">No exact match. Generic alternatives below use raw meat weight without bones.</p>}
+        {alternatives && <p className="nt-muted" role="status">No exact match. These are generic raw meat options.</p>}
         <ul className="nt-choice-list" role="list">
           {matches.slice(0, limit).map(food => {
             const info = food.catalog;
@@ -319,11 +319,11 @@ export function RecipeBuilder({ catalog, existing, onSave, onBack }: {
         </label>
         {id && <RecipeVideo key={id} videoId={id} />}
         <ul className="nt-choice-list" role="list">
-          {ingredients.map(({ food, amount, label }, index) => (
-            <li className="nt-choice nt-static-choice" key={`${food.id}-${index}`}>
-              <span><strong>{label ?? food.name}</strong><small>{number(amount)} {food.unit}</small></span>
-              <button className="nt-text-button" type="button" aria-label={`Remove ${food.name} ingredient ${index + 1}`} onClick={() => setIngredients(ingredients.filter((_, n) => n !== index))}>Remove</button>
-              <IngredientNutrition food={food} amount={amount} />
+          {ingredients.map((item, index) => (
+            <li className="nt-choice nt-static-choice" key={`${item.food.id}-${index}`}>
+              <span><strong>{item.label ?? item.food.name}</strong><small>{ingredientPortion(item)}</small></span>
+              <button className="nt-text-button" type="button" aria-label={`Remove ${item.food.name} ingredient ${index + 1}`} onClick={() => setIngredients(ingredients.filter((_, n) => n !== index))}>Remove</button>
+              <IngredientNutrition food={item.food} amount={item.amount} />
             </li>
           ))}
         </ul>

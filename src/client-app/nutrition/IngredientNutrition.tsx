@@ -12,8 +12,8 @@ export function NutritionLine({ values }: { values: Partial<Nutrients> }) {
   );
 }
 
-export function IngredientNutrition({ food, amount, detailed = false }: {
-  food: Food; amount?: number; detailed?: boolean;
+export function IngredientNutrition({ food, amount, detailed = false, boneInGrams }: {
+  food: Food; amount?: number; detailed?: boolean; boneInGrams?: number;
 }) {
   const { nutrients, reportedCarbs } = portionNutrition(food, amount ?? 100);
   const extras = detailed ? nutrientKeys.filter(key => key !== "calories" && !macros.some(macro => macro === key) &&
@@ -21,7 +21,8 @@ export function IngredientNutrition({ food, amount, detailed = false }: {
   return (
     <div className="nt-ingredient-nutrition">
       {amount === undefined ? <span className="nt-nutrition-basis">Per 100 {food.unit}</span> :
-        detailed && <span className="nt-nutrition-basis">For {number(amount, 3)} {food.unit}</span>}
+        detailed && <span className="nt-nutrition-basis">{boneInGrams !== undefined ?
+          `Estimate for ${number(boneInGrams, 3)} g bone-in` : `For ${number(amount, 3)} ${food.unit}`}</span>}
       <NutritionLine values={nutrients} />
       {food.discovery && <div className="ml-evidence">
         <span>{food.discovery.method === "estimate" ? "AI estimate" : "Web match"} · {food.discovery.provider === "openai" ? "OpenAI" : "Google Gemini"}</span>

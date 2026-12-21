@@ -6,7 +6,7 @@ import BarcodeLookup from "./BarcodeLookup";
 import LabelScanner from "./LabelScanner";
 import { CatalogDetails, FoodSearch, ManualFood, RecipeBuilder, RecipeIcon, RecipeVideo, type Catalog } from "./FoodPicker";
 import { IngredientNutrition } from "./IngredientNutrition";
-import { answerLine, choices, draftFromRecipe, editMeal, genericAlternative, parseMeal, questions, recipeForMeal, replaceLineFood, resolveMeal,
+import { answerLine, choices, draftFromRecipe, editMeal, genericAlternative, mealPortion, parseMeal, questions, recipeForMeal, replaceLineFood, resolveMeal,
   reviewIssue, suggestedName, type MealDraft, type MealLine, type QuestionField } from "./meal-input";
 import { mealCardTheme } from "./meal-card";
 import { catalogLabels, macros, nutrientInfo, number, recipeNutrients, type Food, type MealSlot, type Recipe } from "./model";
@@ -105,22 +105,19 @@ function IngredientChecks({ rows, attempted, disabled, answer, editText, submit 
       {rows.map((row, i) => {
         const missing = (field: QuestionField) => issues[i].find(issue => issue.field === field);
         const unit = row.unit;
-        const weight = (field: "pack" | "amount") => <label className="ml-weight" data-missing={!!missing(field) || undefined}>
-          <input aria-label={`${row.label}${field === "pack" ? " pack" : row.pack !== undefined ? " meat only" : ""} (${unit})`}
-            type="number" inputMode="decimal" min="0.1" max={field === "amount" && row.pack || 5000} step="any"
-            enterKeyHint="done" value={row[field]} placeholder="Enter" disabled={disabled}
-            data-first={issues[i][0]?.field === field || undefined} aria-invalid={!!missing(field)} onFocus={e => e.target.select()}
-            onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); submit(); } }}
-            onChange={e => answer(i, field, e.target.value)} />{unit}
-        </label>;
         return <li key={row.id} data-invalid={first === i || undefined}>
           <div className="ml-between"><IngredientIcon item={row} /><div className="ml-check-name"><strong>{row.label}</strong>
             {row.state && <small>Weighed {row.state} cooking</small>}
             {missing("description") && <small className="ml-missing">{missing("description").message}</small>}
             {missing("amount") && <small className="ml-missing">{missing("amount").message}</small>}
-          </div>{missing("description") ? <button data-first className="ml-link" onClick={editText}>Edit</button> : weight("amount")}</div>
-          {row.pack !== undefined && <div className="ml-between ml-pack-weight">
-            <span className={missing("pack") ? "ml-missing" : ""}>Pack including bones</span>{weight("pack")}</div>}
+          </div>{missing("description") ? <button data-first className="ml-link" onClick={editText}>Edit</button> :
+            <label className="ml-weight" data-missing={!!missing("amount") || undefined}>
+              <input aria-label={`${row.label} (${unit})`} type="number" inputMode="decimal" min="0.1" max="5000" step="any"
+                enterKeyHint="done" value={row.amount} placeholder="Enter" disabled={disabled}
+                data-first={issues[i][0]?.field === "amount" || undefined} aria-invalid={!!missing("amount")} onFocus={e => e.target.select()}
+                onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); submit(); } }}
+                onChange={e => answer(i, "amount", e.target.value)} />{unit}
+            </label>}</div>
           {(["cut", "oil", "state"] as const).map(field => {
             if (!missing(field) && !row.ask?.includes(field)) return null;
             const selected = field === "oil" ? row.label : row[field];
@@ -244,6 +241,7 @@ export default function MealLogger({ catalog, recipes, initialMode, initialSlot,
   const [building, setBuilding] = useState<Recipe>();
   const [index, setIndex] = useState(-1);
   const [line, setLine] = useState<MealLine>();
+  const portion = line && mealPortion(line);
   const [manualName, setManualName] = useState("");
   const [calories, setCalories] = useState("");
   const [error, setError] = useState("");
@@ -442,13 +440,13 @@ export default function MealLogger({ catalog, recipes, initialMode, initialSlot,
     setLine(undefined);
     back();
   }
-  function weight(index: number, field: "amount" | "pack", amount: string) {
+  function weight(index: number, amount: string) {
     if (originalWeight.current) {
       const before = originalWeight.current;
       setHistory(prior => [...prior.slice(-19), before]);
       originalWeight.current = undefined;
     }
-    const rows = draft.rows.map((row, i) => i === index ? answerLine(row, field, amount) : row);
+    const rows = draft.rows.map((row, i) => i === index ? answerLine(row, "amount", amount) : row);
     setDraft({ ...draft, rows, kcal: undefined });
     setChange("Weight updated");
     setTemplate(undefined);
@@ -750,37 +748,31 @@ export default function MealLogger({ catalog, recipes, initialMode, initialSlot,
               const generic = !incomplete && !pending && !permission && !catalog.loading && !row.lookup?.choices &&
                 genericAlternative(row, catalog.foods);
               const unit = row.unit;
-              const weightInput = (field: "amount" | "pack") => {
-                const problem = issues.find(issue => issue.field === field);
-                const basis = field === "pack" ? " pack including bones" : row.pack !== undefined ? " meat only" : "";
-                return <label className="ml-weight" data-missing={!!problem || undefined}>
-                  <input aria-label={`${row.label}${basis} (${unit})`} aria-invalid={!!problem}
-                    aria-describedby={problem ? `issue-${row.id}-${field}` : undefined} data-first={issues[0]?.field === field || undefined}
-                    type="number" inputMode="decimal" enterKeyHint="done" min="0.1"
-                    max={field === "amount" && row.pack || 5000} step="any" value={row[field]} placeholder="Enter" disabled={busy}
-                    onFocus={event => { originalWeight.current = draft; event.target.select(); }}
-                    onChange={event => weight(i, field, event.target.value)} />{unit}
-                </label>;
-              };
+              const weightIssue = issues.find(issue => issue.field === "amount");
+              const portion = mealPortion(row);
               return <li key={row.id} data-blocker={blocker === row || undefined} data-changed={history.length && history[history.length - 1].rows[i] !== row || undefined}>
                 <div className="ml-between">
                   <button className="ml-identity" disabled={busy} onClick={() => editLine(i)} aria-label={`Edit ${row.label}`}>
                     <IngredientIcon item={row} /><span><strong>{row.label}</strong>
                       <small className={unmatched ? "ml-missing" : undefined}>{!row.food && catalog.loading ? "Checking nutrition…" : matchLabel(row)}</small>
-                      {row.pack !== undefined && <small>Meat only</small>}</span>
+                      {portion.estimatedFromPack && <small>Bone-in estimate</small>}</span>
                   </button>
-                  {weightInput("amount")}
+                  <label className="ml-weight" data-missing={!!weightIssue || undefined}>
+                    <input aria-label={`${row.label} (${unit})`} aria-invalid={!!weightIssue}
+                      aria-describedby={weightIssue ? `issue-${row.id}-amount` : undefined} data-first={issues[0]?.field === "amount" || undefined}
+                      type="number" inputMode="decimal" enterKeyHint="done" min="0.1" max="5000" step="any"
+                      value={row.amount} placeholder="Enter" disabled={busy}
+                      onFocus={event => { originalWeight.current = draft; event.target.select(); }}
+                      onChange={event => weight(i, event.target.value)} />{unit}
+                  </label>
                 </div>
-                {row.pack !== undefined && <div className="ml-between ml-pack-weight">
-                  <span>Pack including bones</span>{weightInput("pack")}
-                </div>}
                 {issues.map(issue => <p key={issue.field} id={`issue-${row.id}-${issue.field}`}>{issue.message}</p>)}
                 {unmatched && <div className="ml-match-actions" role="group" aria-label={`Nutrition for ${row.label}`}>
                   <button className="ml-link" disabled={busy} onClick={() => editLine(i, "Search")}>Find match</button>
                   {input.support.scanLabel && <button className="ml-link" disabled={busy} onClick={() => editLine(i, "Label")}>Scan label</button>}
                   <button className="ml-link" disabled={busy} onClick={() => editLine(i, "Manual")}>Enter label</button>
                 </div>}
-                {row.food && <IngredientNutrition food={row.food} amount={issues.length ? undefined : Number(row.amount)} />}
+                {row.food && <IngredientNutrition food={row.food} amount={issues.length ? undefined : portion.amount} />}
                 {row.food?.discovery?.method === "estimate" && !row.accepted &&
                   <button className="ml-link" disabled={!!issues.length || busy} onClick={() =>
                     update({ ...draft, rows: draft.rows.map(r => r === row ? { ...r, accepted: true } : r) }, "Estimate accepted")}>
@@ -823,13 +815,12 @@ export default function MealLogger({ catalog, recipes, initialMode, initialSlot,
         <DialogTitle>{needsNutrition(line) ? "Add nutrition" : "Edit ingredient"}</DialogTitle><h3>{line.label}</h3>
         {needsNutrition(line) && <p className="nt-notice">Find the product or use its nutrition label. You only need the calories per 100 {line.unit} to continue.</p>}
         {line.food && line.food.name !== line.label && <p>{line.food.name}</p>}
-        {line.pack !== undefined && <label className="nt-field">Pack including bones (g)<input type="number" inputMode="decimal"
-          value={line.pack} onChange={event => setLine({ ...line, pack: event.target.value })} /></label>}
-        <label className="nt-field">{line.pack !== undefined ? "Meat without bone" : "Weight"} ({line.unit})
+        <label className="nt-field">Weight ({line.unit})
           <input type="number" min="0.1" max="5000" step="any" inputMode="decimal" value={line.amount}
-            onChange={event => setLine({ ...line, amount: event.target.value, note: undefined })} /></label>
+            onChange={event => setLine(answerLine(line, "amount", event.target.value))} /></label>
         {line.note && <p className="nt-notice">{line.note}</p>}
-        {line.food && <IngredientNutrition food={line.food} amount={questions(line).length ? undefined : Number(line.amount)} detailed />}
+        {line.food && <IngredientNutrition food={line.food} amount={questions(line).length ? undefined : portion.amount}
+          boneInGrams={portion.estimatedFromPack ? portion.packGrams : undefined} detailed />}
         {alerts}
         {line.food && <button className="ca-button" onClick={() => applyLine()}>Apply changes</button>}
         {line.food?.discovery && line.phrase && <button className="ml-link" onClick={() => rejectMatch(line)}>Not my product</button>}

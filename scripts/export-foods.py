@@ -87,7 +87,7 @@ def release(db, version=1):
             info["excludeFromRecipes"] = True
             info["note"] = "USDA estimate. Check your label if the ingredients or formulation differ."
         if key == "in-goat-meat-raw":
-            info["note"] = "Generic goat meat. Weigh only the raw edible meat, without bones."
+            info["note"] = "Generic raw goat meat."
         if row["method"] == "label_only":
             if not row["brand"]:
                 raise ValueError(f"{key}: a package must identify its brand")

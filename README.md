@@ -300,13 +300,14 @@ the person can do more.
 
 1. In **Nutrition**, select a day and tap **Log meal** above the app tabs.
    Type a whole meal or use **Dictate**. Include ingredient weights in grams.
-   For example, `350 g raw bone-in mutton (240 g meat), 40 g curd, 10 g mustard oil`.
+   For example, `350 g raw bone-in mutton, 40 g curd, 10 g mustard oil`.
    Tap **Log meal** inside the card to see every ingredient. Answer the
    highlighted questions or dictate a correction. Tap **Log meal** again
    to jump to the first missing detail or open **Meal details** when ready.
    Closing that dialog returns to the same draft. Tap a name in the review
-   to correct a match or enter a label. Only edible grams count. Do not use
-   a generic ingredient as an exact brand match or convert ml to g.
+   to correct a match or enter a label. Use the one weight you know. For
+   supported cuts, Certain shows a [bone-in estimate](docs/meal-resolution.md#bone-in-portions).
+   Do not use a generic ingredient as an exact brand match or convert ml to g.
    Say or type a correction such as `oil to 8 g`, then **Apply**. Tap the
    calorie total to override it; changing an ingredient recalculates it.
    Edit the suggested name or leave it as is. **Save** logs the portion

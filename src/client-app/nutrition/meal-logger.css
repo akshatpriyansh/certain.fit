@@ -278,8 +278,7 @@ html .nt-dialog.nt-food-picker.ml-dialog[data-mode="Review"][data-compact] { max
 .ml-checks:has(li:nth-child(4)) li { padding-block: 8px; }
 .ml-check-name { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
 .ml-check-name small { display: block; margin-top: 2px; line-height: 1.35; }
-.ml-check-name small:not(.ml-missing), .ml-pack-weight { color: var(--nt-muted); font-weight: 400; }
-.ml-pack-weight { margin-top: 6px; font-size: 13px; }
+.ml-check-name small:not(.ml-missing) { color: var(--nt-muted); font-weight: 400; }
 .ml-checks fieldset { margin: 11px 0 0; border: none; min-width: 0; padding: 0; }
 .ml-checks legend { font-size: 14px; font-weight: 600; padding: 0; margin-bottom: 7px; }
 .ml-checks fieldset > div { display: flex; gap: 7px; }

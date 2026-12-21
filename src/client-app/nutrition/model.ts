@@ -95,7 +95,10 @@ export const preparedIngredientSchema = catalogItemSchema.extend({
     }).required({ sourceUrl: true, brand: true, product: true }),
   ]),
 });
-const ingredientSchema = z.object({ food: foodSchema, amount, label: name.optional(), packGrams: amount.optional() });
+const ingredientSchema = z.object({
+  food: foodSchema, amount, label: name.optional(), packGrams: amount.optional(),
+  estimatedFromPack: z.literal(true).optional(),
+}).refine(item => !item.estimatedFromPack || (item.food.unit === "g" && item.packGrams >= item.amount));
 export type Ingredient = z.infer<typeof ingredientSchema>;
 
 export const recipeSchema = z.object({
@@ -197,6 +200,11 @@ const numberFormats = new Map<number, Intl.NumberFormat>();
 export function number(value: number, precision = 1) {
   if (!numberFormats.has(precision)) numberFormats.set(precision, new Intl.NumberFormat("en-IN", { maximumFractionDigits: precision }));
   return numberFormats.get(precision).format(value);
+}
+
+export function ingredientPortion(item: Ingredient, servings = 1) {
+  const weight = item.estimatedFromPack ? item.packGrams : item.amount;
+  return `${number(weight / servings, 3)} ${item.food.unit}${item.estimatedFromPack ? " · Bone-in estimate" : ""}`;
 }
 
 export function scaled(nutrients: Nutrients, factor: number): Nutrients {

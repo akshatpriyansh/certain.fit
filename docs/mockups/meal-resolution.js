@@ -88,11 +88,11 @@
     ["Describe your meal","Type a sentence or try the sample dictation. Tap Log meal to reveal ingredients in the same card."],
     ["Fill in the gaps","Choose when you weighed the rice. Tap Log meal again to jump to a missing weight, or use the mic to fill in the demo answers."],
     ["Meal details","Only now do we look up nutrition. Edit a weight, name the meal, or close the dialog to return to your ingredients. Save logs it once."],
-    ["Choose the cut","Choose Breast and tap Log meal. A curry cut needs an edible meat weight."],
+    ["Choose the cut","Choose Breast and tap Log meal. Choosing Curry cut keeps the weight you entered."],
     ["Permission to look up","Only the missing product would go to OpenAI. Decline to scan a label or choose a generic match instead."],
     ["Fill in as results arrive","The three local matches stay editable while one product is checked. There is no misleading partial total."],
     ["Check the source","This sample product is cached independently of dinner. Review it, replace it, or report a wrong match."],
-    ["Bone-in portion","The scale includes bones. Enter just the edible meat and the oil, or dictate the sample answer."],
+    ["Bone-in portion","Keep the weight from the scale. Enter just the missing oil, or dictate the sample answer."],
     ["Offline or no match","Known rows stay in the draft. Use a general reference, enter a label, scan, or retry after reconnecting."],
     ["Read a label","This is a sample photo. Edit the values and basis, then enter the amount eaten. The photo never leaves the demo."],
     ["Review an estimate","A homemade dish is not dry lentils. Adjust this illustrative estimate or replace it with measured ingredients."],
@@ -124,8 +124,8 @@
     "chicken:thigh:after": ["Chicken thigh","thigh","Roasted · skinless",[179,24.76,0,8.15],"172388"],
     "chicken:curry:before": ["Chicken meat","thigh","Raw · no skin or bones",[119,21.39,0,3.08],"171052"],
     "chicken:curry:after": ["Chicken meat","thigh","Roasted · no bones",[190,28.93,0,7.41],"171054"],
-    "mutton:before": ["Mutton","mutton","Raw goat · meat only",[109,20.6,0,2.31],"175303",[0,82,13,2.83]],
-    "mutton:after": ["Mutton","mutton","Roast goat · meat only",[143,27.1,0,3.03],"175304"],
+    "mutton:before": ["Mutton","mutton","Raw goat",[109,20.6,0,2.31],"175303",[0,82,13,2.83]],
+    "mutton:after": ["Mutton","mutton","Roast goat",[143,27.1,0,3.03],"175304"],
     "egg:after": ["Boiled egg","egg","Without shell",[155,12.58,1.12,10.61],"173424",[0,124,50,1.19]],
     "egg:before": ["Whole egg","egg","Raw · without shell",[143,12.56,.72,9.51],"171287",[0,142,56,1.75]],
     curd:["Curd","curd","Plain · whole milk",[61,3.47,4.66,3.25],"171284",[0,46,121,.05]],
@@ -152,11 +152,14 @@
   const scale = (values,quantity) => values.map(v=>v==null?null:v*quantity/100);
   const sum = lists => [0,1,2,3].map(i=>lists.every(v=>v[i]!=null)?lists.reduce((a,n)=>a+n[i],0):null);
   const kcal = n => n==null?"—":Math.round(n).toLocaleString("en-IN");
-  const ready = row => row.food && !row.problem && valid(row.amount) && (!row.pack || +row.amount<=+row.pack);
+  const ready = row => row.food && !row.problem && valid(row.amount);
+  const fraction = r => r.bone && r.food?.kind==="reference" ?
+    ({"175303":.66,"171052":.68,"171077":.80,"173627":.73}[r.food.fdc] ?? 1) : 1;
+  const portion = row => scale(row.food.values,+row.amount*fraction(row));
   const resolved = rows => rows.length>0 && rows.every(ready);
   function total(meal) {
     if (!resolved(meal.rows)) return [null,null,null,null];
-    const nutrients=sum(meal.rows.map(row=>scale(row.food.values,+row.amount)));
+    const nutrients=sum(meal.rows.map(portion));
     if (meal.override!=null) nutrients[0]=meal.override;
     return nutrients;
   }
@@ -221,20 +224,21 @@
       });
   }
   function makeRow(text) {
-    const kind=/\b(biryani|pulao|fried rice|butter chicken|rice flour|rice bran oil|rice noodles)\b/i.test(text)?"other":family(text);
+    const kind=/\b(sausages?|salami|nuggets?|patt(?:y|ies)|frankfurters?|biryani|pulao|fried rice|butter chicken|rice flour|rice bran oil|rice noodles)\b/i.test(text)?"other":family(text);
     const brand=/\blicious\b/i.test(text)?"Licious":"";
     const cut=kind!=="chicken"?"":/thigh/i.test(text)?"thigh":/curry cut/i.test(text)?"curry":/breast/i.test(text)?(/grilled/i.test(text)?"grilled":"breast"):"";
-    const bone=/bone[- ]in|with (?:the )?bones?/i.test(text)||cut==="curry";
+    const bone=["chicken","mutton"].includes(kind) && !/\bboneless\b/i.test(text) && (/bone[- ]in|with (?:the )?bones?/i.test(text)||cut==="curry");
     const state=requiresState({kind})?preparation(text):"";
     const edible=text.match(/\(([^)]*(?:meat|edible)[^)]*)\)/i);
     const weight=weights(text.replace(edible?.[0]||"",""));
     const raw=text.replace(edible?.[0]||"","").replace(amountRE,"").replace(/\b(?:i ate|i had|of|some|add|a little)\b/gi," ").replace(/[.!?]+$/,"").trim();
-    return {kind,raw,brand,cut,bone,state,pack:bone?weight.amount:"",unit:weight.unit,amount:bone?weights(edible?.[1]||"").amount:weight.amount};
+    const supplied=bone&&weights(edible?.[1]||"").amount;
+    return {kind,raw,brand,cut,bone:bone&&!supplied,state,unit:weight.unit,amount:supplied||weight.amount};
   }
   function makeMeal(text,name="",keep=true) {
     return {name,rows:clauses(text).map(makeRow),keep,override:null};
   }
-  const missingAmount = r => !valid(r.amount)||(r.bone && (!!r.pack && r.amount>r.pack || r.unit!=="g"));
+  const missingAmount = r => !valid(r.amount);
   const questions = r => [
     !r.food && r.kind==="chicken" && !r.cut && "cut",
     !r.food && r.kind==="oil" && "type",
@@ -243,11 +247,7 @@
   ].filter(Boolean);
   const missing = meal => meal.rows.reduce((n,r)=>n+questions(r).length,0);
   function pick(row,key,value) {
-    if(key==="cut" && value==="curry" && !row.bone) {
-      row.bone=true; row.pack=row.amount; row.amount="";
-    } else if(key==="cut" && row.cut==="curry" && value!=="curry") {
-      row.bone=false; row.amount=row.pack; row.pack="";
-    }
+    if(key==="cut" && !/bone[- ]in|with (?:the )?bones?/i.test(row.raw))row.bone=value==="curry"&&!/\bboneless\b/i.test(row.raw);
     row[key]=value;
     delete row.food; delete row.problem; delete row.cached;
   }
@@ -330,7 +330,7 @@
       for(const row of s.recipes.flatMap(recipe=>recipe.rows)){
         const key=display(row)+" · "+row.food.detail;
         const prev=basket.get(key)?.amount||0;
-        basket.set(key,{amount:prev+(row.pack||row.amount),unit:row.unit});
+        basket.set(key,{amount:prev+row.amount,unit:row.unit});
       }
       content=group("From your recipes")+facts([...basket].map(([key,v])=>[esc(key),fmt(v.amount," "+v.unit)]));
     }
@@ -374,7 +374,7 @@
       </section>`;
   }
   function fieldWeight(r,i,label) {
-    return `<label class="grams${missingAmount(r)?" missing":""}"><input data-weight="${i}" type="number" inputmode="decimal" aria-label="${esc(label)} (${r.unit})" min="0.1" max="${r.pack||5000}" step="any" value="${esc(r.amount)}" placeholder="Enter">${r.unit}</label>`;
+    return `<label class="grams${missingAmount(r)?" missing":""}"><input data-weight="${i}" type="number" inputmode="decimal" aria-label="${esc(label)} (${r.unit})" min="0.1" max="5000" step="any" value="${esc(r.amount)}" placeholder="Enter">${r.unit}</label>`;
   }
   function composer(preflight=false) {
     return `<form class="composer" aria-label="${preflight?"Answer questions":"Edit this meal"}">
@@ -389,13 +389,13 @@
     const needs=questions(r);
     const ask=r.ask||needs;
     const cut=ask.includes("cut"),type=ask.includes("type"),state=ask.includes("state");
-    const hint=r.bone?(r.pack?`${r.pack} g pack · meat only`:"Meat without bones"):
+    const hint=r.bone?"Bone-in portion":
       r.state==="before"?"Weighed before cooking":r.state==="after"?"Weighed after cooking":"";
     return `<li class="question" data-question="${i}"${needs.length?' data-missing="true"':""}>
       <div class="row">${foodIcon(image(r))}<div class="grow"><h3>${esc(display(r))}</h3>
         ${hint?`<span class="tiny">${hint}</span>`:""}
         <span class="field-error" data-issue="amount">${weightIssue(r)}</span></div>
-        ${fieldWeight(r,i,r.bone?"Edible meat":display(r))}</div>
+        ${fieldWeight(r,i,display(r))}</div>
       ${cut?`<div class="decision" data-issue="cut"><p>Which cut did you use?</p><div class="choices cuts">
         ${[["breast","Breast","chicken"],["thigh","Thigh","thigh"],["curry","Curry cut","mutton"]].map(([val,label,img])=>choice(i,"cut",val,foodIcon(img)+label,r.cut)).join("")}</div></div>`:""}
       ${type?`<div class="decision" data-issue="type"><p>Which oil?</p><div class="choices">${choice(i,"kind","mustard","Mustard",r.kind)}${choice(i,"kind","olive","Olive",r.kind)}</div></div>`:""}
@@ -405,8 +405,6 @@
   }
   function weightIssue(row) {
     if(!missingAmount(row))return "";
-    if(row.bone&&row.pack&&+row.amount>+row.pack)return `Must be ${row.pack} g or less`;
-    if(row.bone)return "Enter meat weight without bones";
     if(row.amount!=="")return `Use 0.1 to 5,000 ${row.unit}`;
     return row.unit==="ml"?"Volume missing":"Weight missing";
   }
@@ -429,8 +427,8 @@
       if(issues.includes("cut")) parts.push("Breast");
       if(issues.includes("type")) parts.push("Mustard oil");
       if(issues.includes("amount")) {
-        const quantity = r.bone?240:({curd:30,mustard:8,olive:8,oil:8,banana:90,onion:50})[r.kind]||100;
-        parts.push(`${quantity} ${r.unit} ${r.bone?"meat":r.kind==="mustard"?"oil":display(r).toLowerCase()}`);
+        const quantity = ({curd:30,mustard:8,olive:8,oil:8,banana:90,onion:50})[r.kind]||100;
+        parts.push(`${quantity} ${r.unit} ${r.kind==="mustard"?"oil":display(r).toLowerCase()}`);
       }
     }
     return parts.join(", ") || "All details added";
@@ -446,7 +444,7 @@
   }
   function macros(row) {
     if(!ready(row)) return row.problem==="pending"?`<div class="shimmer"></div>`:"";
-    const values=scale(row.food.values,row.amount);
+    const values=portion(row);
     return `<div class="values"><b>${kcal(values[0])} kcal</b>${summaryNames.map((name,i)=>`<span><em>${name}</em>${fmt(values[i+1]," g")}</span>`).join("")}</div>`;
   }
   function evidence(r) {
@@ -461,7 +459,7 @@
       <div class="row">${action("ingredient:"+i,foodIcon(image(r))+`<span class="grow"><strong>${esc(display(r))}</strong>
         <span class="source-line${type==="product"?" bright":r.cached?" good":""}">${esc(evidence(r))}${type==="product"?icon("right"):""}</span></span>`,"start",`aria-label="Edit ${esc(display(r))}"`)}
         ${fieldWeight(r,i,display(r))}</div><div data-values>${macros(r)}</div>
-      ${r.bone?`<div class="source-line">${icon("scales")}${r.pack?r.pack+" g pack · ":""}meat only</div>`:""}
+      ${fraction(r)<1?`<div class="source-line">${icon("scales")}Bone-in estimate</div>`:""}
       ${show==="estimate"?`<div class="match"><p>AI estimate · Review before logging.</p>${action("estimate:"+i,"Review estimate","secondary")}</div>`:""}
       ${!show && r.problem?link("options:"+i,"Choose another way","right"):""}
       ${show==="permission"&&s.stage!=="permission"?link("permission:"+i,"Look up product","search"):""}
@@ -608,9 +606,9 @@
       <div class="feature"><div class="grow"><span class="eyebrow">${icon("label")}${esc(food.source)}</span><h2>${esc(food.name)}</h2><p class="muted">${esc(food.detail)}${food.fdc?" · "+food.fdc:""}</p></div>${foodIcon(food.image)}</div>
       ${state&&!r.brand?`<div class="card question"><h3>When did you weigh it?</h3><div class="choices">
       ${["before","after"].map(v=>action("switch:"+v,title(v)+" cooking","choice",`aria-pressed="${r.state===v}"`)).join("")}</div></div>`:""}
-      ${r.bone?`<div class="more">${notice("scales",`${r.pack} g bone-in pack. Use only the meat weight.`)}</div>`:""}
-      <div class="between section"><span class="eyebrow">${r.bone?"Edible weight":"Your portion"}</span>${fieldWeight(r,s.index,"Portion")}</div>
-      <div data-portion>${summary(scale(food.values,r.amount))}</div>
+      ${fraction(r)<1?`<div class="more">${notice("scales","Bone-in estimate based on the weight you entered.")}</div>`:""}
+      <div class="between section"><span class="eyebrow">Your portion</span>${fieldWeight(r,s.index,"Portion")}</div>
+      <div data-portion>${summary(portion(r))}</div>
       <div class="between group"><h3 class="headline">Per 100 ${food.unit}</h3>${link("editFacts","Edit values","edit")}</div>
       ${facts([["Calories",kcal(food.values[0])+" kcal"],...summaryNames.map((n,i)=>[n,fmt(food.values[i+1])]),
         ...(food.extras||[]).map((v,i)=>[["Fibre","Sodium","Calcium","Iron"][i],fmt(v,i?" mg":" g")])])}
@@ -1089,7 +1087,7 @@
         const relative=/\b(less|reduce by)\b/i.test(phrase)?-1:/\b(more|extra|increase by)\b/i.test(phrase)?1:0;
         if(relative && !valid(r.amount)) return error("Enter the actual amount first.");
         r.amount=relative?num(+r.amount+amount*relative):amount;
-        if(missingAmount(r)) return error(r.bone?"Meat weight must be positive and no more than the pack.":"Check the weight.");
+        if(missingAmount(r)) return error("Check the weight.");
       } else if(!state && !cut && !["olive","mustard"].includes(kind)) return error("Include a weight like 30 g or choose a preparation.");
     }
     if(!clarifying) remember("Change applied",changed);
@@ -1191,7 +1189,6 @@
     const values=[0,1,2,3].map(i=>d.get("v"+i)===""?null:+d.get("v"+i));
     const amount=+d.get("eaten");
     if(!name || !valid(basis) || !valid(amount) || values[0]===null) return error("Check the food name, label quantity, calories and portion.");
-    if(at()?.bone && (unit!=="g"||amount>at().pack)) return error("Enter edible grams within the pack weight.");
     const {edit,profile}=s.scan;
     const food={name,values:values.map(v=>v==null?null:v*100/basis),image:profile.image,kind:edit?"personal":"label",
       detail:edit?"Edited values":"Package values",source:edit?"Your edit":"Your label",unit};
@@ -1226,7 +1223,7 @@
     }
     const detail=$("#demo [data-portion]");
     if(detail) {
-      detail.innerHTML=missingAmount(row)?"":summary(scale(row.food.values,row.amount));
+      detail.innerHTML=missingAmount(row)?"":summary(portion(row));
       const confirm=$("#demo [data-act=accept]");if(confirm)confirm.disabled=missingAmount(row);
     }
     const line=input.closest("[data-line]");

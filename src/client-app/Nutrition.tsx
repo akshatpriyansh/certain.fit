@@ -20,7 +20,7 @@ import { mealEntry } from "./nutrition/meal-input";
 import { MealSheet } from "./nutrition/MealSheet";
 import { mealCardLook, mealCardTheme } from "./nutrition/meal-card";
 import {
-  blankDay, dayKey, daysFrom, formatDay, isDayKey, macros, mealSlots,
+  blankDay, dayKey, daysFrom, formatDay, ingredientPortion, isDayKey, macros, mealSlots,
   nutrientInfo, nutrientReading, number, otherNutrients, reviseEntry, withEntry,
   type Diary, type DiaryEntry, type Food, type MealSlot, type Nutrient, type Nutrients, type Recipe,
 } from "./nutrition/model";
@@ -368,13 +368,12 @@ const roleLabels: Record<string, string> = {
 
 function LoggedIngredients({ meal }: { meal: Recipe }) {
   return <ul className="nt-logged-ingredients" aria-label="Ingredients">
-    {meal.ingredients.map(({ food, label, amount }, index) => {
-      const portion = amount / meal.servings;
-      return <li key={`${food.id}-${index}`}>
-        <strong>{label ?? food.name}</strong> · {number(portion, 3)} {food.unit}
-        <IngredientNutrition food={food} amount={portion} />
-      </li>;
-    })}
+    {meal.ingredients.map((item, index) => (
+      <li key={`${item.food.id}-${index}`}>
+        <strong>{item.label ?? item.food.name}</strong> · {ingredientPortion(item, meal.servings)}
+        <IngredientNutrition food={item.food} amount={item.amount / meal.servings} />
+      </li>
+    ))}
   </ul>;
 }
 
@@ -677,7 +676,7 @@ function WeeklyShoppingPanel({
           for (const pm of pd.meals) {
             const mult = pm.servings / Math.max(1, pm.recipe.servings);
             for (const ing of pm.recipe.ingredients) {
-              const amtG = Math.max(1, Math.round(ing.amount * mult));
+              const amtG = Math.max(1, Math.round((ing.packGrams ?? ing.amount) * mult));
               const key = ing.food.name.toLowerCase();
               const cur = agg.get(key);
               if (cur) {

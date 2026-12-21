@@ -277,13 +277,47 @@ given; otherwise look for the packaged product as sold.
    that ingredient when it is offscreen. Manual entry needs calories per
    100 g or 100 ml; leave unknown nutrients blank. Check the portion and
    tap **Apply changes**. This replaces the unmatched row, not the meal.
-2. For a real bone-in cut, edit **Meat only** or **Pack including bones**.
-   **Fix weight** focuses the invalid field. The edible amount must not
-   exceed the pack weight. Never correct the value by silently capping it.
+2. For a [bone-in portion](#bone-in-portions), use the single weight the
+   member knows. **Fix weight** is for a missing or invalid portion, not
+   for a breakdown of the portion into meat and bones.
 3. Verify that **Save** appears only after all issues are resolved. Run
    `ClientTabsTests/testMealLoggerResolvesMissingSausageNutritionWithoutAddingAnotherIngredient`
    with the local fixture. Its synthetic 200 kcal / 100 g label should give
    one 212 kcal entry with two ingredients. This is not a product reference.
+
+### Bone-in portions
+
+**Never require a second weight.** In the entry card, review and ingredient
+editor, keep one editable portion. Choosing **Curry cut** must not clear it.
+Sausages and other processed products never need a cut or a bone allowance.
+If a member volunteers a measured portion, e.g. `350 g raw bone-in mutton
+(240 g meat)`, use the 240 g directly. Do not estimate it again.
+
+For a weight that includes bones, show **Bone-in estimate** when a supported
+reference is matched. Apply the allowance to the portion once, not to the
+catalogue, barcode data, personal label or any other ingredient. The scale
+weight stays on screen. These are approximations; actual cuts vary.
+
+| Reference | Assumption for the fraction used in nutrition |
+| --- | --- |
+| Raw mixed chicken, including curry cut | 68% (USDA NDB 05011, 32% bone). |
+| Raw chicken breast, thigh, drumstick, wing | 80%, 73%, 67%, 54% respectively. Use the bone or bone/cartilage share in NDB 05057, 05075 (leg as a proxy for thigh), 05071 and 05105. Do not deduct skin and fat twice. |
+| Stewed breast and drumstick | 82% and 64% (NDB 05065 and 05074). Do not use a raw reference for cooked meat. |
+| Raw goat, including Indian mutton | About 66% meat, from 7.20 kg across 10.94 kg of mixed primal cuts in the study below. Not a dressing percentage. |
+
+Sources: [USDA SR28, FOOD_DES.txt, refuse descriptions](https://www.ars.usda.gov/ARSUserFiles/80400525/Data/SR/SR28/dnload/sr28asc.zip)
+and Ekambaram et al., [Mahabubnagar goat study, Tables 1 and 2](https://arccjournals.com/journal/indian-journal-of-animal-research/ARCC428).
+The [portion helper](../src/client-app/nutrition/meal-input.ts) keys estimates
+by the matched food reference. A missing nutrition match still needs a
+compatible product or label, never a second weighing.
+
+Ship the [private recipe validator](../lib/food-library.js) together with the
+hosted diary. No database migration or new iOS binary is required. Run
+`ClientTabsTests/testMealLoggerKeepsOneWeightForCurryCutThroughSaveAndEdit`
+on the local fixture: `200 g raw chicken` → **Curry cut** → **Log meal**.
+Expect one 200 g input, a 162 kcal estimate, and no extra confirmation.
+Save and reopen. For half a serving expect 100 g displayed and 81 kcal.
+Check the same portion from Home and a recipe made before this change.
 
 ## What can finish in 100 ms
 
@@ -336,7 +370,7 @@ questions from missing evidence, not from the model's confidence.
 
 1. **Extract once, without food data.** Use [`parseMeal` and `editMeal`](../src/client-app/nutrition/meal-input.ts).
    Keep stable line IDs, original text spans, name, optional brand/product,
-   cut, preparation, amount, unit and separate pack/edible weights. Apple
+   cut, preparation, amount, unit and any volunteered pack context. Apple
    Intelligence can identify ingredients and missing amounts on a settled
    draft while the member types. Run it only on-device after a 400 ms pause on complex text, and discard
    stale replies. Reuse its result for the same draft revision. For simple
@@ -348,7 +382,7 @@ questions from missing evidence, not from the model's confidence.
    member edit is not a measurement. Reject empty names, ambiguous assignments
    (`rice and curd 100 g`), missing units, invalid amounts and unparsed text.
    Keep the current 1–40 lines and 0.1–5,000 per line, converting explicit kg
-   to g. Require edible grams for bone-in packs, never more than pack grams.
+   to g. For bone-in cuts, one measured weight is sufficient.
    Accept explicit ml only on a compatible volume basis; no household measures
    or assumed density. If a unit conflict is only discovered at match time,
    ask for the correct unit rather than substituting a number or calling AI.
@@ -629,7 +663,8 @@ copies, not the day's log. Test the actual diary entry after **Save**:
 | `chawal 100g, curd and some mustard oil` | Show rice state and both missing weights together in the card. Partial answers and retries trigger no food lookup. After the final answer, **Log meal** opens the review dialog; **Save** alone writes the diary. |
 | More than one question on an ingredient, or a missing weight below the fold | On retry, scroll to the first incomplete row and focus the control corresponding to its error. Keep **Log meal** pinned and all other answers intact. |
 | Clear a weight while the lookup permission prompt is open | Name the missing amount and disable both **Allow once** and **Save**. Restoring the weight does not grant permission. |
-| `350 g bone-in mutton, some oil` | Ask for edible meat grams and measured oil; never count bones. |
+| `350 g raw bone-in mutton, some mustard oil` | Keep 350 g. Only the oil weight is missing. Once supplied, show a bone-in estimate without requesting another weight. |
+| `20 g chicken sausages, 120 g raw eggs` | No cut prompt, no bone allowance and no pack field. A missing sausage label is a nutrition issue, not a weight issue. |
 | `chawal 100g`, `rice 100g`, `raw rice 100g`, `cooked rice 100g` | Ask on the first two even with only one cached state. Resolve 365 vs 130 kcal for the two explicit white rice profiles. Repeat with reversed index order, a conflicting model hint and a previous personal choice. |
 | `100 g kaccha chawal`, `100 g paka hua chawal`, `100 g uncooked rice` | Resolve before, after and before respectively. `I ate 100 g rice` still needs a weighing-state question. |
 | `100 g cooked rice, 50 g cooked chawal` as two confirmed portions | One profile lookup, two lines, 195 kcal total. Changing the second line to dry must not change the first. |

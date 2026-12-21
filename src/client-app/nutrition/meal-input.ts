@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { findFoods, isProcessedMeat, normalize as words } from "./catalog";
-import { makeFoodEntry, makeRecipeEntry, number, type DiaryEntry, type Food, type MealSlot, type Recipe } from "./model";
+import { ingredientPortion, makeFoodEntry, makeRecipeEntry, number, type DiaryEntry, type Food, type Ingredient, type MealSlot, type Recipe } from "./model";
 
 export const interpretationSchema = z.object({
   title: z.string().trim().max(100),
@@ -13,7 +13,7 @@ export const interpretationSchema = z.object({
 });
 export type Interpretation = z.infer<typeof interpretationSchema>;
 export type WeighingState = "before" | "after";
-export type QuestionField = "description" | "amount" | "pack" | "state" | "cut" | "oil";
+export type QuestionField = "description" | "amount" | "state" | "cut" | "oil";
 export type MealQuestion = { field: QuestionField; message: string };
 export const choices = {
   cut: { message: "Which cut did you use?", options: [["breast", "Breast"], ["thigh", "Thigh"], ["curry cut", "Curry cut"]] },
@@ -29,6 +29,8 @@ export type MealLine = {
   food?: Food;
   amount: string;
   unit: Food["unit"];
+  boneIn?: boolean;
+  // Only retained when both weights were volunteered; never a required input.
   pack?: string;
   state?: WeighingState;
   cut?: string;
@@ -47,7 +49,8 @@ export type MealDraft = { rows: MealLine[]; title: string; kcal?: number; videoI
 
 const measure = /(?<![\d./-])(-?(?:\d+(?:\.\d+)?|\.\d+))\s*(kilograms?|kgs?|grams?|gms?|g|millilit(?:re|er)s?|ml)\b/gi;
 const bone = /\b(?:bone[ -]in|with (?:the )?bones?|including (?:the )?bones?)\b/i;
-const edible = /\(([^()]*(?:meat|edible|boneless|without bone)[^()]*)\)/i;
+const boneless = /\b(?:bone[ -]?less|deboned|without (?:the )?bones?|meat only)\b/i;
+const edible = /\(((?=[^()]*\d)[^()]*(?:meat|edible|boneless|without bone)[^()]*)\)/i;
 const contains = (text: string, term: string) => !!term && ` ${words(text)} `.includes(` ${words(term)} `);
 const measured = (text: string) => [...text.matchAll(measure)].map(m => ({
   unit: /^m/i.test(m[2]) ? "ml" as const : "g" as const,
@@ -57,7 +60,7 @@ const valid = (value: string) => Number.isFinite(+value) && +value >= 0.1 && +va
 const before = /\b(?:raw|dry(?! heat)|uncooked|kac+ha|kachcha|before(?: cooking)?)\b|कच्च[ाीे]/i;
 const after = /\b(?:cooked|pakk?a hua|after(?: cooking)?|steamed|boiled|ubla|grilled|fried|baked|roasted|stewed|simmered|dry heat|pan browned)\b|पका(?: हुआ)?|उबला/i;
 const weighing = /\b(rice|chawal|chaval|bhaat|bhat|rajma|kidney beans?|chana|chickpeas?|lentils?|daal|dal|quinoa|pasta|moong|urad|lobia|millet|pearl barley|eggs?|anda|chicken|goat|mutton|lamb)\b|चावल|राजमा|अंडा|दाल/i;
-const cutPattern = /\b(breast|thigh|curry cut|drumstick|wing|liver|mince|keema)\b/i;
+const cutPattern = /\b(breasts?|thighs?|curry[ -]cut|drumsticks?|wings?|liver|mince|keema)\b/i;
 const oil = /^(oil|tel)$/i;
 const speech = /\b(?:it|they|delicious|enjoyed|except|between|each|together|rest|half|instead|mixed|along|divided|think|around|roughly|about)\b/i;
 const title = (label: string) => label.charAt(0).toUpperCase() + label.slice(1);
@@ -71,11 +74,19 @@ function weighingState(text: string): WeighingState | undefined {
 
 function requiresState(label: string) {
   return weighing.test(label) && !isProcessedMeat(label) &&
-    !/\b(flour|powder|bran oil|puffed|flakes|butter chicken|fried rice|curd rice|biryani|curry(?! cut)|homemade|dal makhani|dal tadka)\b/i.test(label);
+    !/\b(flour|powder|bran oil|puffed|flakes|butter chicken|fried rice|curd rice|biryani|curry(?![ -]cut)|homemade|dal makhani|dal tadka)\b/i.test(label);
 }
 
 function takesChickenCut(label: string) {
-  return /\bchicken\b/i.test(label) && !isProcessedMeat(label) && !/\b(butter chicken|biryani|chicken curry(?! cut))\b/i.test(label);
+  return /\bchicken\b/i.test(label) && !isProcessedMeat(label) && !/\b(butter chicken|biryani|chicken curry(?![ -]cut))\b/i.test(label);
+}
+
+function includesBones(text: string, cut?: string) {
+  return !isProcessedMeat(text) && !boneless.test(text) && (bone.test(text) || cut === "curry cut");
+}
+
+function chickenCut(text: string) {
+  return isProcessedMeat(text) ? undefined : text.match(cutPattern)?.[0].toLowerCase().replace("-", " ").replace(/s$/, "");
 }
 
 function plainName(label: string) {
@@ -85,6 +96,7 @@ function plainName(label: string) {
 
 function alias(label: string) {
   return plainName(label).replace(/\b(?:chawal|chaval|bhaat|bhat)\b|चावल/g, "rice")
+    .replace(/\b(breast|thigh|drumstick|wing)s\b/g, "$1")
     .replace(/\b(?:dahi|yogh?urt)\b|दही/g, "curd").replace(/\b(?:anda|eggs)\b|अंडा/g, "egg")
     .replace(/\bkidney beans?\b|राजमा/g, "rajma").replace(/\bchickpeas?\b/g, "chana");
 }
@@ -177,19 +189,17 @@ export function questions(row: MealLine): MealQuestion[] {
     if (oil.test(row.label)) items.push({ field: "oil", message: choices.oil.message });
     if (requiresState(row.label) && !row.state) items.push({ field: "state", message: choices.state.message });
   }
-  if (row.pack !== undefined && !valid(row.pack)) items.push({ field: "pack", message: "Enter pack weight in grams." });
-  if (row.pack !== undefined && +row.amount > +row.pack && valid(row.pack)) {
-    items.push({ field: "amount", message: `Edible meat (${row.amount} g) exceeds the ${row.pack} g pack. Check both weights.` });
-  } else if (!valid(row.amount)) {
+  if (!valid(row.amount)) {
     const unit = row.unit;
     items.push({ field: "amount", message: row.note || (row.amount ? `Use 0.1 to 5,000 ${unit}.` :
-      row.pack !== undefined ? "Enter meat weight without bones." : unit === "ml" ? "Volume missing" : "Weight missing") });
+      unit === "ml" ? "Volume missing" : "Weight missing") });
   }
   return items;
 }
 
 export function answerLine(row: MealLine, field: QuestionField, value: string): MealLine {
-  if (field === "amount" || field === "pack") return { ...row, [field]: value, note: undefined };
+  if (field === "amount") return { ...row, amount: value, note: undefined,
+    pack: row.pack && +value <= +row.pack ? row.pack : undefined };
   if (field === "description") throw new Error("Edit the meal description instead.");
   const next = { ...row, food: undefined, note: undefined, lookup: undefined, accepted: undefined };
   if (field === "state") {
@@ -200,15 +210,9 @@ export function answerLine(row: MealLine, field: QuestionField, value: string): 
     next.state = value;
   } else if (field === "cut") {
     if (!takesChickenCut(row.label)) throw new Error("This ingredient doesn’t need a chicken cut.");
-    if (value === "curry cut" && row.pack === undefined) {
-      next.pack = row.amount;
-      next.amount = "";
-    } else if (row.cut === "curry cut" && value !== "curry cut" && !bone.test(row.phrase ?? "")) {
-      next.amount = row.pack ?? "";
-      next.pack = undefined;
-    }
     next.label = `${row.label.replace(cutPattern, "").trim()} ${value}`;
     next.cut = value;
+    next.boneIn = !row.pack && includesBones(row.phrase ?? next.label, value);
   } else next.label = title(value);
   return next;
 }
@@ -224,15 +228,18 @@ function parseLine(phrase: string, hint?: Interpretation["changes"][number]): Me
     }
   }
   if (!/\p{L}/u.test(raw) || !plainName(raw) || raw.length > 200) throw new Error("Give each weight a food name (up to 200 characters).");
-  const amounts = measured(phrase.replace(edible, ""));
-  const cut = isProcessedMeat(raw) ? undefined : raw.match(cutPattern)?.[0].toLowerCase();
-  const boneIn = bone.test(phrase) || cut === "curry cut";
+  const primary = phrase.replace(edible, "");
+  const amounts = measured(primary);
+  const cut = chickenCut(raw);
+  const boneIn = includesBones(primary, cut);
   const weight = amounts.length === 1 ? amounts[0] : undefined;
-  const pack = boneIn ? (weight?.unit === "g" ? weight.amount : "") : undefined;
   const meat = measured(phrase.match(edible)?.[1] ?? "");
-  const actual = boneIn ? (meat.length === 1 && meat[0].unit === "g" ? meat[0] : undefined) : weight;
+  const supplied = boneIn && meat.length === 1 && meat[0].unit === "g" && valid(meat[0].amount) &&
+    (!weight || +meat[0].amount <= +weight.amount) ? meat[0] : undefined;
+  const actual = supplied ?? weight;
+  const pack = supplied && weight?.unit === "g" && valid(weight.amount) ? weight.amount : undefined;
   const row: MealLine = {
-    id: crypto.randomUUID(), label: title(raw), phrase, pack, cut,
+    id: crypto.randomUUID(), label: title(raw), phrase, pack, cut, boneIn: boneIn && !supplied,
     state: weighingState(cleaned), amount: actual?.amount ?? "", unit: actual?.unit ?? "g",
   };
   if (hasUnsplitFoods(raw) || speech.test(raw) || amounts.length > 1 || /\d[./]\d+[./]\d|\d\s*\/\s*\d|\d\s*[-–]\s*\d/.test(phrase)) {
@@ -296,8 +303,9 @@ export function replaceLineFood(row: MealLine | undefined, food: Food): MealLine
   const state = foodState(food);
   const conflict = row.state && state && state !== row.state;
   const portion = !conflict && row.unit === food.unit ? row.amount : "";
+  const sameBasis = food.unit === "g" && !conflict && !isProcessedMeat(food.name);
   return { ...lineFor(food, portion), id: row.id, phrase: row.phrase, attached: row.attached,
-    pack: food.unit === "g" && !conflict && !isProcessedMeat(food.name) ? row.pack : undefined,
+    pack: sameBasis ? row.pack : undefined, boneIn: sameBasis && row.boneIn,
     note: conflict ? `Enter the weight ${state} cooking for this match.` : undefined };
 }
 
@@ -306,7 +314,7 @@ export function genericAlternative(row: MealLine, foods: Food[]) {
   const { brand, product } = productIdentity(row);
   if (!brand) return;
   const name = product.replace(/\bboneless\s+/g, "").replace(/\s+curry cut$/, "");
-  if (!/^(chicken (breast|thigh)|mutton|goat)$/.test(name)) return;
+  if (!/^(chicken (breast|thigh)|mutton|goat)$/.test(name) && !(name === "chicken" && row.cut === "curry cut")) return;
   const [generic] = matchFoods(foods, { ...row, label: name });
   return generic?.catalog?.method === "reference" ? generic : undefined;
 }
@@ -328,9 +336,17 @@ function matchFoods(foods: Food[], row: MealLine): Food[] {
       (food.catalog.brand && words(`${food.catalog.brand} ${food.catalog.product}`) === name)));
   const hits = catalog.filter(exact);
   if (hits.length) return hits;
+  if (row.state === "before") {
+    const mixed = name.replace(boneless, "").replace(/\s+/g, " ").trim().match(/^(chicken|mutton|goat) curry cut$/);
+    if (mixed) {
+      const id = mixed[1] === "chicken" ? "in-chicken-meat-without-skin-raw" : "in-goat-meat-raw";
+      return foods.filter(food => food.id === id && food.catalog?.preparation === "raw");
+    }
+  }
   const equivalents: Record<string, string> = {
     oats: "in-rolled-oats-dry", "whole milk": "usda-172217", atta: "usda-168893",
     "chicken breast": "in-chicken-breast-skinless-raw", "chicken thigh": "in-chicken-thigh-skinless-raw",
+    "chicken drumstick": "in-chicken-drumstick-skinless-raw", "chicken wing": "in-chicken-wing-meat-skinless-raw",
     "brown rice": "in-brown-rice-long-grain-dry", rajma: "in-rajma-dry", chana: "in-kabuli-chana-dry",
   };
   return catalog.filter(food => food.id === equivalents[name]);
@@ -368,7 +384,7 @@ export function editMeal(draft: MealDraft, text: string, ai?: Interpretation): M
     const key = clean(phrase).replace(/^(?:no|leave out|take out)\s+/i, "")
       .replace(/\b(?:meat )?without (?:the )?bones?\b/i, "meat").trim();
     const state = weighingState(key);
-    const cut = key.match(cutPattern)?.[0].toLowerCase();
+    const cut = chickenCut(key);
     const hits = (query: string) => next.filter(row =>
       contains(alias(row.label), alias(query)) || contains(row.food?.name ?? "", query) ||
       (oil.test(row.label) && /\boil$/i.test(query)) ||
@@ -394,7 +410,7 @@ export function editMeal(draft: MealDraft, text: string, ai?: Interpretation): M
     if (!row) {
       if (!adding) throw new Error(unclear);
       const added = parseLine(phrase);
-      if (replacement && !weight && removed && removed.unit === added.unit && added.pack === undefined &&
+      if (replacement && !weight && removed && removed.unit === added.unit &&
           (!added.state || !removed.state || added.state === removed.state)) {
         added.amount = removed.amount;
       }
@@ -410,15 +426,19 @@ export function editMeal(draft: MealDraft, text: string, ai?: Interpretation): M
       continue;
     }
     if (!weight || !valid(weight.amount)) throw new Error(unclear);
-    const unit = row.food?.unit ?? (row.pack !== undefined ? "g" : undefined);
+    const unit = row.food?.unit ?? (row.boneIn || row.pack ? "g" : undefined);
     if (unit && unit !== weight.unit) throw new Error(`Use ${unit} for ${row.label}.`);
     const relative = /\b(less|decrease by|reduce by)\b/i.test(phrase) ? -1 :
       /\b(more|another|extra|increase by)\b/i.test(phrase) ? 1 : 0;
-    const field = row.pack !== undefined && (bone.test(phrase) || /\bpack\b/i.test(phrase)) ? "pack" : "amount";
-    if (relative && !valid(row[field])) throw new Error(unclear);
-    const amount = relative ? String(Number(row[field]) + relative * Number(weight.amount)) : weight.amount;
+    if (relative && !valid(row.amount)) throw new Error(unclear);
+    const amount = relative ? String(Number(row.amount) + relative * Number(weight.amount)) : weight.amount;
     if (!valid(amount)) throw new Error("Enter a weight from 0.1 to 5,000 or explicitly remove the ingredient.");
-    next[index] = { ...row, [field]: amount, unit: weight.unit, note: undefined,
+    if (row.boneIn && (boneless.test(phrase) || /^meat$/i.test(key) || edible.test(phrase))) {
+      row = { ...row, pack: valid(row.amount) ? row.amount : undefined, boneIn: false };
+    } else if (bone.test(phrase) && !isProcessedMeat(row.label)) {
+      row = { ...row, pack: undefined, boneIn: true };
+    }
+    next[index] = { ...answerLine(row, "amount", amount), unit: weight.unit,
       lookup: row.unit !== weight.unit ? undefined : row.lookup };
   }
   if (!next.length || next.length > 40) throw new Error("Keep between 1 and 40 ingredients in the meal.");
@@ -437,14 +457,33 @@ export function reviewIssue(row: MealLine) {
   return "";
 }
 
+// Apply once to the measured portion, never to the shared food or a package label.
+// Sources and cut assumptions: docs/meal-resolution.md#bone-in-portions.
+const boneInYields: Record<string, number> = {
+  "usda:171052": .68, // Mixed chicken
+  "usda:171077": .80, "usda:171474": .80, "usda:171478": .82, // Breast
+  "usda:173627": .73, "usda:173614": .67, "usda:172377": .64, // Thigh and drumstick
+  "usda:173632": .54, // Wing
+  "usda:175303": .66, // Goat
+};
+
+export function mealPortion(row: MealLine): Pick<Ingredient, "amount" | "packGrams" | "estimatedFromPack"> {
+  const amount = Number(row.amount);
+  const info = row.food?.catalog;
+  const fraction = row.boneIn && row.unit === "g" && info?.method === "reference" && boneInYields[info.reference];
+  if (fraction && valid(row.amount)) {
+    return { amount: Math.max(.1, Number((amount * fraction).toFixed(3))), packGrams: amount, estimatedFromPack: true };
+  }
+  return { amount, packGrams: row.pack && valid(row.pack) && +row.pack >= amount ? +row.pack : undefined };
+}
+
 export function recipeForMeal(draft: MealDraft, id: string, name: string): Recipe {
   if (!draft.rows.length) throw new Error("Add an ingredient.");
   const ingredients = draft.rows.map(row => {
     const issue = reviewIssue(row);
     if (!row.food || issue) throw new Error(`${row.label}: ${issue}`);
     const food: Food = row.food.catalog ? { ...row.food, source: "manual", aliases: [] } : row.food;
-    return { food, amount: Number(row.amount), label: row.label !== food.name ? row.label : undefined,
-      packGrams: row.pack !== undefined ? Number(row.pack) : undefined };
+    return { food, ...mealPortion(row), label: row.label !== food.name ? row.label : undefined };
   });
   return { id, name: name.trim() || draft.title, ingredients, servings: 1, calorieOverride: draft.kcal, videoId: draft.videoId };
 }
@@ -454,8 +493,9 @@ export function draftFromRecipe(recipe: Recipe, servings = 1): MealDraft {
   return {
     title: recipe.name, videoId: recipe.videoId,
     kcal: recipe.calorieOverride !== undefined ? scale(recipe.calorieOverride) : undefined,
-    rows: recipe.ingredients.map(({ food, amount, label, packGrams }) => ({
-      ...lineFor(food, String(scale(amount))), label: label ?? food.name, pack: packGrams ? String(scale(packGrams)) : undefined,
+    rows: recipe.ingredients.map(({ food, amount, label, packGrams, estimatedFromPack }) => ({
+      ...lineFor(food, String(scale(estimatedFromPack ? packGrams : amount))), label: label ?? food.name,
+      boneIn: estimatedFromPack, pack: !estimatedFromPack && packGrams ? String(scale(packGrams)) : undefined,
       accepted: food.discovery?.method === "estimate",
     })),
   };
@@ -465,7 +505,8 @@ export function mealEntry(recipe: Recipe, slot: MealSlot): DiaryEntry {
   const first = recipe.ingredients[0];
   const single = recipe.ingredients.length === 1;
   const entry = single ? makeFoodEntry(first.food, first.amount, slot) : makeRecipeEntry(recipe, 1, slot);
+  const portion = single && first.estimatedFromPack ? ingredientPortion(first) : entry.portion;
   return { ...entry, meal: recipe, name: recipe.name, videoId: recipe.videoId,
-    portion: single ? entry.portion : `${number(recipe.ingredients.length, 0)} ingredients`,
+    portion: single ? portion : `${number(recipe.ingredients.length, 0)} ingredients`,
     nutrients: recipe.calorieOverride === undefined ? entry.nutrients : { ...entry.nutrients, calories: recipe.calorieOverride } };
 }

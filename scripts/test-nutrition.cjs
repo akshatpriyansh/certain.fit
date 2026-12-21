@@ -168,10 +168,11 @@ test("preparation belongs to one literal portion; model hints and nearby text ca
   const chicken = parseMeal("200g raw Licious chicken").rows[0];
   assert.deepEqual(questions(chicken).map(q => q.field), ["cut"]);
   const boneIn = answerLine(chicken, "cut", "curry cut");
-  assert.equal(boneIn.pack, "200");
-  assert.deepEqual(questions(boneIn).map(q => q.field), ["amount"]);
-  assert.match(questions({ ...boneIn, amount: "220" })[0].message, /200/);
-  assert.equal(answerLine(boneIn, "cut", "breast").pack, undefined);
+  assert.equal(boneIn.amount, "200");
+  assert.deepEqual(questions(boneIn), []);
+  const corrected = answerLine(boneIn, "amount", "220");
+  assert.deepEqual(questions(corrected), []);
+  assert.equal(answerLine(corrected, "cut", "breast").amount, "220");
 });
 
 test("chicken sausages keep the eaten grams and need a product label, not a cut or a bone-in pack", async () => {
@@ -212,13 +213,109 @@ test("processed chicken is distinct from fresh cuts during edits, lookup and ing
   }
   const pair = editMeal(parseMeal("20 g cooked chicken sausages, 150 g raw chicken"), "curry cut");
   assert.equal(pair.rows[0].pack, undefined);
-  assert.equal(pair.rows[1].pack, "150");
-  assert.deepEqual(lookupItems(pair), []);
-  const bad = editMeal(pair, "160 g chicken curry cut");
-  assert.match(reviewIssue(bad.rows[1]), /160 g.*150 g/);
-  const fixed = editMeal(bad, "140 g chicken curry cut");
-  assert.equal(lookupItems(fixed)[0].preparation, "cooked");
+  assert.equal(pair.rows[1].amount, "150");
+  assert.equal(lookupItems(pair)[0].preparation, "cooked");
+  const corrected = editMeal(pair, "160 g chicken curry cut");
+  assert.deepEqual(corrected.rows.map(row => row.amount), ["20", "160"]);
+  assert.deepEqual(corrected.rows.flatMap(questions), []);
+  for (const text of ["20 g bone-in chicken sausage", "20 g chicken sausages curry cut", "20g chicken salami with bones"]) {
+    const item = parseMeal(text).rows[0];
+    assert.deepEqual(questions(item), [], text);
+    assert.equal(item.amount, "20");
+    assert.ok(!item.boneIn && !item.pack);
+  }
+  const labelled = { ...catalog[0], name: "Chicken sausages", unit: "g", source: "manual", aliases: [] };
+  const legacy = draftFromRecipe({ name: "Breakfast", servings: 1, ingredients: [{ food: labelled, amount: 8, packGrams: 10 }] });
+  const unblocked = editMeal(legacy, "sausages to 20 g");
+  const [correctedItem] = recipeForMeal(unblocked, "update", "").ingredients;
+  assert.equal(correctedItem.amount, 20);
+  assert.equal(correctedItem.packGrams, undefined);
+  assert.equal(correctedItem.estimatedFromPack, undefined);
   assert.throws(() => editMeal(parseMeal("20 g chicken sausages"), "curry cut"), /ingredient/i);
+});
+
+test("bone-in or curry cut uses one weight, including after edits, lookup and recipe reuse", async () => {
+  const foods = await preparedFoods();
+  const { lookupItems } = load("food-resolution");
+  const { foodLibraryBatch } = await import("../lib/food-library.js");
+  const chicken = parseMeal("200 g raw chicken");
+  const selected = answerLine(chicken.rows[0], "cut", "curry cut");
+  const combinations = [
+    [{ ...chicken, rows: [selected] }, 136],
+    [parseMeal("200 g raw chicken curry cut"), 136],
+    [parseMeal("200 g raw bone-in chicken breast"), 160],
+    [parseMeal("200 g raw chicken drumstick with bones"), 134],
+    [parseMeal("200 g raw bone-in chicken wings"), 108],
+    [parseMeal("350 g raw bone-in mutton"), 231],
+    [parseMeal("350 g raw mutton curry cut"), 231],
+  ];
+  for (const [draft, accounted] of combinations) {
+    const [row] = draft.rows;
+    assert.deepEqual(questions(row), [], row.label);
+    const matched = resolveMeal(draft, foods);
+    assert.deepEqual(lookupItems(matched), []);
+    const recipe = recipeForMeal(matched, "portion", "");
+    const [ingredient] = recipe.ingredients;
+    assert.equal(ingredient.packGrams, Number(row.amount));
+    assert.equal(ingredient.amount, accounted);
+    const saved = diarySchema.parse(savePersonalRecipe(emptyDiary, recipe));
+    const copy = foodLibraryBatch(libraryBatch(saved)).changes[0].value;
+    const restored = draftFromRecipe(copy);
+    assert.equal(restored.rows[0].amount, row.amount);
+    assert.equal(recipeForMeal(restored, "again", "").ingredients[0].amount, accounted);
+    assert.equal(recipeForMeal(draftFromRecipe(copy, .5), "half", "").ingredients[0].amount, accounted / 2);
+    const entry = mealEntry(recipe, "Lunch");
+    assert.equal(entry.nutrients.calories, recipeNutrients(recipe).calories);
+    assert.match(entry.portion, /estimat/i);
+  }
+  const resized = editMeal({ ...chicken, rows: [selected] }, "chicken to 300 g");
+  assert.equal(recipeForMeal(resolveMeal(resized, foods), "more", "").ingredients[0].amount, 204);
+  const cooked = mealFromText("200 g cooked chicken curry cut", foods);
+  assert.equal(cooked.rows[0].food, undefined);
+  assert.equal(lookupItems(cooked)[0].preparation, "cooked");
+  const [branded] = mealFromText("200 g raw Licious chicken curry cut", foods).rows;
+  assert.equal(branded.food, undefined);
+  assert.equal(genericAlternative(branded, foods).id, "in-chicken-meat-without-skin-raw");
+  const blank = parseMeal("raw bone-in mutton").rows[0];
+  assert.deepEqual(questions(blank).map(q => q.field), ["amount"]);
+  assert.deepEqual(questions(answerLine(blank, "amount", "350")), []);
+  assert.deepEqual(questions(parseMeal("200g bone-in mutton").rows[0]).map(q => q.field), ["state"]);
+  assert.deepEqual(lookupItems(parseMeal("350g raw bone-in mutton, some oil")), []);
+});
+
+test("bone allowances never alter a product label, boneless portion, or the member’s explicit measurement", async () => {
+  const foods = await preparedFoods();
+  for (const cut of ["boneless chicken curry cut", "chicken curry cut (boneless)", "chicken curry-cut without bones"]) {
+    const raw = mealFromText(`200 g raw ${cut}`, foods);
+    const [portion] = recipeForMeal(raw, "plain", "").ingredients;
+    assert.equal(portion.amount, 200);
+    assert.equal(portion.packGrams, undefined);
+  }
+  const labelled = { ...catalog[0], name: "Chicken curry cut", unit: "g", source: "manual", aliases: [],
+    nutrients: { calories: 150 } };
+  const draft = parseMeal("200g raw chicken curry cut");
+  const replaced = { ...draft, rows: [replaceLineFood(draft.rows[0], labelled)] };
+  assert.equal(recipeNutrients(recipeForMeal(replaced, "label", "")).calories, 300);
+  const known = mealFromText("350 g raw bone-in mutton (240 g meat)", foods);
+  const saved = recipeForMeal(known, "specified", "");
+  assert.equal(saved.ingredients[0].amount, 240);
+  const reopened = draftFromRecipe(saved);
+  assert.equal(recipeForMeal(reopened, "same", "").ingredients[0].amount, 240);
+  const corrected = answerLine(reopened.rows[0], "amount", "380");
+  assert.deepEqual(questions(corrected), []);
+  assert.equal(recipeForMeal({ ...reopened, rows: [corrected] }, "new", "").ingredients[0].amount, 380);
+});
+
+test("the diary and sync validator reject estimates without a valid original gram weight", async () => {
+  const { foodLibraryBatch } = await import("../lib/food-library.js");
+  const recipe = recipeForMeal(mealFromText("200 g raw chicken curry cut", await preparedFoods()), "portion", "");
+  const diary = diarySchema.parse(savePersonalRecipe(emptyDiary, recipe));
+  for (const packGrams of [undefined, 10]) {
+    const invalid = structuredClone(diary);
+    invalid.recipes[0].ingredients[0].packGrams = packGrams;
+    assert.equal(diarySchema.safeParse(invalid).success, false);
+    assert.throws(() => foodLibraryBatch(libraryBatch(invalid)), /invalid food library/i);
+  }
 });
 
 test("unweighed, ambiguous, malformed and ungrounded instructions cannot sneak past preflight", () => {
@@ -244,19 +341,21 @@ test("a model omission cannot hide oil or turn a bone-in pack into edible meat",
     { action: "add", ingredient: "Licious mutton with bones", search: "mutton", phrase: "350g of Licious mutton with bones" },
     { action: "set", ingredient: "dahi", search: "curd", phrase: "30 g dahi" },
   ] });
-  assert.deepEqual(meal.rows.map(row => row.amount), ["", "30", ""]);
-  assert.equal(meal.rows[0].pack, "350");
+  assert.deepEqual(meal.rows.map(row => row.amount), ["350", "30", ""]);
+  assert.deepEqual(questions(meal.rows[0]).map(q => q.field), ["state"]);
   assert.ok(meal.rows.every(row => !row.food));
   assert.match(meal.rows[0].label, /Licious/);
-  assert.throws(() => recipeForMeal(meal, "r", ""), /without bones|weigh/i);
+  assert.throws(() => recipeForMeal(meal, "r", ""), /weigh/i);
   const fixed = reviseMeal(meal, "before cooking, 240 g meat without the bones, 10 g oil and actually 40 g curd", foods);
   assert.deepEqual(fixed.rows.map(row => row.amount), ["240", "40", "10"]);
+  assert.equal(fixed.rows[0].pack, "350");
   assert.equal(fixed.rows[0].food, undefined, "a brand is not generic goat");
   fixed.rows[0].food = foods.find(f => f.id === "in-goat-meat-raw");
   assert.equal(Math.round(recipeNutrients(recipeForMeal(fixed, "r", "")).calories), 374);
-  const invalid = reviseMeal(fixed, "Make the meat 360 g", foods);
-  assert.match(reviewIssue(invalid.rows[0]), /edible/i);
-  assert.equal(meal.rows[0].amount, "");
+  const revised = reviseMeal(fixed, "Make the meat 360 g", foods);
+  assert.equal(reviewIssue(revised.rows[0]), "");
+  assert.equal(revised.rows[0].pack, undefined);
+  assert.equal(meal.rows[0].amount, "350");
 });
 
 test("meal edits honour absolute weights despite a misleading model action and preserve other rows", async () => {
@@ -471,7 +570,7 @@ test("the active release ranks individual ingredients without offering cooked di
     const { matches, alternatives } = findIngredients(foods, query);
     assert.equal(alternatives, true);
     assert.equal(matches[0].id, "in-goat-meat-raw");
-    assert.match(matches[0].catalog.note, /without bones/);
+    assert.equal(matches[0].catalog.preparation, "raw");
     assert.equal(findIngredients(foods, query, "Fruit").matches.length, 0);
   }
   assert.equal(findIngredients(foods, "raw goat").alternatives, false);

@@ -138,8 +138,12 @@ per 100 **g or ml**, not the calories scaled to today's portion. For example:
   matching the [server schema](../lib/food-library.js). `recipe` values have
   `id`, `name`, `servings`, up to 40 `{food, amount}` ingredient snapshots and
   optional `videoId` and `calorieOverride` (kcal for the whole recipe).
-  Ingredients may include a display `label` and a separate `packGrams`;
-  calculate with `amount`, not `packGrams`. Preserve source metadata and missing nutrients. A
+  Ingredients may include a display `label` and a separate `packGrams`.
+  Always calculate with `amount`, not `packGrams`. For a [bone-in estimate](meal-resolution.md#bone-in-portions)
+  the optional `estimatedFromPack: true` marks `packGrams` as the single
+  user-entered weight in grams; `amount` already includes the adjustment.
+  Without that flag, including older recipes with both fields, show and use
+  `amount` directly. Never apply the adjustment twice. Preserve source metadata and missing nutrients. A
   legacy `source: "manual"` snapshot with `catalog` is **not** a private label.
   Only confirmed manual labels, scanned products and saved recipes enter the
   queue. On the first signed-in sync, queue existing `diary.recipes` once.
