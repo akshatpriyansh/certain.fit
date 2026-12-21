@@ -8,7 +8,7 @@ import { resumeDiscoveries } from "./nutrition/food-resolution";
 import { type DiaryDestination, foodLibraryBridge, listenForDiaryDestination, memberFeatures, openMealFeedback, publishNativeEvent, publishNativeTargets } from "./app-host";
 import bowlImage from "./nutrition/assets/meal-bowl.webp";
 import {
-  approxWeightMass, buildWeeklyShoppingList, classifyMealLink, cleanIngredientName, flattenMealIngredients,
+  approxWeightMass, buildWeeklyShoppingList, classifyMealLink, cleanIngredientName, diaryEntryGroups, flattenMealIngredients,
   formatCompactWeight, formatTime12h, macroCalorieShares, makeCoachMealDiaryEntry, matchesPlannedMeal, mealAttribution, mealLogState, mondayOfWeek,
   parseRecipeSteps, resolveCoachNutritionDay, visibleMealSlotsForDay,
   type CoachMealItem, type CoachMealLink, type CoachNutritionEnvelope, type CoachPlanMeal, type WeeklyShoppingItem,
@@ -20,7 +20,7 @@ import { mealEntry } from "./nutrition/meal-input";
 import { MealSheet } from "./nutrition/MealSheet";
 import { mealCardLook, mealCardTheme } from "./nutrition/meal-card";
 import {
-  blankDay, dayKey, daysFrom, formatDay, ingredientPortion, isDayKey, macros, mealSlots,
+  blankDay, dayKey, daysFrom, formatDay, ingredientPortion, isDayKey, macros,
   nutrientInfo, nutrientKeys, nutrientLabel, number, reviseEntry, sumNutrients, withEntry,
   type Diary, type DiaryEntry, type Food, type MealSlot, type NutrientTotals, type Recipe,
 } from "./nutrition/model";
@@ -1154,19 +1154,18 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
               <PlannedMealButton meal={meal} entries={data.entries} onOpen={() => openMeal(meal)} />
             </section>
           ))}
-          {activeSlots.map((slot) => {
-            const Icon = mealIcons[slot];
-            const entries = data.entries.filter(entry => entry.slot === slot && !coachDay?.meals.some(meal =>
-              matchesPlannedMeal(entry, meal) || entry.plannedMeal === `offplan:${meal.meal_id}`));
-            if (isCoachMode && !entries.length) return null;
+          {diaryEntryGroups(coachDay, data.entries).map(({ slot, entries }) => {
+            const title = slot ?? "Other entries";
+            const Icon = slot ? mealIcons[slot] : Utensils;
             const loggedKcal = Math.round(entries.reduce((total, entry) => total + entry.nutrients.calories, 0));
 
             return (
-              <section className="nt-panel nt-meal" key={slot} aria-label={slot}>
+              <section className="nt-panel nt-meal" key={title} aria-label={title}>
                 <div className="nt-meal-title">
                   <span className="nt-icon"><Icon size={18} aria-hidden="true" /></span>
-                  <div><h3>{isCoachMode ? `Other ${slot.toLowerCase()} entries` : slot}</h3><span>{number(loggedKcal, 0)} kcal</span></div>
-                  <button type="button" className="nt-add" aria-label={`Add food to ${slot.toLowerCase()}`} onClick={() => openLogger("Describe", slot)}><Plus size={19} aria-hidden="true" /></button>
+                  <div><h3>{title}</h3><span>{number(loggedKcal, 0)} kcal</span></div>
+                  <button type="button" className="nt-add" aria-label={slot ? `Add food to ${slot.toLowerCase()}` : "Add other food"}
+                    onClick={() => openLogger("Describe", slot)}><Plus size={19} aria-hidden="true" /></button>
                 </div>
 
                 {entries.length > 0 && <ul className="nt-log" role="list">

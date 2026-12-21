@@ -1059,6 +1059,23 @@ test("custom workout links safely round-trip the saved routine title", () => {
   assert.equal(workoutLinks(undefined, "Bad\nname"), undefined);
 });
 
+test("coached diary groups extra entries in log order without duplicating planned meals or swaps", () => {
+  const { diaryEntryGroups, makeCoachMealDiaryEntry } = load("coach-plan");
+  const { makeFoodEntry } = load("model");
+  const breakfast = { meal_id: "b", slot: "Breakfast", name: "Oats", links: [],
+    totals: { kcal: 280, protein_g: 9, carbs_g: 43, fat_g: 8 } };
+  const day = { meals: [breakfast, { ...breakfast, meal_id: "l", slot: "Lunch" }] };
+  const planned = makeCoachMealDiaryEntry(breakfast);
+  const swap = { ...makeFoodEntry(catalog[0], 100, "Lunch"), plannedMeal: "offplan:l" };
+  const lunch = makeFoodEntry(catalog[1], 60, "Lunch");
+  const morning = makeFoodEntry(catalog[2], 125, "Breakfast");
+  const snack = makeFoodEntry(catalog[3], 30, "Snack");
+  assert.deepEqual(diaryEntryGroups(day, [planned, swap]), []);
+  assert.deepEqual(diaryEntryGroups(day, [lunch, planned, morning, swap, snack]), [{ entries: [lunch, morning, snack] }]);
+  assert.deepEqual(diaryEntryGroups(null, [lunch, morning]).map(group => group.entries),
+    [[morning], [lunch], [], []]);
+});
+
 test("coach nutrition_plan filters Diary slots strictly to prescribed meals, maps micronutrients, and embeds links", () => {
   const {
     parseCoachNutritionPlan,

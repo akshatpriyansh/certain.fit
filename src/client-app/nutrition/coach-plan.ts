@@ -395,10 +395,7 @@ export function resolveCoachNutritionDay(
   return null;
 }
 
-/**
- * Renders ONLY the meal slots present in the day's meal plan when a coach plan exists
- * (e.g. if Snack is not mentioned in the meal plan, Snack is hidden unless the user already logged an item in it).
- */
+// The logger keeps the prescribed slots and any slot needed to edit an existing entry.
 export function visibleMealSlotsForDay(
   scheduledDay: CoachScheduledDay | null,
   loggedEntries: DiaryEntry[] = [],
@@ -488,6 +485,15 @@ export function mealLogState(entries: DiaryEntry[], meal: CoachPlanMeal) {
   if (entries.some(entry => matchesPlannedMeal(entry, meal))) return "Logged";
   if (entries.some(entry => entry.plannedMeal === `offplan:${meal.meal_id}`)) return "Swapped";
   return "Planned";
+}
+
+export function diaryEntryGroups(day: CoachScheduledDay | null, entries: DiaryEntry[]): { slot?: MealSlot; entries: DiaryEntry[] }[] {
+  if (!day?.meals.length) {
+    return mealSlots.map(slot => ({ slot, entries: entries.filter(entry => entry.slot === slot) }));
+  }
+  const other = entries.filter(entry => !day.meals.some(meal =>
+    matchesPlannedMeal(entry, meal) || entry.plannedMeal === `offplan:${meal.meal_id}`));
+  return other.length ? [{ entries: other }] : [];
 }
 
 export function summarizeDiaryDay(dayKey: string, entries: DiaryEntry[], scheduled: CoachScheduledDay | null) {
