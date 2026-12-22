@@ -95,7 +95,7 @@ const voiceStorage = {
 async function mealFixture() {
   const { PGlite } = await import("@electric-sql/pglite");
   const { pilotResolver } = await import("./food-pilot-lookup.mjs");
-  const { plannerReply } = await import("./fixtures/planner-replies.mjs");
+  const { nutritionReply } = await import("./fixtures/planner-nutrition.mjs");
   return pilotResolver(new PGlite(), {
     FOOD_LOOKUP_MEAL_PLANNER: "1", FOOD_LOOKUP_PROVIDER: "openai", FOOD_LOOKUP_MODEL: "gpt-6-luna", OPENAI_API_KEY: "fixture",
     FOOD_LOOKUP_MEMBER_LIMIT: "4", FOOD_LOOKUP_RESERVE_MICRO_USD: "10000",
@@ -103,7 +103,7 @@ async function mealFixture() {
   }, async (_url, init) => {
     const { mode } = JSON.parse(JSON.parse(init.body).input);
     if (mode !== "read" && mode !== "reply") throw new Error("Unexpected planner fixture request.");
-    const text = JSON.stringify(plannerReply("edit-count", mode));
+    const text = JSON.stringify({ ...nutritionReply("edit-count", mode), intent: "planned" });
     return Response.json({ status: "completed", output: [
       { type: "message", status: "completed", content: [{ type: "output_text", text }] },
     ] });

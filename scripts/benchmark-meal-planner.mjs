@@ -13,7 +13,8 @@ import { pilotResolver } from "./food-pilot-lookup.mjs";
 import { hiddenKey } from "./setup-food-pilot.mjs";
 import { benchmarkSpend, lunaTurnCost } from "./meal-benchmark-cost.mjs";
 import { meals as regression, panels as references } from "./fixtures/planner-meals.mjs";
-import { plannerReply, recoveryIds } from "./fixtures/planner-replies.mjs";
+import { recoveryIds } from "./fixtures/planner-replies.mjs";
+import { nutritionReply } from "./fixtures/planner-nutrition.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const origin = "http://127.0.0.1:50919";
@@ -38,7 +39,7 @@ async function loadUnseen() {
     regression.every((m, i) => {
       const row = prior.rows[i];
       return row.id === m.id && !row.errors.length && row.credits === 1 &&
-        (m.hold ? row.blocked === "nutrition" : !row.blocked && row.previewMs > 0);
+        (m.hold && prior.contract !== "luna-meal-v2" ? row.blocked === "nutrition" : !row.blocked && row.previewMs > 0);
     }), "The original live set must pass first.");
   const normalize = value => value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{M}\d]/gu, "");
   const old = new Set(regression.flatMap(m => [m.text, m.reply].filter(Boolean).map(normalize)));
@@ -52,7 +53,7 @@ async function loadUnseen() {
   return { meals: unseen, panels };
 }
 
-const approved = new Map(meals.flatMap(meal => ["read", ...(meal.reply ? ["reply"] : []), ...(meal.option ? ["options"] : [])]
+const approved = new Map(meals.flatMap(meal => ["read", ...(meal.reply ? ["reply"] : [])]
   .map(action => [`${meal.id}:${action}`, mealTurnReserve(action)])));
 const maximum = [...approved.values()].reduce((sum, cost) => sum + cost, 0);
 const budget = Number(process.env.FOOD_BENCHMARK_MAX_MICRO_USD);
@@ -101,10 +102,12 @@ async function cohort(db) {
     assert.equal(url, "https://api.openai.com/v1/responses");
     const body = JSON.parse(options.body);
     const input = JSON.parse(body.input);
-    const action = body.text.format.name === "choices" ? "options" : input.mode;
-    assert.ok(["read", "reply", "options"].includes(action), "Unexpected provider dispatch");
-    const expected = action === "options" ? current.meal.option : action === "read" ? current.meal.text : current.meal.reply;
-    assert.ok(expected && (action === "options" ? input : input.text) === expected, "Unexpected planner input");
+    const action = input.mode;
+    assert.equal(body.text.format.name, "meal_nutrition");
+    assert.ok(["read", "reply"].includes(action), "Unexpected provider dispatch");
+    const expected = action === "read" ? current.meal.text : current.meal.reply;
+    assert.ok(expected && input.text === expected, "Unexpected planner input");
+    if (action === "reply") assert.deepEqual(input.context, current.nutrition);
     const turn = `${current.meal.id}:${action}`;
     const cost = approved.get(turn);
     assert.ok(cost && reserved + cost <= maximum, "Repeated or unapproved provider call");
@@ -113,29 +116,27 @@ async function cohort(db) {
     current.calls.push(action);
     if (live) return fetch(url, options);
     return Response.json({ status: "completed", output: [{ type: "message", status: "completed",
-      content: [{ type: "output_text", text: JSON.stringify(plannerReply(current.meal.id, action)) }] }] });
+      content: [{ type: "output_text", text: JSON.stringify(nutritionReply(current.meal.id, action)) }] }] });
   });
   return async (meal, run) => {
-    current = { meal, calls: [], requests: [], issues: [], lookups: [], billing: [] };
+    current = { meal, calls: [], requests: [], issues: [], billing: [] };
     const before = await resolve("meal", { action: "balance" });
     const result = await run(async (action, payload) => {
-      if (action === "meal" && payload.requestId) current.requests.push(payload);
-      if (action === "resolve") {
-        assert.ok(!payload.consent, "Unexpected approval of paid food discovery");
-        assert.equal(payload.mealId, current.requests[0]?.mealId, "Lookup outside the current meal");
-        current.lookups.push(...payload.items.map(item => [item.brand, item.product].filter(Boolean).join(" ")));
+      assert.equal(action, "meal", "A Luna meal must never dispatch a separate nutrition lookup");
+      if (payload.requestId) {
+        assert.equal(payload.consent, "luna-meal-v2");
+        current.requests.push(payload);
       }
       const receipt = await resolve(action, payload, event => {
         if (event.issue) current.issues.push(event.issue.reason);
         if (live) current.billing.push({ action: event.action, durationMs: event.durationMs,
           usage: event.usage, costNanoUSD: lunaTurnCost(event), issue: event.issue, boundary: event.boundary });
       });
+      if (receipt.nutrition) current.nutrition = receipt.nutrition;
       if (live && receipt.status === "unavailable") throw new Error(`Provider unavailable on ${meal.id}; stopped without retry.`);
       return receipt;
     });
-    const { requests, calls, issues, lookups } = current;
-    if (result.blocked === "nutrition" && !meal.hold) result.blocked = "unresolved_nutrition";
-    if (result.blocked === "nutrition" && JSON.stringify(lookups) !== JSON.stringify(meal.hold)) result.errors.push("wrong_lookup");
+    const { requests, calls, issues } = current;
     const initial = requests.find(request => request.action === "read");
     const after = await resolve("meal", { action: "balance" });
     const credits = before.remaining - after.remaining;
@@ -158,7 +159,6 @@ async function cohort(db) {
   };
 }
 
-const describe = '.ml-dialog[data-mode="Describe"]';
 const review = '.ml-dialog[data-mode="Review"]';
 
 async function connect(page, files, interpreter, handle, result) {
@@ -188,6 +188,7 @@ async function connect(page, files, interpreter, handle, result) {
           return await route.fulfill({ json: response });
         }
         const response = await handle(action, body);
+        if (response.nutrition) result.nutrition = response.nutrition;
         if (action === "meal" && body.requestId) result.turns.push(response.status);
         return await route.fulfill({ json: response });
       }
@@ -208,7 +209,11 @@ async function connect(page, files, interpreter, handle, result) {
 
 async function settle(page) {
   await page.waitForFunction(() => {
-    if (document.querySelector('.ml-dialog[data-mode="Review"] .ml-summary')) return true;
+    const review = document.querySelector('.ml-dialog[data-mode="Review"]');
+    if (review) {
+      const edit = review.querySelector(".ml-footer textarea");
+      return edit && !edit.readOnly && (!edit.value || !!review.querySelector('.ml-footer [role="status"], .ml-footer [role="alert"]'));
+    }
     const sheet = document.querySelector('.ml-dialog[data-mode="Describe"]');
     const footer = sheet?.querySelector(".ml-footer");
     return footer && !footer.querySelector("button:disabled") &&
@@ -217,58 +222,30 @@ async function settle(page) {
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 }
 
-async function advance(page) {
-  await page.locator(`${describe} .ml-footer .ca-button`).click();
-  await settle(page);
-}
-
-async function respond(page, [index, value], result) {
-  const overview = page.locator(".ml-overview button");
-  const grouped = await overview.count();
-  if (grouped && await overview.nth(index).getAttribute("aria-pressed") !== "true") await overview.nth(index).click();
-  const card = page.locator("ul.ml-checks > li").nth(grouped ? 0 : index);
-  if (typeof value === "number") {
-    const input = card.getByRole("spinbutton", { name: /\(g\)$/ });
-    if (!await input.isVisible()) return false;
-    if (await input.inputValue()) {
-      result.errors.push("invented_weight");
-      return false;
-    }
-    await input.fill(String(value));
-    result.answers.push("grams");
-  } else {
-    const button = card.getByRole("button", { name: value, exact: true })
-      .or(card.locator(".ml-packs button").filter({ hasText: value }));
-    if (!await button.isVisible()) return false;
-    if (await button.getAttribute("aria-pressed") === "true") return false;
-    const pack = await button.evaluate(node => !!node.closest(".ml-packs"));
-    await button.click();
-    result.answers.push(pack ? "match" : "choice");
-  }
-  return true;
-}
-
 async function score(page, meal, result) {
   const visible = await page.locator(review).evaluate(sheet => {
     const quantities = node => [...node.querySelectorAll("strong")].map(n =>
       /^[\d,]+(?:\.\d+)?(?: g)?$/.test(n.textContent) ? Number(n.textContent.replace(/,| g/g, "")) : NaN);
     return {
       rows: [...sheet.querySelectorAll(".ml-lines > li")].map(row =>
-        [row.dataset.profile, Number(row.querySelector(".ml-weight input")?.value)]),
+        [row.querySelector(".ml-identity strong")?.textContent, Number(row.querySelector(".ml-weight input")?.value),
+          !!row.querySelector(".nt-approximate")]),
       totals: quantities(sheet.querySelector(".ml-summary")),
       previewOnly: !!sheet.querySelector(".ml-preview-notice") && !sheet.querySelector(".ml-keep") &&
             sheet.querySelector(".ml-save")?.textContent.trim() === "Close preview",
     };
   });
   if (meal.id.startsWith("plan-") !== visible.previewOnly) result.errors.push("wrong_diary_mode");
-  if (meal.hold) { result.errors.push("unverified_preview"); return; }
   const totals = [0, 0, 0, 0];
   for (const [i, [key, grams]] of meal.expected.entries()) {
-    const [id, ...nutrients] = panels[key];
-    const [actual, weight] = visible.rows[i] ?? [];
-    if (id !== actual) result.errors.push(`wrong_food:${i}:${actual}`);
+    const [actual, weight, marked] = visible.rows[i] ?? [];
+    const returned = result.nutrition?.items[i];
+    if (!returned?.per100 || returned.name !== actual || !marked) { result.errors.push(`missing_nutrition:${i}`); continue; }
+    if (actual.toLowerCase() !== key.toLowerCase()) result.errors.push(`check_name:${i}`);
     if (grams !== weight) result.errors.push(`wrong_weight:${i}:${weight}`);
-    nutrients.forEach((value, k) => { totals[k] += value * (grams / 100); });
+    const data = ["calories", "protein", "carbs", "fat"].map(k => returned.per100[k]);
+    if (panels[key] && data.some((value, k) => value !== panels[key][k + 1])) result.errors.push(`check_panel:${i}`);
+    data.forEach((value, k) => { totals[k] += value * (weight / 100); });
   }
   if (visible.rows.length !== meal.expected.length) result.errors.push("wrong_row_count");
   if (visible.totals.length !== 4 || visible.totals.some((value, i) =>
@@ -295,20 +272,21 @@ async function journey(page, meal, result) {
   await submit.click();
   await settle(page);
   result.firstMs = Math.round(performance.now() - start);
-  result.draft = await page.locator(".ml-collected").isVisible();
+  result.draft = await page.locator(review).isVisible();
   if (apple && (result.intents.includes("timeout") || !result.intents.length)) {
     result.blocked = "classifier_unavailable";
     return;
   }
   if (!result.draft) {
-    result.blocked = result.intents.at(-1) !== "food" && apple ? "intent" : "validation";
+    result.blocked = result.intents.at(-1) !== "food" && apple ? "intent" : "nutrition_response";
     return;
   }
-  const count = async () => await page.locator(".ml-overview button").count() || await page.locator("ul.ml-checks > li").count();
-  const initial = meal.initialCount ?? meal.expected.length;
+  const rows = page.locator(`${review} .ml-lines > li`);
+  const count = () => rows.count();
+  const initial = meal.reply ? meal.initialCount ?? meal.expected.length : meal.expected.length;
   if (await count() !== initial) { result.errors.push("wrong_initial_count"); return; }
   if (meal.reply) {
-    const reply = page.getByLabel("Answer questions");
+    const reply = page.getByLabel("Describe a change");
     await reply.fill(meal.reply);
     await page.getByRole("button", { name: "Apply edits" }).click();
     await settle(page);
@@ -317,27 +295,24 @@ async function journey(page, meal, result) {
     if (await count() !== meal.expected.length) { result.errors.push("wrong_edit_count"); return; }
   }
   const summary = page.locator(`${review} .ml-summary`);
-  for (const answer of meal.answers ?? []) {
-    if (!await respond(page, answer, result)) {
-      await advance(page);
-      if (await summary.isVisible()) { result.errors.push("premature_preview"); return; }
-      if (!await respond(page, answer, result)) { result.blocked = `missing_control:${answer[1]}`; return; }
+  for (let i = 0; i < meal.expected.length; i++) {
+    const weight = rows.nth(i).locator(".ml-weight input");
+    if (!await weight.isVisible()) { result.errors.push(`missing_weight:${i}`); return; }
+    if (await weight.inputValue()) continue;
+    if (await summary.isVisible()) { result.errors.push("premature_preview"); return; }
+    const answer = meal.answers?.find(([index, value]) => index === i && typeof value === "number")?.[1];
+    if (answer === undefined && !meal.answers?.some(([index]) => index === i)) {
+      result.blocked = `missing_amount:${i}`;
+      return;
     }
+    await weight.fill(String(answer ?? meal.expected[i][1]));
+    result.answers.push("grams");
   }
-  await advance(page);
   const elapsed = Math.round(performance.now() - start);
   if (await summary.isVisible()) {
     await score(page, meal, result);
     if (!result.errors.length) result.previewMs = elapsed;
-  } else if (await page.getByRole("button", { name: "Allow once" }).isVisible()) {
-    result.blocked = "nutrition";
-    const amounts = await heldAmounts(page);
-    if (amounts.length !== meal.expected.length || amounts.some((value, i) =>
-      value !== `${meal.expected[i][1]} g`)) result.errors.push("wrong_hold_portions");
-  } else {
-    const issue = await page.locator(".ml-progress").textContent();
-    result.blocked = issue || "unresolved";
-  }
+  } else result.blocked = "unresolved";
 }
 
 async function trial(browser, files, interpreter, meal, handle) {
@@ -348,6 +323,7 @@ async function trial(browser, files, interpreter, meal, handle) {
   const check = await connect(page, files, interpreter, handle, result);
   try {
     await journey(page, meal, result);
+    delete result.nutrition;
     if (await page.evaluate(() => localStorage.getItem("certain:nutrition:v1"))) result.errors.push("premature_write");
     return result;
   } finally {
@@ -413,7 +389,7 @@ async function run() {
   const spend = live ? benchmarkSpend(rows) : undefined;
   const failures = rows.filter(r => r.errors.length || r.blocked);
   console.log(JSON.stringify({
-    set: holdout ? "unseen" : recovery ? "recovery" : "regression", dataset,
+    contract: "luna-meal-v2", set: holdout ? "unseen" : recovery ? "recovery" : "regression", dataset,
     classifier: apple ? "Apple on this Mac" : "typed fallback", provider: live ? env.FOOD_LOOKUP_MODEL : "synthetic",
     reservedMicroUSD: live ? reserved : 0, spend, totals,
     groups: Object.fromEntries(Object.entries(groups).map(([key, values]) => [key, summarize(values)])),

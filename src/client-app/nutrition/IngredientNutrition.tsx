@@ -1,9 +1,11 @@
 import { ChevronRight } from "lucide-react";
+import { lunaCategory } from "../../../lib/luna-nutrition.js";
 import { isApproximateNutrition, macros, mealLabelCategory, nutrientInfo, nutrientKeys, nutrientLabel, number, portionNutrition, type Food, type NutrientTotals } from "./model";
 
 export function ApproximateTag({ food }: { food: Food }) {
   return isApproximateNutrition(food) ?
-    <span className="nt-approximate" title="Nutrition is based on a generic food, not a specific product label.">Approximate</span> : null;
+    <span className="nt-approximate" title={food.category === lunaCategory ? "Estimated by Luna, not a verified package label." :
+      "Nutrition is based on a generic food, not a specific product label."}>Approximate</span> : null;
 }
 
 export function NutritionLine({ values, caloriePrecision = 0 }: { values: Partial<NutrientTotals>; caloriePrecision?: number }) {
@@ -32,7 +34,7 @@ export function IngredientNutrition({ food, amount, detailed = false, boneInGram
           `Estimate for ${number(boneInGrams, 3)} g bone-in` : `For ${number(amount, 3)} ${food.unit}`}
       </span>}
       <NutritionLine values={nutrients} caloriePrecision={food.category === mealLabelCategory ? 2 : 0} />
-      {(food.discovery || sourceUrl) && <div className="ml-evidence">
+      {((food.discovery && food.category !== lunaCategory) || sourceUrl) && <div className="ml-evidence">
         {food.discovery && <>
           <span>{food.discovery.method === "estimate" ? "AI estimate" : "Web match"} · {food.discovery.provider === "openai" ? "OpenAI" : "Google Gemini"}</span>
           <p>{food.discovery.note}</p>

@@ -5,6 +5,12 @@ Supabase owns reusable food records. A lookup can discover a food without
 recording that somebody ate it. **Save** in Meal details is the only action that logs
 the meal; **Save to Recipes** remains optional.
 
+**Current AI path: [direct Luna nutrition](#five-ai-meal-credits).** Apple
+classifies intent, not ingredients. After the member chooses **Use Luna**,
+one structured answer goes directly to review. The catalogue, original
+wording checks, options and separate food research described below belong
+to manual entry or older clients. They are not gates for this AI path.
+
 See the proposed [intelligent food clarification plan](food-clarifications.md)
 for the 25 → 100 → 500 family seed, top-three choices and consented
 question discovery. It is separate from the nutrition resolver below.
@@ -162,17 +168,20 @@ npm run --silent benchmark:planner -- --apple --details
    memory. It opens a clean 390 × 844 Chrome context per meal, never a member
    page. The first command uses the typed path. The second uses the Mac's
    actual classifier, with `extract: false`, including on corrections.
-   Both use [simulated structured responses](../scripts/fixtures/planner-replies.mjs),
+   Both use [simulated structured nutrition](../scripts/fixtures/planner-nutrition.mjs),
    not a live model or an API key. The ten dictation cases are transcripts,
    not a speech-recognition evaluation.
 2. Keep the [50 member scenarios, answers and targets](../scripts/fixtures/planner-meals.mjs)
    independent of model output. The browser answers through the visible
-   controls, not by assigning a profile or patching a draft. Check the public
-   profile IDs and grams of **every** preview row, then calories and three
-   macros within half a displayed unit of the reference total. Two cases
-   have no verified complete panel: require the specific missing identities
-   and intact portions at **Allow once**, not a partial preview. Never press
-   **Allow once** or **Save** in this test.
+   controls, not by assigning a profile or patching a draft. For
+   `contract: luna-meal-v2`, expect one direct review per meal, exact
+   displayed names, editable amounts and approximate labels. Reject any
+   second resolution request. Check scaled calories and macros within half
+   a displayed unit and compare per-100 data to available reference panels.
+   The two former permission holds use synthetic panels to test rendering,
+   not to certify product values. Review `check_name` and `check_panel`
+   differences manually in live runs; these comparisons never run in the app.
+   Never press **Save** in this test.
 3. Each group of five uses a new in-memory pilot database, the actual section
    17 RPCs and a mock transport. Replaying the same request must not dispatch
    again. Check the balance and charged sessions, not just request count.
@@ -190,6 +199,9 @@ npm run --silent benchmark:planner -- --apple --details
    confirmation or repeated charge blocks release. This set measures
    integration regressions, not live Luna accuracy or TestFlight readiness.
    Keep future evaluation cases separate once these have informed changes.
+
+**Historical v1 results.** These scores measure the earlier span reader and
+catalogue, not the current prompt or the correctness of Luna's nutrition.
 
 **22 December 2026, local Chrome, scripted responses.** Before the changes,
 34/50 cases completed the full preview journey. Twelve stopped at validation,
@@ -354,14 +366,14 @@ recorded live score.
 **Separately authorized live comparison.** Only after a dedicated provider
 project and independent spend are approved, supply its development credential
 as `FOOD_BENCHMARK_OPENAI_API_KEY` via a private process environment, never
-as an argument or in a report. Set `FOOD_BENCHMARK_CONFIRM=58` and
-`FOOD_BENCHMARK_MAX_MICRO_USD=171500` in that environment. Use
+as an argument or in a report. Set `FOOD_BENCHMARK_CONFIRM=57` and
+`FOOD_BENCHMARK_MAX_MICRO_USD=171000` in that environment. Use
 `npm run --silent benchmark:planner -- --apple --live --details` once.
 The runner does not read `.env.food-pilot.local` or use `OPENAI_API_KEY`.
 Do not change the member pilot's five-credit or monetary ceilings. The live
 comparison sends only the synthetic cases through the real planner. It allows
-at most 50 initial reads, seven replies and one salami options call across
-all groups. 57 × 3,000 + 500 = 171,500 micro-USD in **reservations**, not a
+at most 50 initial reads and seven replies across
+all groups. 57 × 3,000 = 171,000 micro-USD in **reservations**, not a
 guaranteed invoice cap. Set a provider-side limit as well. Stop on service
 failure, check usage and do not retry automatically. `provider` must identify
 the actual model before reporting live timing. No paid nutrition lookups are
@@ -374,7 +386,7 @@ stdout to a new private file; the hidden prompt and progress use stderr.
 
 ```sh
 umask 077
-FOOD_BENCHMARK_CONFIRM=58 FOOD_BENCHMARK_MAX_MICRO_USD=171500 \
+FOOD_BENCHMARK_CONFIRM=57 FOOD_BENCHMARK_MAX_MICRO_USD=171000 \
   node scripts/benchmark-meal-planner.mjs --apple --live --details --prompt-key
 ```
 
@@ -933,28 +945,31 @@ subject. Neither caller supplies an owner or an allowance.
    and `resetAt`. An unsupported or disabled host keeps ordinary entry.
    No text goes to Luna while typing. Apple, if available, returns intent
    only. Never use an Apple-generated ingredient list or option set here.
-2. **Use Luna · 1 credit** grants `consent: "luna-meal-v1"` for that
-   description, ingredient names and same-meal follow-ups only. An initial
+2. **Use Luna · 1 credit** grants `consent: "luna-meal-v2"` for that
+   description and corrections to this meal. An initial
    `read` sends `text` and a fresh UUID as both `mealId` and `requestId`.
    The server checks the request independently, locks the account, reserves
    a slot for 45 seconds and reserves the provider cost before dispatch.
-   No sixth call is sent. The first validated ingredient draft consumes the
+   No sixth start is sent. The first structured nutrition draft consumes the
    credit, even if it still needs answers or is subsequently discarded.
    A rejected, unusable or failed first provider response releases the
    member slot, not the monetary reservation for a possibly billed call.
-3. Use the same `mealId` and a fresh `requestId` for each `reply` (text
-   plus `context` ingredient names) or `options` (one approved generic
-   family `name`). These use the available meal even at zero remaining.
-   The server stores a fingerprint and receipt, never the original text.
-   Reuse the same request ID and same payload on a lost response. A
-   pending duplicate cannot dispatch; a completed one replays positions
-   or options. A different payload is a conflict. On Save or discard the
+3. For each `reply` use the same `mealId`, a fresh `requestId`, the new
+   text and `context` containing only the current intent, foods, portions,
+   preparation and per-100 values. Send `replace: true` for a rewritten
+   description and `false` for an edit. These work even at zero remaining.
+   Each read or reply carries its own random 32-byte hex `retryKey`. Keep
+   it only in memory with the pending payload. Retry a lost response with
+   that **same** payload. A pending duplicate cannot dispatch; a completed
+   one returns the same meal. The section 17 JSON receipt holds the status
+   and sealed result, never the key, plaintext meal, raw answer or prompt.
+   The key is not part of the model input or diagnostics. A different
+   payload is a conflict. On Save or discard the
    client sends `close`. A session expires after 30 minutes without activity.
    A meal spanning midnight keeps its original credit.
-4. Food resolution is a separate permission. Attach `mealId` on **both**
-   resolution batches. Only an active credited meal may authorise a paid
-   miss. Reuse cached matches; never send the sentence for nutrition.
-   The server allows 12 validation/option turns per session to bound
+4. The full `nutrition` result replaces the draft. Do not require a verbatim
+   quote, local brand match, separate **Allow once**, `options` or another
+   `/foods/resolve` call. The server allows 12 turns per session to bound
    runaway work. `FOOD_LOOKUP_MEMBER_LIMIT` is the discovery safety limit
    per credited meal, counting photo reads; legacy unlinked work keeps
    its previous UTC-day guard. The shared monetary ledger remains capped
@@ -966,7 +981,16 @@ subject. Neither caller supplies an owner or an allowance.
    Never switch to an unrelated cloud provider on error. Keep the draft
    and report capacity errors separately from the member’s balance.
 
-**Run locally first.** `npm run test:nutrition` uses synthetic responses
+**Direct regression.** Try `bores fusilli durum wheat pasta 100g raw`
+with a simulated `Borges Fusilli Durum Wheat Pasta` response. Verify one
+editable raw 100 g row, no confirmation of the spelling or separate
+lookup, and an **Approximate** badge. Enter 75 g and check all nutrients
+scale to 75%. A missing amount must be editable, not zero. Never silently
+save, populate a shared product cache or claim verification from this path.
+
+**V1 compatibility and manual entry.** The following checks of original
+wording and options apply to previously loaded pages, not v2 nutrition.
+`npm run test:nutrition` uses synthetic responses
 and isolated PostgreSQL. Test a failed first response, concurrent starts,
 duplicate receipt, switching accounts, five meals with cold lookups and
 the fifth with extra questions. Refresh after the fifth: no sixth AI start;

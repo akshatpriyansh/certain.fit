@@ -1,4 +1,5 @@
 import { amountFromServing, plainMakhanaNames } from "../../../lib/food-package.js";
+import { lunaCategory } from "../../../lib/luna-nutrition.js";
 import { normalize } from "./catalog";
 import { processedCheese, processedCheeseIdentity } from "./food-products";
 import { counts, portionUnit, servingPattern, servingUnit } from "./pack-portions";
@@ -360,6 +361,7 @@ export function isGenericEstimate(food?: Food) {
 }
 
 export function needsAcceptance(row: MealLine) {
+  if (row.food?.category === lunaCategory && row.food.discovery?.method === "estimate") return false;
   return !!row.food && !row.accepted && (row.food.discovery?.method === "estimate" || isGenericEstimate(row.food) ||
     (!!row.clarification && (row.food.catalog?.method === "secondary_estimate" || row.food.catalog?.method === "ai_upper_estimate")));
 }

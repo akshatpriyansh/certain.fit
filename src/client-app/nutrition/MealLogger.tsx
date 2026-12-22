@@ -2,6 +2,7 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState, type PointerEv
 import { ArrowRight, ArrowUp, AudioLines, Barcode, BookOpen, Camera, Check, CheckCircle2, ChevronDown, ChevronLeft, CircleHelp, Leaf, Mic, Pencil, Plus, Search, Sparkles, Square, Undo2 } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { planningPrefix } from "../../../lib/meal-guard.js";
+import { lunaCategory } from "../../../lib/luna-nutrition.js";
 import { foodResolutionBridge, pilotFoodBridge, pilotLunaDiagnostics, setDiarySheetVisible } from "../app-host";
 import BarcodeLookup from "./BarcodeLookup";
 import LabelScanner from "./LabelScanner";
@@ -83,6 +84,7 @@ function matchLabel(item: MealLine) {
   if (food.source === "usda" && food.id === processedCheese.id) return "Generic reference";
   if (isGenericEstimate(food)) return "USDA";
   if (food.discovery) {
+    if (food.category === lunaCategory) return `Luna · ${food.discovery.preparation}`;
     const source = item.lookup?.status === "cached" ? "On this phone" : food.discovery.preparation;
     return food.discovery.method === "estimate" ? source : `Web source · ${source}`;
   }
@@ -439,8 +441,6 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
   const [slot, setSlot] = useState(initialSlot);
   const [description, setDescription] = useState("");
   const [ateProposal, setAteProposal] = useState(false);
-  const proposed = !!planningPrefix(description.trim());
-  const previewOnly = proposed && !ateProposal;
   const [listed, setListed] = useState(false);
   const priorDescription = useRef<MealDraft>();
   const [attempted, setAttempted] = useState(false);
@@ -453,6 +453,8 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
   const [name, setName] = useState<string>();
   const [keep, setKeep] = useState(false);
   const [draft, setDraft] = useState<MealDraft>(() => existing ? draftFromRecipe(existing) : { title: "", rows: [] });
+  const proposed = draft.lunaIntent === "planned" || !!planningPrefix(description.trim());
+  const previewOnly = proposed && !ateProposal;
   const target = pendingTarget?.draft === draft ? pendingTarget : undefined;
   const [history, setHistory] = useState<MealDraft[]>([]);
   const [change, setChange] = useState("");
@@ -566,6 +568,7 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
   }, [mealId]);
 
   useLayoutEffect(() => {
+    if (draft.lunaIntent) return;
     // While collecting details only an exact, already-local package may supply a weight.
     if (matchingPacks) {
       const next = resolvePortions(draft, catalog.foods, pilot?.packages);
@@ -744,14 +747,18 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
     }
     notes.current?.blur();
     setError("");
-    const context = mealId ? priorDescription.current?.rows.map(row => row.label) ?? [] : [];
-    const result = await input.screen(text, context, allowLuna);
+    const result = await input.screen(text, mealId ? priorDescription.current : undefined, allowLuna, !!mealId);
     if (!result) return;
+    if (result.intent === "nutrition") {
+      priorDescription.current = undefined;
+      setListed(true);
+      setAttempted(false);
+      review(result.draft);
+      return result.draft;
+    }
     try {
-      const { draft: parsed, message } = screenMeal(text, result, priorDescription.current, false, guide);
-      if (!parsed) { setError(message); notes.current?.focus(); return; }
-      const meal = await input.postvalidate(parsed);
-      if (!meal) return;
+      const { draft: meal, message } = screenMeal(text, result, priorDescription.current, false, guide);
+      if (!meal) { setError(message); notes.current?.focus(); return; }
       priorDescription.current = undefined;
       setDraft(meal);
       setFocusedRow(meal.rows.find(r => questions(r).length)?.id);
@@ -795,13 +802,17 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
     const field = inReview ? followUp.current : clarification.current;
     field?.blur();
     setError("");
-    const result = targetId ? target?.screen : await input.screen(text, draft.rows.map(row => row.label));
+    const result = targetId ? target?.screen : await input.screen(text, draft);
     if (!result) return;
+    if (result.intent === "nutrition") {
+      update(result.draft, "Change applied");
+      setEdit("");
+      if (!inReview) setJump(n => n + 1);
+      return result.draft;
+    }
     try {
-      const { draft: parsed, message } = screenMeal(text, result, draft, true, guide, targetId);
-      if (!parsed) { setError(message); field?.focus({ preventScroll: true }); return; }
-      const next = await input.postvalidate(parsed);
-      if (!next) return;
+      const { draft: next, message } = screenMeal(text, result, draft, true, guide, targetId);
+      if (!next) { setError(message); field?.focus({ preventScroll: true }); return; }
       const incomplete = next.rows.some(row => questions(row).length);
       if (incomplete) setFocusedRow(next.rows.find(row => questions(row).length)?.id);
       if (inReview) {
@@ -838,6 +849,7 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
     if (resolving || permission || pending) return;
     const meal = edit.trim() ? await applyEdit(edit) : draft;
     if (!meal) return;
+    if (meal.lunaIntent) { open("Review"); return; }
     const needed = meal.rows.find(row => questions(row).length &&
       (meal.localOnly || !foodResolutionBridge() || !missingPackWeight(row)));
     if (needed) {
@@ -950,6 +962,15 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
     retryable ? "Nutrition lookup didn’t finish. Your portions are still here." :
     unresolved.some(row => row.lookup?.status === "declined") ? "Lookup skipped." :
     "We couldn’t verify this food. Check its name, brand or preparation.";
+  const proposalChoice = proposed && <div className="ml-checks">
+    <fieldset disabled={busy || waiting}>
+      <legend>Are you planning this meal or did you eat it?</legend>
+      <div>
+        <button aria-pressed={!ateProposal} onClick={() => setAteProposal(false)}>Just planning</button>
+        <button aria-pressed={ateProposal} onClick={() => setAteProposal(true)}>I ate it</button>
+      </div>
+    </fieldset>
+  </div>;
 
   return <>
     {path.includes("Describe") && <Dialog open onOpenChange={visible => { if (!visible && describing) back(); }}>
@@ -990,15 +1011,7 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
             <button onClick={() => open("Scan")}><Barcode />Scan</button>
           </div>}
           {listed && <div ref={collected} className="ml-collected">
-            {proposed && <div className="ml-checks">
-              <fieldset disabled={busy || waiting}>
-                <legend>Are you planning this meal or did you eat it?</legend>
-                <div>
-                  <button aria-pressed={!ateProposal} onClick={() => setAteProposal(false)}>Just planning</button>
-                  <button aria-pressed={ateProposal} onClick={() => setAteProposal(true)}>I ate it</button>
-                </div>
-              </fieldset>
-            </div>}
+            {describing && proposalChoice}
             <IngredientChecks rows={draft.rows} attempted={attempted} disabled={busy || waiting} answer={answer} submit={logMeal}
               focus={focusedRow} select={id => { setFocusedRow(id); setAttempted(false); }}
               other={i => editLine(i, "Search")} usual={usual} label={i => editLine(i, input.support.scanLabel ? "Label" : "Manual")}
@@ -1107,6 +1120,7 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
           </div> : (!permission || incomplete) && <p className="nt-notice ml-review-notice" role="status">{checking ?
             `Checking nutrition… ${draft.rows.length - missing.length} of ${draft.rows.length} ready` : !draft.rows.length ? "Add an ingredient to continue." :
             blocker ? <><strong>{blocker.label}:</strong> {reviewIssue(blocker)}</> : "Enter 0.1 to 50 servings."}</p>}
+          {draft.lunaIntent && proposalChoice}
           {previewOnly ? <p className="ml-preview-notice" role="status">
             Planning only. This won’t be saved to your diary or recipes.
           </p> : hasPreviewCalories && <p className="ml-preview-notice" role="status">

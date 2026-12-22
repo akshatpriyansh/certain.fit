@@ -79,7 +79,8 @@ export type MealLine = {
     key?: string;
   };
 };
-export type MealDraft = { rows: MealLine[]; title: string; kcal?: number; videoId?: string; localOnly?: boolean; typedOnly?: boolean };
+export type MealDraft = { rows: MealLine[]; title: string; kcal?: number; videoId?: string; localOnly?: boolean; typedOnly?: boolean;
+  lunaIntent?: "eaten" | "planned" };
 
 const measure = /(?<![\d./-])(-?(?:\d+(?:\.\d+)?|\.\d+))\s*(kilograms?|kgs?|grams?|gms?|g|millilit(?:re|er)s?|ml)\b/gi;
 const calorieUnit = /(?<![\p{L}\p{M}])(?:kcals?|calories?|cals?)\b/iu;

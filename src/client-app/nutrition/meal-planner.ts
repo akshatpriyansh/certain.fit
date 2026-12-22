@@ -1,5 +1,8 @@
 import { z } from "zod";
+import { lunaCategory, nutritionConsent, nutritionMeal, type NutritionItem, type NutritionMeal } from "../../../lib/luna-nutrition.js";
 import { foodResolutionBridge } from "../app-host";
+import type { MealDraft, MealLine } from "./meal-input";
+import type { Food } from "./model";
 
 const index = z.number().int().min(0).max(1200);
 const range = z.tuple([index, index]);
@@ -15,18 +18,23 @@ const receipt = balance.partial().extend({
     "unavailable", "budget", "context_limit", "unclear", "rejected"]),
   spans: z.array(span).min(1).max(40).optional(),
   choices: z.object({ field: z.enum(["none", "variety", "preparation"]), options: z.array(z.string()).max(3) }).optional(),
+  nutrition: nutritionMeal.optional(),
 }).strict();
 export type MealAllowance = z.infer<typeof balance>;
 type Receipt = z.infer<typeof receipt>;
-type Turn = { mealId: string; requestId: string };
+type Turn = { mealId: string; requestId: string; retryKey: string; text: string };
 type Request = { action: "balance" } | { action: "close"; mealId: string } |
-  (Turn & ({ action: "read"; text: string } | { action: "reply"; text: string; context: string[] } |
-    { action: "options"; name: string }));
+  (Turn & ({ action: "read" } | { action: "reply"; context: NutritionMeal; replace: boolean }));
+
+export function newTurn() {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return { requestId: crypto.randomUUID(), retryKey: Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("") };
+}
 
 export async function plannerRequest(body: Request): Promise<Receipt> {
   const bridge = foodResolutionBridge();
   if (!bridge) throw new Error("Meal planning is unavailable.");
-  const payload = JSON.stringify("requestId" in body ? { ...body, consent: "luna-meal-v1" } : body);
+  const payload = JSON.stringify("requestId" in body ? { ...body, consent: nutritionConsent } : body);
   return receipt.parse(JSON.parse(await bridge.postMessage({ action: "meal", payload })));
 }
 
@@ -38,7 +46,7 @@ export function allowanceOf(result: Receipt) {
 export function plannerNotice(status: Receipt["status"]) {
   switch (status) {
     case "rejected": return "Enter only the foods, portions and preparation for this meal.";
-    case "unclear": return "Luna couldn’t confirm every food and portion. Edit the text or log manually.";
+    case "unclear": return "Luna couldn’t identify a food. Try another description or log manually.";
     case "limit": return "You’ve used all 5 AI meal credits. More at midnight IST. You can still log manually.";
     case "expired": return "This AI meal session has ended. Your draft is still here. Continue manually.";
     case "context_limit": return "This meal has reached its AI follow-up limit. Use the ingredient controls to finish.";
@@ -46,6 +54,36 @@ export function plannerNotice(status: Receipt["status"]) {
     case "pending": return "This meal is still being checked. Retry in a moment.";
     default: return "Luna couldn’t finish this meal. Retry or continue manually.";
   }
+}
+
+export function nutritionDraft(meal: NutritionMeal): MealDraft {
+  const rows = meal.items.map((item): MealLine => {
+    const id = crypto.randomUUID();
+    if (item.unit === "kcal") return { id, label: item.name, amount: "", unit: "g", previewCalories: item.amount };
+    const { calories, protein, carbs, fat, fiber } = item.per100;
+    const food: Food = {
+      id, name: item.name, category: lunaCategory, aliases: [], source: "catalog",
+      unit: item.unit, portion: 100, portionLabel: `100 ${item.unit}`,
+      nutrients: { calories, protein: protein ?? undefined, carbs: carbs ?? undefined, fat: fat ?? undefined, fiber: fiber ?? undefined },
+      discovery: { provider: "openai", method: "estimate", preparation: item.preparation, checkedAt: Date.now(), note: "Luna" },
+    };
+    return { id, label: food.name, amount: item.amount?.toString() ?? "", unit: item.unit, food,
+      state: item.preparation === "raw" ? "before" : item.preparation === "cooked" ? "after" : undefined };
+  });
+  return { rows, title: rows.slice(0, 2).map(row => row.label).join(" & ").slice(0, 100),
+    lunaIntent: meal.intent, localOnly: true };
+}
+
+export function nutritionContext(draft: MealDraft): NutritionMeal {
+  const items = draft.rows.map((row): NutritionItem => {
+    if (row.previewCalories !== undefined) return { name: row.label, unit: "kcal", amount: row.previewCalories };
+    if (!row.food) throw new Error("Finish the ingredient edit before asking Luna.");
+    const { calories, protein, carbs, fat, fiber } = row.food.nutrients;
+    return { name: row.label, amount: row.amount ? Number(row.amount) : null, unit: row.unit,
+      preparation: row.state === "before" ? "raw" : row.state === "after" ? "cooked" : "as-sold",
+      per100: { calories, protein: protein ?? null, carbs: carbs ?? null, fat: fat ?? null, fiber: fiber ?? null } };
+  });
+  return { intent: draft.lunaIntent ?? "eaten", items };
 }
 
 export function mealClauses(text: string, result: Receipt) {

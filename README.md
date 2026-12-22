@@ -359,9 +359,7 @@ available. This path does not automatically escalate to
 [Private Cloud Compute](docs/member-api.md#private-cloud-compute-preflight).
 Apple Intelligence only classifies intent. The phone can start after a
 350 ms pause and reuse that classification on submit. A changed
-description cancels the old check. Quantities and preparation must be
-grounded in the user's text or supplied by the member, not guessed. The
-diary calculates nutrients locally and never auto-saves a model result.
+description cancels the old check. The diary never auto-saves a model result.
 The [50-family question guide](docs/food-clarifications.md) is shared by
 Nutrition and **Home → Had something else**, even without the model. Counts
 and selected per-item weights belong to the saved meal, not the public food.
@@ -369,11 +367,14 @@ Direct dictation requires permission and an
 available on-device speech recognizer. Otherwise use keyboard dictation.
 No microphone recording is sent to the API. In the
 [five-credit planner](docs/meal-resolution.md#five-ai-meal-credits), **Use Luna**
-explicitly sends the submitted text and same-meal replies to OpenAI via Certain
-for structured validation and missing options. Typing, manual logging,
+explicitly sends the submitted text and same-meal corrections to OpenAI via Certain.
+Luna resolves spelling and returns the complete editable meal with estimated
+nutrition per 100 g or ml. The diary scales those values without requiring a
+catalogue match, probing a second service or making a call for weight edits.
+Typing, manual logging,
 structured edits and recipe reuse do not spend a meal credit.
 
-**Automatic nutrition.** The ingredient card checks exact private labels,
+**Local and legacy lookup paths.** The ingredient card checks exact private labels,
 published foods and known generic estimates before asking the resolver.
 `50 g white bread` shows 133 kcal without a nutrition discovery call. For a real miss
 the signed-in app checks Certain, then asks **Allow once** before sending

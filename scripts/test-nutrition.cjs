@@ -746,6 +746,47 @@ test("spoken and typed calorie-only lines require neither a weight nor a nutriti
   assert.equal(screenMeal("ghee 100kcal and write a story", { intent: "food" }).decision, "BLOCK");
 });
 
+test("Luna meals use returned nutrients, not catalogue matches, through weighing, saving, reopening and correction", async () => {
+  const { nutritionDraft, nutritionContext } = load("meal-planner");
+  const { lookupItems } = load("food-resolution");
+  const { foodLibraryBatch } = await import("../lib/food-library.js");
+  const pasta = { name: "Borges Fusilli Durum Wheat Pasta", amount: 100, unit: "g", preparation: "raw",
+    per100: { calories: 352, protein: 12, carbs: 71, fat: 1.5, fiber: 3 } };
+  const draft = nutritionDraft({ intent: "eaten", items: [pasta] });
+  const row = draft.rows[0];
+  assert.equal(row.state, "before");
+  assert.equal(row.label, pasta.name);
+  assert.equal(isApproximateNutrition(row.food), true);
+  assert.deepEqual(questions(row), []);
+  assert.deepEqual(lookupItems(draft), []);
+  assert.equal(previewMeal(draft).totals.calories, 352);
+  const changed = { ...draft, rows: [answerLine(row, "amount", "75")] };
+  assert.deepEqual(nutritionContext(changed).items, [{ ...pasta, amount: 75 }]);
+  const recipe = recipeForMeal(changed, crypto.randomUUID(), "");
+  const diary = diarySchema.parse(savePersonalRecipe(emptyDiary, recipe));
+  const saved = foodLibraryBatch(libraryBatch(diary)).changes;
+  assert.deepEqual(saved.map(item => item.kind), ["recipe"]);
+  const restored = draftFromRecipe(saved[0].value);
+  assert.equal(previewMeal(restored).totals.calories, 264);
+  assert.equal(mealEntry(recipe, "Dinner").nutrients.protein, 9);
+});
+
+test("missing amounts and unknown nutrients in a direct meal stay editable, not zero or extra lookups", () => {
+  const { nutritionDraft } = load("meal-planner");
+  const draft = nutritionDraft({ intent: "planned", items: [
+    { name: "Milk", amount: null, unit: "ml", preparation: "as-sold",
+      per100: { calories: 60, protein: 3, carbs: null, fat: null, fiber: null } },
+    { name: "Ghee", amount: 50, unit: "kcal" },
+  ] });
+  assert.deepEqual(questions(draft.rows[0]).map(q => q.field), ["amount"]);
+  draft.rows[0] = answerLine(draft.rows[0], "amount", "150");
+  const { totals, measured } = previewMeal(draft);
+  assert.equal(totals.calories, 140);
+  assert.equal(measured.calories, 90);
+  assert.equal(measured.carbs, undefined);
+  assert.equal(recipeForMeal(draft, "milk", "").ingredients.length, 1);
+});
+
 async function checkLunaReading(text, items, context) {
   const { mealPlannerRequest } = await import("../lib/meal-planner.js");
   const env = { FOOD_LOOKUP_MEAL_PLANNER: "1", FOOD_LOOKUP_PROVIDER: "openai", OPENAI_API_KEY: "fixture",

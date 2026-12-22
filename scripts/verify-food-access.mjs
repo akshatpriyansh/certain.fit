@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { mealPlannerEnabled, mealPlannerService, mealTurnReserve } from "../lib/meal-planner.js";
+import { mealPlannerEnabled, mealPlannerService, mealTurnReserve, nutritionRequest } from "../lib/meal-planner.js";
 
 export const defaultFoodLookupModel = "gpt-6-luna";
 
@@ -14,12 +14,12 @@ export function verifyPlannerSettings(env, enabled) {
   return service.model;
 }
 
-export async function verifyOpenAIAccess(key, model, send = fetch) {
+export async function verifyOpenAIAccess(key, model, send = fetch, planner = false) {
   if (!key || /\s/.test(key)) throw new Error("Missing or malformed OpenAI credential.");
   const response = await send("https://api.openai.com/v1/responses/input_tokens", {
     method: "POST",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ model, input: "Cooked rice" }),
+    body: JSON.stringify({ model, ...(planner ? nutritionRequest({ action: "read", text: "100 g cooked rice" }) : { input: "Cooked rice" }) }),
     redirect: "error",
     signal: AbortSignal.timeout(15000),
   });
@@ -41,6 +41,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url) && process.env.CERTAIN_VE
     model = verifyPlannerSettings(process.env, planner === "on");
     console.log(`Meal planner settings verified (${planner}).`);
   }
-  await verifyOpenAIAccess(process.env.OPENAI_API_KEY, model);
+  await verifyOpenAIAccess(process.env.OPENAI_API_KEY, model, fetch, planner === "on");
   console.log("OpenAI Responses input token check passed. No generation or search requested.");
 }

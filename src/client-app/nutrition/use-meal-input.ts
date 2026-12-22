@@ -3,8 +3,7 @@ import { z } from "zod";
 import { foodResolutionBridge, mealInputBridge, pilotFoodBridge } from "../app-host";
 import type { MealDraft, MealLine } from "./meal-input";
 import { beforeModel, readScreen, type Screen } from "./meal-preflight";
-import { optionName, readOptions } from "./meal-options";
-import { allowanceOf, mealClauses, plannerNotice, plannerRequest, type MealAllowance } from "./meal-planner";
+import { allowanceOf, newTurn, nutritionContext, nutritionDraft, plannerNotice, plannerRequest, type MealAllowance } from "./meal-planner";
 
 const capabilities = z.object({ preflight: z.boolean().default(false), mealPlanner: z.boolean().default(false),
   dictate: z.boolean(), scanLabel: z.boolean().default(false) });
@@ -20,10 +19,9 @@ export function useMealInput(description: string, editing?: MealLine[]) {
   const [mealId, setMealId] = useState<string>();
   const [checkingCredits, setCheckingCredits] = useState(false);
   const planner = support.mealPlanner || foodResolutionBridge() === pilotFoodBridge;
-  const retry = useRef<{ key: string; requestId: string }>();
+  const retry = useRef<{ key: string; requestId: string; retryKey: string }>();
   const alive = useRef(true);
   const flow = useRef<string>();
-  const initialFoods = useRef<string[]>([]);
   const validating = useRef(false);
   const typedOnly = useRef(false);
   const prepared = useRef<{ key: string; id: string; result: Promise<Screen> }>();
@@ -115,7 +113,7 @@ export function useMealInput(description: string, editing?: MealLine[]) {
     if (prepared.current?.key === key) return prepared.current;
     cancelPrepared();
     const host = mealInputBridge();
-    if (!support.preflight || !host || active.current || beforeModel(text, !!labels.length)) return;
+    if (!support.preflight || !host || active.current || (!planner && beforeModel(text, !!labels.length))) return;
     const id = crypto.randomUUID();
     active.current = id;
     const result = (async () => {
@@ -140,7 +138,7 @@ export function useMealInput(description: string, editing?: MealLine[]) {
     })();
     prepared.current = { key, id, result };
     return prepared.current;
-  }, [cancelPrepared, support.preflight]);
+  }, [cancelPrepared, support.preflight, planner]);
 
   useEffect(() => {
     if (!support.preflight || !description) return;
@@ -151,9 +149,9 @@ export function useMealInput(description: string, editing?: MealLine[]) {
     return () => { window.clearTimeout(timer); cancelPrepared(); };
   }, [description, items, prepare, cancelPrepared, support.preflight]);
 
-  async function classify(text: string, labels: string[]): Promise<Screen | undefined> {
+  async function classify(text: string, labels: string[], direct: boolean): Promise<Screen | undefined> {
     setNotice("");
-    const early = beforeModel(text, !!labels.length);
+    const early = !direct && beforeModel(text, !!labels.length);
     if (early) return early;
     if (typedOnly.current && foodResolutionBridge()) return { intent: "typed" };
     const pending = prepare(text, labels);
@@ -164,7 +162,7 @@ export function useMealInput(description: string, editing?: MealLine[]) {
       if (pending === prepared.current) return result;
     } catch {
       if (pending !== prepared.current) return;
-      setNotice("Apple Intelligence couldn’t finish. This meal will use local matches only.");
+      setNotice("Apple Intelligence couldn’t finish. Retry or log without AI.");
       return { intent: "unavailable" };
     } finally {
       if (pending === prepared.current) {
@@ -173,22 +171,34 @@ export function useMealInput(description: string, editing?: MealLine[]) {
     }
   }
 
-  async function screen(text: string, labels: string[], allowLuna = !!flow.current): Promise<Screen | undefined> {
+  async function screen(text: string, draft?: MealDraft, allowLuna = !!flow.current && !!draft?.lunaIntent, replace = false):
+    Promise<Screen | { intent: "nutrition"; draft: MealDraft } | undefined> {
     if (validating.current) return;
     validating.current = true;
     try {
-      const result = await classify(text, labels);
+      const labels = draft?.rows.map(row => row.label) ?? [];
+      const result = await classify(text, labels, allowLuna);
       if (!alive.current) return;
-      if (!result || !credits || (result.intent !== "food" && result.intent !== "typed")) return result;
-      if (!allowLuna) return { intent: "unavailable" };
-      const key = JSON.stringify([flow.current, text, labels]);
+      if (!result) return;
+      if (!allowLuna) return credits && (result.intent === "food" || result.intent === "typed") ? { intent: "unavailable" } : result;
+      if (result.intent !== "food" && result.intent !== "typed") {
+        setNotice(result.intent === "unavailable" ? "Apple Intelligence couldn’t finish. Retry or log without AI." :
+          result.intent === "sensitive" ? "Leave out personal or medical details. Enter just the foods and portions." :
+            result.intent === "unclear" ? "Which food or drink? Include its name and portion." :
+              "Use this field only to log food or change your meal.");
+        return;
+      }
+      if (!credits) { setNotice("AI credits couldn’t be checked. Retry or log without AI."); return; }
+      const context = flow.current && draft ? nutritionContext(draft) : undefined;
+      if (flow.current && !context) { setNotice("Reopen this meal before making a change."); return; }
+      const key = JSON.stringify([flow.current, text, context, replace]);
       if (!flow.current && !credits.remaining && retry.current?.key !== key) { setNotice(plannerNotice("limit")); return; }
       setState("interpreting");
-      const requestId = retry.current?.key === key ? retry.current.requestId : crypto.randomUUID();
-      retry.current = { key, requestId };
-      const response = await plannerRequest(flow.current ?
-        { action: "reply", mealId: flow.current, requestId, text, context: labels.length ? labels : initialFoods.current } :
-        { action: "read", mealId: requestId, requestId, text });
+      const { requestId, retryKey } = retry.current?.key === key ? retry.current : newTurn();
+      retry.current = { key, requestId, retryKey };
+      const response = await plannerRequest(flow.current && context ?
+        { action: "reply", mealId: flow.current, requestId, retryKey, text, context, replace } :
+        { action: "read", mealId: requestId, requestId, retryKey, text });
       if (!alive.current) return;
       const next = allowanceOf(response);
       if (next && response.status !== "pending") setCredits(next);
@@ -198,44 +208,19 @@ export function useMealInput(description: string, editing?: MealLine[]) {
         setNotice(plannerNotice(response.status) + (declined ? " No meal credit used." : ""));
         return;
       }
-      const clauses = mealClauses(text, response);
+      if (!response.nutrition) throw new Error("Missing meal nutrition.");
+      const nextDraft = nutritionDraft(response.nutrition);
       if (!flow.current) {
         flow.current = requestId;
-        initialFoods.current = clauses.map(part => part.food).filter(Boolean);
         setMealId(requestId);
       }
-      return { intent: "food", clauses };
+      return { intent: "nutrition", draft: nextDraft };
     } catch {
       if (alive.current) setNotice("The meal response couldn’t be confirmed. Retry the same text or log manually.");
     } finally {
       validating.current = false;
       if (alive.current) setState("idle");
     }
-  }
-
-  async function postvalidate(draft: MealDraft): Promise<MealDraft | undefined> {
-    const session = flow.current;
-    if (!session || draft.typedOnly || draft.localOnly) return draft;
-    let rows = draft.rows;
-    const names = new Set(rows.map(optionName).filter(Boolean));
-    for (const name of [...names].slice(0, 2)) {
-      setState("interpreting");
-      try {
-        const result = await plannerRequest({ action: "options", mealId: session, requestId: crypto.randomUUID(), name });
-        if (!alive.current || flow.current !== session) return;
-        if (result.status !== "ok" || !result.choices) { setNotice(plannerNotice(result.status)); break; }
-        const targets = rows.filter(row => optionName(row) === name);
-        const detail = readOptions(name, JSON.stringify(result.choices));
-        if (detail) rows = rows.map(row => targets.includes(row) ? { ...row, detail } : row);
-      } catch {
-        if (!alive.current) return;
-        setNotice("Luna couldn’t confirm the options. Check the food type before continuing.");
-        break;
-      } finally {
-        if (alive.current) setState("idle");
-      }
-    }
-    return rows === draft.rows ? draft : { ...draft, rows };
   }
 
   async function dictate(field: HTMLTextAreaElement) {
@@ -272,6 +257,7 @@ export function useMealInput(description: string, editing?: MealLine[]) {
       if (active.current === id) { active.current = undefined; setState("idle"); }
     }
   }
-  return { state, busy: state !== "idle", notice, setNotice, support, screen, postvalidate, dictate, cancelPrepared,
-    credits, mealId, checkingCredits, retryFirst: !mealId && retry.current?.key === JSON.stringify([undefined, description, []]) };
+  return { state, busy: state !== "idle", notice, setNotice, support, screen, dictate, cancelPrepared,
+    credits, mealId, checkingCredits,
+    retryFirst: !mealId && retry.current?.key === JSON.stringify([undefined, description, undefined, false]) };
 }

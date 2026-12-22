@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, statSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -95,6 +95,64 @@ const lunaResult = value => Response.json({ status: "completed", output: [
 const lunaEggs = { intent: "food", items: [
   { phrase: "2 eggs", food: "eggs", portion: "2", each: "", basis: "", energy: "", role: "eaten" },
 ] };
+
+test("direct nutrition accepts corrected spellings, replays privately and sends just the current draft for edits", async t => {
+  const local = new PGlite();
+  t.after(() => local.close());
+  const input = { ...newMeal("bores fusilli durum wheat pasta 100g raw"), consent: "luna-meal-v2",
+    retryKey: randomBytes(32).toString("hex") };
+  const pasta = { name: "Borges Fusilli Durum Wheat Pasta", amount: 100, unit: "g", preparation: "raw",
+    per100: { calories: 352, protein: 12, carbs: 71, fat: 1.5, fiber: 3 } };
+  const original = { intent: "eaten", items: [pasta] };
+  const revised = { intent: "eaten", items: [{ ...pasta, amount: 75 }] };
+  const requests = [];
+  const resolve = await pilotResolver(local, plannerEnv, async (url, init) => {
+    assert.equal(url, "https://api.openai.com/v1/responses");
+    const request = JSON.parse(init.body);
+    assert.equal(request.store, false);
+    assert.equal(request.model, "gpt-6-luna");
+    assert.equal(request.text.format.name, "meal_nutrition");
+    assert.equal(request.text.format.strict, true);
+    assert.equal(request.tools, undefined);
+    assert.ok(!init.body.includes(input.retryKey));
+    requests.push(JSON.parse(request.input));
+    return lunaResult(requests.length === 1 ? original : revised);
+  });
+  const first = await resolve("meal", input);
+  assert.equal(first.remaining, 4);
+  assert.deepEqual(first.nutrition, original);
+  assert.deepEqual(await resolve("meal", input), first);
+  const reply = { ...input, action: "reply", requestId: randomUUID(), retryKey: randomBytes(32).toString("hex"),
+    context: first.nutrition, replace: false, text: "Actually 75 g" };
+  const edit = await resolve("meal", reply);
+  assert.deepEqual(edit.nutrition, revised);
+  assert.equal(edit.remaining, 4);
+  assert.deepEqual(requests, [{ mode: "read", text: input.text },
+    { mode: "reply", text: reply.text, context: original, replace: false }]);
+  const ledger = (await local.query("select * from app_meal_turns")).rows;
+  assert.equal(ledger.length, 2);
+  assert.doesNotMatch(JSON.stringify(ledger), /bores|borges|fusilli|actually/i);
+  assert.ok(!JSON.stringify(ledger).includes(input.retryKey));
+  assert.equal((await local.query("select count(*)::int as n from app_food_requests")).rows[0].n, 0);
+  assert.equal((await resolve("meal", { ...reply, retryKey: input.retryKey })).status, "conflict");
+});
+
+test("a malformed direct response cannot debit a meal or fall back to another provider", async t => {
+  const local = new PGlite();
+  t.after(() => local.close());
+  let calls = 0;
+  const resolve = await pilotResolver(local, plannerEnv, async () => {
+    calls++;
+    return lunaResult({ intent: "eaten", items: [{ name: "Oats", unit: "g", amount: 50, preparation: "raw",
+      per100: { calories: -50, protein: null, carbs: null, fat: null, fiber: null } }] });
+  });
+  const input = { ...newMeal("50g oats"), consent: "luna-meal-v2", retryKey: randomBytes(32).toString("hex") };
+  await assert.rejects(resolve("meal", { ...input, consent: undefined }), { status: 400 });
+  const result = await resolve("meal", input);
+  assert.equal(result.status, "unavailable");
+  assert.equal(result.remaining, 5);
+  assert.equal(calls, 1);
+});
 
 test("five independent meals per account, not five calls: concurrent starts, corrections, options, close and rollover", async t => {
   const local = new PGlite();
