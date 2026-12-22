@@ -1,13 +1,14 @@
 import { useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ChefHat, ChevronLeft, ChevronRight, Plus, Search } from "lucide-react";
 import { DialogTitle } from "@/components/ui/dialog";
+import { countUnits, packageLabel, type CountUnit } from "../../../lib/food-package.js";
 import { findIngredients } from "./catalog";
-import { IngredientNutrition, NutritionLine } from "./IngredientNutrition";
+import { ApproximateTag, IngredientNutrition, NutritionLine } from "./IngredientNutrition";
 import { normalizeLabel, type LabelReading } from "./nutrition-label";
 import { recipePlate } from "./meal-card";
 import {
-  catalogLabels, ingredientPortion, macros, mealSlots, nutrientInfo, number, portionNutrition, recipeNutrients, youtubeVideoId,
-  type Food, type Ingredient, type MealSlot, type Nutrient, type Nutrients, type Recipe,
+  catalogLabels, ingredientPortion, mealSlots, nutrientInfo, nutrientKeys as labelNutrients, number, portionNutrition, recipeNutrients, youtubeVideoId,
+  type Food, type Ingredient, type MealSlot, type Nutrients, type Recipe,
 } from "./model";
 
 export type Catalog = {
@@ -145,7 +146,7 @@ export function FoodSearch({ catalog, onPick, onManual, initialQuery = "", recip
               <button type="button" className="nt-choice" onClick={() => needsLabel ? onManual(food.name) : onPick(food)}>
                 <span>
                   <strong>{food.name}</strong>
-                  <small>Per 100 {food.unit}{info ? ` · ${info.preparation} · ${catalogLabels[info.method]}` :
+                  <small><ApproximateTag food={food} />Per 100 {food.unit}{info ? ` · ${info.preparation} · ${catalogLabels[info.method]}` :
                     food.source === "barcode" ? " · My scanned product" : food.source === "manual" ? " · My food" : ""}</small>
                 </span>
                 <span className="nt-choice-end">{needsLabel && "Enter label"} <Plus size={16} aria-hidden="true" /></span>
@@ -161,12 +162,16 @@ export function FoodSearch({ catalog, onPick, onManual, initialQuery = "", recip
   );
 }
 
-const labelNutrients: Nutrient[] = ["calories", ...macros, "fiber", "sugar", "saturatedFat", "sodium", "calcium", "iron", "magnesium", "potassium", "zinc", "vitaminC", "vitaminB12", "vitaminD", "folate", "vitaminA"];
-
 export function ManualFood({ onFood, initialName = "", reading }: {
   onFood: (food: Food) => void; initialName?: string; reading?: LabelReading;
 }) {
   const [unit, setUnit] = useState<Food["unit"] | "">(reading ? reading.unit ?? "" : "g");
+  const [units, setUnits] = useState<(CountUnit | "")[]>(() => reading?.servings?.length ? reading.servings.map(item => item.unit) : [""]);
+  const [error, setError] = useState("");
+  function chooseUnit(value: string) {
+    setUnit(value === "ml" ? "ml" : "g");
+    setUnits([""]);
+  }
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
@@ -183,8 +188,17 @@ export function ManualFood({ onFood, initialName = "", reading }: {
       if (typeof value === "string" && value.trim()) nutrients[key] = Number(value);
     }
     const basis = reading ? Number(data.get("basis")) : 100;
+    const counts = data.getAll("pack-count");
+    const weights = data.getAll("pack-amount");
+    const servings = units.filter(Boolean).map((key, i) => ({
+      unit: key, count: Number(counts[i]), amount: Number(weights[i]), evidence: "label",
+    }));
+    const parsed = packageLabel.safeParse({ version: 1, market: "IN", basis, servings,
+      net: data.get("pack-net") ? Number(data.get("pack-net")) : undefined,
+      servingSize: data.get("pack-size") ? Number(data.get("pack-size")) : undefined });
+    if (!parsed.success) { setError("Check the printed serving count, unit and weight."); return; }
     onFood({ id: crypto.randomUUID(), name, category: "Manual", unit, aliases: [],
-      portion: 100, portionLabel: `100 ${unit}`, source: "manual", nutrients: normalizeLabel(nutrients, basis) });
+      portion: 100, portionLabel: `100 ${unit}`, source: "manual", nutrients: normalizeLabel(nutrients, basis), pack: parsed.data });
   }
   return (
     <form className="nt-stack" onSubmit={submit}>
@@ -197,14 +211,14 @@ export function ManualFood({ onFood, initialName = "", reading }: {
               defaultValue={reading.basis} placeholder="Printed amount" />
           </label>
           <label className="nt-field">Label unit
-            <select value={unit} required onChange={event => setUnit(event.currentTarget.value === "ml" ? "ml" : "g")}>
+            <select value={unit} required onChange={event => chooseUnit(event.currentTarget.value)}>
               <option value="" disabled>Choose unit</option><option value="g">grams (g)</option><option value="ml">millilitres (ml)</option>
             </select>
           </label>
         </div>
       </> : <>
         <label className="nt-field">Label basis
-          <select value={unit} onChange={(event) => setUnit(event.currentTarget.value === "ml" ? "ml" : "g")}>
+          <select value={unit} onChange={event => chooseUnit(event.currentTarget.value)}>
             <option value="g">Per 100 g</option><option value="ml">Per 100 ml</option>
           </select>
         </label>
@@ -218,6 +232,38 @@ export function ManualFood({ onFood, initialName = "", reading }: {
           </label>
         ))}
       </div>
+      <details className="nt-disclosure" open={units.some(Boolean) || !!reading?.net || !!reading?.servingSize}>
+        <summary>Serving on the pack <ChevronRight size={16} aria-hidden="true" /></summary>
+        <p>Optional. For “2 slices (40 g)”, enter 2 and 40. Don’t assume a serving means one slice.</p>
+        {units.map((countUnit, i) => {
+          const printed = reading?.unit === unit ? reading.servings?.find(f => f.unit === countUnit) : undefined;
+          return <div key={`${unit}-${i}`}>
+            <label className="nt-field">Printed unit
+              <select value={countUnit} onChange={event => {
+                const value = countUnits.find(key => key === event.currentTarget.value) ?? "";
+                setUnits(units.map((key, index) => index === i ? value : key));
+              }}>
+                <option value="">No named unit</option>
+                {countUnits.map(key => <option value={key} key={key} disabled={key !== countUnit && units.includes(key)}>{key}</option>)}
+              </select>
+            </label>
+            {countUnit && <div className="nt-fields" key={countUnit}>
+              <label className="nt-field">Count<input name="pack-count" type="number" inputMode="decimal" step="any" min=".001" max="5000"
+                required defaultValue={printed?.count} /></label>
+              <label className="nt-field">Total ({unit})<input name="pack-amount" type="number" inputMode="decimal" step="any" min=".1" max="5000"
+                required defaultValue={printed?.amount} /></label>
+            </div>}
+          </div>;
+        })}
+        {units.every(Boolean) && units.length < countUnits.length &&
+          <button type="button" className="nt-text-button" onClick={() => setUnits([...units, ""])}>Add another unit</button>}
+        {reading?.unit === unit && <div className="nt-fields">
+          {!!reading?.net && <label className="nt-field">Net quantity ({unit})<input name="pack-net" type="number" inputMode="decimal"
+            step="any" min=".1" max="5000" defaultValue={reading.net} /></label>}
+          {!!reading?.servingSize && <label className="nt-field">Serving size ({unit})<input name="pack-size" type="number" inputMode="decimal"
+            step="any" min=".1" max="5000" defaultValue={reading.servingSize} /></label>}
+        </div>}
+      </details>
       <details className="nt-disclosure">
         <summary>More nutrients{reading && ` (${labelNutrients.slice(4).filter(key => reading.values[key] !== undefined).length} read)`} <ChevronRight size={16} aria-hidden="true" /></summary>
         <div className="nt-fields">
@@ -228,6 +274,7 @@ export function ManualFood({ onFood, initialName = "", reading }: {
           ))}
         </div>
       </details>
+      {error && <p role="alert" className="nt-error">{error}</p>}
       <button className="ca-button" type="submit">{reading ? "Confirm label" : "Continue to portion"}</button>
     </form>
   );
@@ -321,7 +368,7 @@ export function RecipeBuilder({ catalog, existing, onSave, onBack }: {
         <ul className="nt-choice-list" role="list">
           {ingredients.map((item, index) => (
             <li className="nt-choice nt-static-choice" key={`${item.food.id}-${index}`}>
-              <span><strong>{item.label ?? item.food.name}</strong><small>{ingredientPortion(item)}</small></span>
+              <span><strong>{item.label ?? item.food.name}</strong><small><ApproximateTag food={item.food} />{ingredientPortion(item)}</small></span>
               <button className="nt-text-button" type="button" aria-label={`Remove ${item.food.name} ingredient ${index + 1}`} onClick={() => setIngredients(ingredients.filter((_, n) => n !== index))}>Remove</button>
               <IngredientNutrition food={item.food} amount={item.amount} />
             </li>

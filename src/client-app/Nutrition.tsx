@@ -14,7 +14,7 @@ import {
   type CoachMealItem, type CoachMealLink, type CoachNutritionEnvelope, type CoachPlanMeal, type WeeklyShoppingItem,
 } from "./nutrition/coach-plan";
 import { RecipeIcon, RecipeVideo } from "./nutrition/FoodPicker";
-import { IngredientNutrition, NutritionLine } from "./nutrition/IngredientNutrition";
+import { ApproximateTag, IngredientNutrition, NutritionLine } from "./nutrition/IngredientNutrition";
 import MealLogger, { MealActions, type LoggerMode } from "./nutrition/MealLogger";
 import { mealEntry } from "./nutrition/meal-input";
 import { MealSheet } from "./nutrition/MealSheet";
@@ -365,11 +365,25 @@ function LoggedIngredients({ meal }: { meal: Recipe }) {
   return <ul className="nt-logged-ingredients" aria-label="Ingredients">
     {meal.ingredients.map((item, index) => (
       <li key={`${item.food.id}-${index}`}>
-        <strong>{item.label ?? item.food.name}</strong> · {ingredientPortion(item, meal.servings)}
+        <strong>{item.label ?? item.food.name}</strong> · {ingredientPortion(item, meal.servings)}{" "}
+        <ApproximateTag food={item.food} />
         <IngredientNutrition food={item.food} amount={item.amount / meal.servings} />
       </li>
     ))}
   </ul>;
+}
+
+function DiaryEntryLabel({ entry }: { entry: DiaryEntry }) {
+  const portion = <small>{entry.portion} · {number(entry.nutrients.calories, 0)} kcal</small>;
+  if (!entry.meal) return <><strong>{entry.name}</strong>{portion}</>;
+  const single = entry.meal.ingredients.length === 1 && entry.meal.ingredients[0].food;
+  return <span className="nt-recipe-label">
+    <RecipeIcon recipe={entry.meal} />
+    <span>
+      <strong>{entry.name}{single && <> <ApproximateTag food={single} /></>}</strong>
+      {portion}
+    </span>
+  </span>;
 }
 
 function canEditMeal(entry: DiaryEntry) {
@@ -1070,7 +1084,7 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
         />
       )}
 
-      {picker && <MealLogger catalog={catalog} recipes={diary.recipes} initialMode={picker.mode} initialSlot={picker.slot}
+      {picker && <MealLogger catalog={catalog} recipes={diary.recipes} days={diary.days} initialMode={picker.mode} initialSlot={picker.slot}
         date={day === today ? "Today" : formatDay(day)} existing={picker.entry?.meal}
         slots={picker.offplanTag || picker.entry?.plannedMeal ? [picker.slot] : activeSlots}
         close={() => setPicker(undefined)} save={saveMeal}
@@ -1173,9 +1187,7 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
                     <li key={entry.id}>
                       <div className="nt-log-row">
                         <button type="button" className="nt-entry-detail" onClick={() => openLoggedMeal(entry)}>
-                          {entry.meal ? <span className="nt-recipe-label"><RecipeIcon recipe={entry.meal} />
-                            <span><strong>{entry.name}</strong><small>{entry.portion} · {number(entry.nutrients.calories, 0)} kcal</small></span></span> :
-                            <><strong>{entry.name}</strong><small>{entry.portion} · {number(entry.nutrients.calories, 0)} kcal</small></>}
+                          <DiaryEntryLabel entry={entry} />
                         </button>
                         {canEditMeal(entry) && <button className="nt-text-button" type="button" aria-label={`Edit ${entry.name}`}
                           onClick={() => editLoggedMeal(entry)}>Edit</button>}

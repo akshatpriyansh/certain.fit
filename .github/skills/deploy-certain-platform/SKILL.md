@@ -116,6 +116,26 @@ and isolated restore, install only section 14, seed and project the approved
 catalogue, and deploy the authenticated API before shipping the new
 `certainFoodResolution` bridge. Test database-only resolution first with
 `FOOD_LOOKUP_PROVIDER=off`. Enabling paid work is a separate release step.
+Install [section 15 for packages](../../../docs/meal-resolution.md#counted-packages-and-complete-labels)
+and [section 16 for generic estimates](../../../docs/meal-resolution.md#shared-generic-estimates)
+independently after section 14. Verify backups include each installed cache
+and all job columns. Do not replay queued work on restore. For new product
+labels follow the [required web search checks](../../../docs/meal-resolution.md#required-web-search-for-a-new-label);
+no new label search without approved hosts and a sufficient reservation.
+Retailer lookup requires the section 15 `photo_reserved` column and revised
+worker RPC, two available member call slots, `FOOD_LOOKUP_RETAILER_DOMAINS`
+and at least `60000` micro-USD reserved per label. Check a wrong but plausible
+photo read is rejected before allowing any cross-member reuse.
+
+**Five-credit Luna planner:** Follow [section 17](../../../docs/meal-resolution.md#five-ai-meal-credits).
+A populated catalogue does not imply the package and generic caches exist.
+Check each table, job column, trigger and RPC separately. Back up and restore
+before each missing transaction. The backup must cover `app_meal_sessions`
+and `app_meal_turns` as a pair after section 17. Deploy the compatible API
+and disclosure before enabling `FOOD_LOOKUP_MEAL_PLANNER=1`. Check the
+write-only provider settings during the production build, never by copying
+secrets into a local file. Release the native capability last.
+
 For an optimized archive, verify the app and widget signatures and check
 Vision linkage with `xcrun otool -L` and `xcrun nm -u` on the app executable.
 Require `VNRecognizeTextRequest` and `VNImageRequestHandler`. Match UUIDs

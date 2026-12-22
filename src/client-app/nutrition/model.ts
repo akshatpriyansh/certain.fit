@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { mealServing, packageLabel, portionCount, validCountedIngredient } from "../../../lib/food-package.js";
 
 export const nutrientInfo = {
   calories: { label: "Calories", unit: "kcal" },
@@ -7,7 +8,10 @@ export const nutrientInfo = {
   fat: { label: "Fat", unit: "g" },
   fiber: { label: "Fibre", unit: "g" },
   sugar: { label: "Total sugar", unit: "g" },
+  addedSugar: { label: "Added sugar", unit: "g" },
   saturatedFat: { label: "Saturated fat", unit: "g" },
+  transFat: { label: "Trans fat", unit: "g" },
+  cholesterol: { label: "Cholesterol", unit: "mg" },
   sodium: { label: "Sodium", unit: "mg" },
   calcium: { label: "Calcium", unit: "mg" },
   iron: { label: "Iron", unit: "mg" },
@@ -24,7 +28,8 @@ export const nutrientInfo = {
 const value = z.number().finite().min(0).max(10_000_000);
 export const nutrientsSchema = z.object({
   calories: value, protein: value.optional(), carbs: value.optional(), fat: value.optional(),
-  fiber: value.optional(), sugar: value.optional(), saturatedFat: value.optional(), sodium: value.optional(),
+  fiber: value.optional(), sugar: value.optional(), addedSugar: value.optional(), saturatedFat: value.optional(),
+  transFat: value.optional(), cholesterol: value.optional(), sodium: value.optional(),
   calcium: value.optional(), iron: value.optional(), magnesium: value.optional(), potassium: value.optional(),
   zinc: value.optional(), vitaminC: value.optional(), vitaminB12: value.optional(), vitaminD: value.optional(),
   folate: value.optional(), vitaminA: value.optional(),
@@ -51,7 +56,7 @@ const method = z.enum(["reference", "recipe_estimate", "secondary_estimate", "ai
 const carbBasis = z.enum(["total", "available", "available_monosaccharide", "unspecified"]);
 const catalogInfo = z.object({
   preparation: z.string().min(1).max(30), method, carbBasis,
-  reference: z.string().regex(/^(usda|cofid|ausnut|mext|katori|barbell|ai-upper|label|maker):[\w-]+$/).max(70),
+  reference: z.string().regex(/^(usda|cofid|ausnut|mext|niftem|katori|barbell|ai-upper|label|maker):[\w-]+$/).max(70),
   sourceUrl: z.string().max(512).url().startsWith("https://").optional(),
   brand: z.string().trim().min(1).max(80).optional(), product: z.string().trim().min(1).max(100).optional(),
   note: z.string().max(200).optional(), gtin: z.string().regex(/^\d{8,14}$/).optional(),
@@ -75,10 +80,22 @@ export const foodSchema = z.object({
   source: z.enum(["usda", "barcode", "manual", "catalog"]), sourceId: z.string().max(70).optional(),
   catalog: catalogInfo.extend({ revision }).optional(),
   discovery: discoverySchema.optional(),
+  pack: packageLabel.optional(),
   nutrients: nutrientsSchema,
 });
 export type Food = z.infer<typeof foodSchema>;
-export const catalogItemSchema = foodSchema.pick({ id: true, name: true, category: true, aliases: true }).extend({
+
+export const mealLabelCategory = "Meal label";
+
+// Saved catalogue ingredients can have source "manual". The nutrition evidence
+// survives saving, weighing and accepting an estimate.
+export function isApproximateNutrition(food: Food) {
+  if (food.discovery) return food.discovery.method === "estimate";
+  if (food.catalog) return food.catalog.method !== "label_only";
+  return food.source === "usda";
+}
+
+export const catalogItemSchema = foodSchema.pick({ id: true, name: true, category: true, aliases: true, pack: true }).extend({
   // Historical diary and saved recipe snapshots can still contain prepared dishes.
   catalog: catalogInfo.extend({
     kind: z.literal("ingredient"), preparation: z.enum(["raw", "dry", "as-sold"]),
@@ -100,8 +117,9 @@ export const preparedIngredientSchema = catalogItemSchema.extend({
 });
 const ingredientSchema = z.object({
   food: foodSchema, amount, label: name.optional(), packGrams: amount.optional(),
-  estimatedFromPack: z.literal(true).optional(),
-}).refine(item => !item.estimatedFromPack || (item.food.unit === "g" && item.packGrams >= item.amount));
+  estimatedFromPack: z.literal(true).optional(), counted: portionCount.optional(), serving: mealServing.optional(),
+}).refine(item => !item.estimatedFromPack || (item.food.unit === "g" && item.packGrams >= item.amount))
+  .refine(validCountedIngredient);
 export type Ingredient = z.infer<typeof ingredientSchema>;
 
 export const recipeSchema = z.object({
@@ -213,7 +231,14 @@ export function number(value: number, precision = 1) {
 
 export function ingredientPortion(item: Ingredient, servings = 1) {
   const weight = item.estimatedFromPack ? item.packGrams : item.amount;
-  return `${number(weight / servings, 3)} ${item.food.unit}${item.estimatedFromPack ? " · Bone-in estimate" : ""}`;
+  const portion = item.counted ?? item.serving;
+  const count = portion && portionLabel(portion.quantity / servings, portion.unit);
+  return `${count ? `${count} · ` : ""}${number(weight / servings, 3)} ${item.food.unit}${item.estimatedFromPack ? " · Bone-in estimate" : ""}`;
+}
+
+export function portionLabel(quantity: number, unit: string) {
+  const plural = quantity <= 1 || ["g", "tsp", "tbsp"].includes(unit) ? unit : unit === "glass" ? "glasses" : `${unit}s`;
+  return `${number(quantity, 3)} ${plural}`;
 }
 
 export function nutrientLabel(totals: Partial<NutrientTotals>, key: Nutrient, precision = 2) {

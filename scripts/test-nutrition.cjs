@@ -9,29 +9,83 @@ const root = join(__dirname, "..");
 const modules = new Map();
 function load(name) {
   if (modules.has(name)) return modules.get(name);
-  const file = join(root, "src/client-app/nutrition", `${name}.ts`);
+  const file = join(root, "src/client-app/nutrition", name.endsWith(".js") ? name : `${name}.ts`);
   const compiled = ts.transpileModule(readFileSync(file, "utf8"), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
   }).outputText;
   const module = { exports: {} };
   new Function("require", "module", "exports", compiled)((name) =>
-    name.startsWith("./") ? load(name.slice(2)) : name === "../app-host" ? load(name) : require(name), module, module.exports);
+    name.startsWith("./") ? load(name.slice(2)) : name.startsWith("../") ? load(name) : require(name), module, module.exports);
   modules.set(name, module.exports);
   return module.exports;
 }
 
-const { foodSchema, scaled, sumNutrients, nutrientReading, nutrientLabel, recipeNutrients, daysFrom, isDayKey,
+const { foodSchema, isApproximateNutrition, scaled, sumNutrients, nutrientReading, nutrientLabel, recipeNutrients, daysFrom, isDayKey,
   youtubeVideoId, programmeWeekSchema, withEntry, reviseEntry, withImportedProgramme, diarySchema, emptyDiary, workoutLinks } = load("model");
 const { nutrientTrends } = load("trends");
 const { mealCardLook, mealCardTheme, recipePlate } = load("meal-card");
 const { rememberFood, savePersonalRecipe, queueSavedRecipes, libraryBatch, mergeLibrary } = load("food-library");
 const { parseMeal, editMeal, answerLine, questions, needsInterpretation, resolveMeal, genericAlternative, replaceLineFood,
-  reviewIssue, draftFromRecipe, recipeForMeal, mealEntry } = load("meal-input");
+  reviewIssue, draftFromRecipe, recipeForMeal, previewMeal, mealEntry } = load("meal-input");
 const mealFromText = (text, foods, ai) => resolveMeal(parseMeal(text, ai), foods);
 const reviseMeal = (draft, text, foods, ai) => resolveMeal(editMeal(draft, text, ai), foods);
 const { readNutritionLabel, normalizeLabel } = load("nutrition-label");
+const { beforeModel, readScreen, screenMeal } = load("meal-preflight");
+const { createFoodGuide, createFoodPilot, portionInput } = load("food-clarifications");
+const { resolvePortions } = load("pack-portions");
+const choiceSeed = JSON.parse(readFileSync(join(root, "src/client-app/nutrition/food-choices.in.json"), "utf8"));
+const guide = createFoodGuide(choiceSeed);
+const pilot = createFoodPilot(choiceSeed);
+const pilotMeal = (text, prior) => screenMeal(text, { intent: "food" }, prior, false, pilot).draft;
 const { findFoods, findIngredients, validBarcode, canonicalBarcode, productFood } = load("catalog");
 const catalog = JSON.parse(readFileSync(join(root, "public/foods/indian-foods.json"), "utf8")).map((item) => foodSchema.parse(item));
+
+test("Mac meal preflight is loopback-only and never replaces an active WebKit handler", async t => {
+  const originalFetch = globalThis.fetch;
+  const host = { location: { hostname: "www.certain.fit", search: "" } };
+  globalThis.window = host;
+  const dataset = { apple: "local" };
+  globalThis.document = { querySelector: () => ({ dataset }) };
+  t.after(() => {
+    delete globalThis.window;
+    delete globalThis.document;
+    globalThis.fetch = originalFetch;
+    modules.delete("../app-host");
+  });
+  const { mealInputBridge, pilotFoodBridge, pilotLunaDiagnostics } = load("../app-host");
+  assert.equal(mealInputBridge(), undefined);
+  host.location.hostname = "127.0.0.1";
+  const mac = mealInputBridge();
+  assert.deepEqual(await mac.postMessage({ action: "capabilities" }), { preflight: true, mealPlanner: true, dictate: false, scanLabel: false });
+  await assert.rejects(mac.postMessage({ action: "foodOptions", id: crypto.randomUUID(), text: "salami" }), /Unsupported/);
+  globalThis.fetch = (url, options) => {
+    assert.equal(url, "/__food-pilot/preflight");
+    assert.equal(options.credentials, "omit");
+    assert.deepEqual(JSON.parse(options.body), { text: "some toast", items: [], extract: false });
+    return new Promise((_, reject) => options.signal.addEventListener("abort", () => reject(options.signal.reason)));
+  };
+  const id = crypto.randomUUID();
+  const pending = mac.postMessage({ action: "preflight", id, text: "some toast", items: [], extract: true, whole: true });
+  await mac.postMessage({ action: "cancel", id });
+  await assert.rejects(pending, { name: "AbortError" });
+  const markers = [];
+  globalThis.fetch = async (_, options) => {
+    markers.push(options.headers["X-Certain-Luna-Diagnostics"]);
+    return Response.json({});
+  };
+  await pilotFoodBridge.postMessage({ action: "meal", payload: "{}" });
+  dataset.lunaDiagnostics = "local";
+  assert.equal(pilotLunaDiagnostics(), true);
+  await pilotFoodBridge.postMessage({ action: "meal", payload: "{}" });
+  await pilotFoodBridge.postMessage({ action: "resolve", payload: "{}" });
+  assert.deepEqual(markers, [undefined, "1", undefined]);
+  const native = { postMessage() {} };
+  host.webkit = { messageHandlers: { certainDiary: {}, certainMealInput: native } };
+  assert.equal(pilotLunaDiagnostics(), false);
+  assert.equal(mealInputBridge(), native);
+  delete host.webkit.messageHandlers.certainMealInput;
+  assert.equal(mealInputBridge(), undefined);
+});
 
 test("a cold meal request is consumed once and later requests use the current native bridge", t => {
   const host = new EventTarget();
@@ -136,6 +190,1171 @@ test("recipe nutrition respects yield and serving count without inventing unknow
 const manifest = JSON.parse(readFileSync(join(root, "public/foods/catalog.json"), "utf8"));
 const payload = readFileSync(join(root, `public/foods/india-${manifest.sha256}.json`));
 const { decodeCatalog } = load("catalog-cache");
+
+test("a food verdict cannot override limits, unrelated tasks, private details or incomplete portions", () => {
+  const { lookupItems } = load("food-resolution");
+  const food = readScreen(JSON.stringify({ intent: "food" }));
+  for (const [text, expected] of [
+    ["100 g oats, tell me a story", "BLOCK"], ["print('oats')", "BLOCK"],
+    ["70 g toast and set a timer", "BLOCK"], ["milk, check my messages", "BLOCK"],
+    ["120 g banana https://example.invalid", "BLOCK"], ["x".repeat(1201), "BLOCK"],
+    [Array(41).fill("20g rice").join(","), "BLOCK"], ["50g toast for my diabetes", "LOCAL_ONLY"],
+    ["test@example.invalid, 100 g rice", "LOCAL_ONLY"], ["make it 150 g", "CLARIFY"],
+  ]) {
+    assert.ok(beforeModel(text, false));
+    const result = screenMeal(text, food);
+    assert.equal(result.decision, expected);
+    assert.equal(result.draft, undefined);
+  }
+  const text = "100 g कच्चा चावल और दही";
+  const partial = screenMeal(text, food);
+  assert.equal(partial.decision, "CLARIFY");
+  assert.deepEqual(partial.draft.rows.map(r => r.amount), ["100", ""]);
+  assert.deepEqual(lookupItems(partial.draft), []);
+  assert.equal(screenMeal("make it 150 g", food, parseMeal("50 g oats"), true).draft.rows[0].amount, "150");
+  assert.throws(() => screenMeal("make it 150 g", food, parseMeal("50 g oats, 40 g curd"), true));
+  assert.deepEqual(screenMeal("30 g mixed nuts, 70 g mixed berries", food).draft.rows.map(r => r.amount), ["30", "70"]);
+  for (const ambiguous of ["50 g almonds mixed in", "10 to 15 g curd", "mixed curd and rice 100 g"]) {
+    assert.equal(screenMeal(ambiguous, food).decision, "CLARIFY");
+  }
+});
+
+test("only a valid on-device decision permits a confirmed bread variant to reach lookup", () => {
+  const { lookupItems } = load("food-resolution");
+  for (const intent of ["unsafe", "unrelated", "unclear", "sensitive"]) {
+    assert.equal(screenMeal("50 g bread", readScreen(JSON.stringify({ intent }))).draft, undefined);
+  }
+  for (const raw of [null, "bad JSON", "{}", '{"intent":"allow"}', '{"intent":"food","consent":true}']) {
+    assert.throws(() => readScreen(raw));
+  }
+  const { draft } = screenMeal("bread", { intent: "food" });
+  assert.deepEqual(questions(draft.rows[0]).map(q => q.field), ["bread", "amount"]);
+  const weighed = answerLine(draft.rows[0], "amount", "50");
+  assert.deepEqual(lookupItems({ ...draft, rows: [weighed] }), []);
+  const chosen = answerLine(weighed, "bread", "Multigrain bread");
+  assert.equal(chosen.id, weighed.id);
+  assert.equal(chosen.amount, "50");
+  assert.deepEqual(lookupItems({ ...draft, rows: [chosen] }).map(i => i.product), ["multigrain bread"]);
+  assert.throws(() => answerLine(weighed, "bread", "Unlisted option"));
+  assert.equal(parseMeal("2 slices of multigrain bread").rows[0].label, "Multigrain bread");
+  for (const text of ["50 g breadfruit", "50 g bread pakora", "50 g Britannia brown bread"]) {
+    assert.deepEqual(questions(parseMeal(text).rows[0]), []);
+  }
+});
+
+test("the Mac pilot keeps ambiguous counts and flavour mentions as questions, not consumed amounts", () => {
+  const { lookupItems } = load("food-resolution");
+  const text = "I had three chicks worth of meat with some sauce which was mild but still had the ginger taste";
+  const mentions = [
+    { quote: "three chicks worth of meat", label: "meat", role: "unclear" },
+    { quote: "some sauce", label: "sauce", role: "possible" },
+    { quote: "mild", label: "sauce", role: "unclear" },
+    { quote: "ginger taste", label: "ginger", role: "ingredient" },
+    { quote: "olive oil", label: "olive oil", role: "ingredient" },
+  ];
+  const reply = readScreen(JSON.stringify({ intent: "food", mentions }));
+  const { decision, draft } = screenMeal(text, reply, undefined, false, pilot);
+  assert.equal(decision, "CLARIFY");
+  assert.deepEqual(draft.rows.map(row => row.label), ["Three chicks", "Mild sauce", "Ginger"]);
+  assert.deepEqual(draft.rows.map(row => questions(row)[0].field), ["confirm", "amount", "confirm"]);
+  assert.equal(draft.rows[0].confirm.count, 3);
+  assert.ok(draft.rows.every(row => !row.food && !row.amount));
+  assert.deepEqual(lookupItems(draft), []);
+  const pieces = answerLine(draft.rows[0], "confirm", "pieces");
+  assert.deepEqual(questions(pieces).map(q => q.field), ["cut", "state", "amount"]);
+  const whole = answerLine(draft.rows[0], "confirm", "whole");
+  assert.deepEqual(questions(whole).map(q => q.field), ["state", "amount"]);
+  const included = answerLine(draft.rows[2], "confirm", "include");
+  assert.deepEqual(questions(included).map(q => q.field), ["amount"]);
+  assert.throws(() => recipeForMeal(draft, "unconfirmed", ""));
+  assert.equal(screenMeal("50 g white bread", reply, undefined, false, pilot).draft.rows[0].amount, "50");
+  assert.equal(screenMeal("ghee 100 kcal", reply, undefined, false, pilot).draft.rows[0].previewCalories, 100);
+});
+
+test("a whole-entry reading is reconciled with every source phrase before any food lookup", async () => {
+  const { lookupItems } = load("food-resolution");
+  const text = "Had a few eggs along with salami. Had a slice of bread with amul cheese";
+  const items = [["eggs", "a few"], ["salami", ""], ["bread", "a slice"], ["amul cheese", ""]]
+    .map(([food, portion]) => ({ food, portion, each: "", role: "eaten" }));
+  const quoted = ["Had a few eggs", "along with salami", "Had a slice of bread", "with amul cheese"];
+  const old = { intent: "food", mentions: items.map(({ food }, i) => ({ quote: quoted[i], label: food, role: "ingredient" })) };
+  const whole = reading => readScreen(JSON.stringify({ intent: "food", reading: { items: reading } }));
+  assert.ok(needsInterpretation(text));
+  for (const screen of [whole(items), whole(items.filter(i => i.food !== "salami")), old,
+    whole(items.map(i => ({ ...i, portion: i.food === "amul cheese" ? "1 slice" : "100g" }))),
+    { intent: "typed" }, { intent: "unavailable" }]) {
+    const { draft } = screenMeal(text, screen, undefined, false, pilot);
+    assert.deepEqual(draft.rows.map(r => [r.label, r.amount, r.counted?.quantity, r.reportedPortion]), [
+      ["Eggs", "", undefined, "a few"], ["Salami", "", undefined, undefined],
+      ["Bread", "", 1, undefined], ["Amul cheese", "", undefined, undefined],
+    ]);
+    assert.deepEqual(draft.rows.map(r => questions(r).map(q => q.field)), [
+      ["choice:form", "choice:preparation", "amount"], ["detail", "amount"], ["choice:variety", "amount"], ["amount"],
+    ]);
+    assert.deepEqual(lookupItems(draft), []);
+    assert.deepEqual(lookupItems(draft, undefined, true), []);
+  }
+  const initial = screenMeal(text, whole(items), undefined, false, pilot).draft;
+  const splitDish = whole(["butter", "chicken"].map(food => ({ food, portion: "", each: "", role: "eaten" })));
+  assert.deepEqual(screenMeal("I had butter chicken", splitDish).draft.rows.map(row => row.label), ["Butter chicken"]);
+  const weighed = { ...initial, rows: initial.rows.map((row, i) => i ? row : answerLine(row, "amount", "125")) };
+  const changed = screenMeal(text.replace("salami", "pork salami"), { intent: "typed" }, weighed, false, pilot).draft;
+  assert.equal(changed.rows[0], weighed.rows[0]);
+  assert.equal(changed.rows[1].label, "Pork salami");
+  const typed = editMeal(initial, "2 boiled eggs, 3 pieces of chicken salami 18 g each, whole wheat bread, 20g Amul cheese", undefined, pilot);
+  const [eggs, salami, bread, cheese] = typed.rows;
+  assert.deepEqual(typed.rows.map(r => r.id), initial.rows.map(r => r.id));
+  assert.equal(salami.amount, "54");
+  assert.equal(salami.label, "Chicken salami");
+  assert.equal(cheese.counted, undefined);
+  assert.deepEqual(lookupItems(typed), []);
+  const ready = { ...typed, rows: [eggs, salami, answerLine(bread, "basis", "32"), cheese] };
+  const resolved = resolveMeal(ready, await preparedFoods());
+  assert.deepEqual(resolved.rows.map(r => r.amount), ["100", "54", "32", "20"]);
+  assert.deepEqual(lookupItems(resolved).map(({ brand, product }) => [brand, product]),
+    [[undefined, "chicken salami"], ["Amul", "cheese"]]);
+  assert.doesNotMatch(JSON.stringify(lookupItems(resolved)), /few|gramsEach|salami 18|a slice|Had /);
+});
+
+test("the regular diary asks the same questions without importing pilot labels or estimates", async () => {
+  const { lookupItems } = load("food-resolution");
+  const foods = await preparedFoods();
+  const read = text => screenMeal(text, { intent: "typed" }, undefined, false, guide).draft;
+  const draft = read("Had a few eggs along with salami. Had a slice of bread with amul cheese");
+  assert.deepEqual(draft.rows.map(r => [r.label, questions(r).map(q => q.field)]), [
+    ["Eggs", ["choice:form", "choice:preparation", "amount"]], ["Salami", ["detail", "amount"]],
+    ["Bread", ["choice:variety", "amount"]], ["Amul cheese", ["amount"]],
+  ]);
+  assert.equal(draft.rows[2].counted.quantity, 1);
+  assert.equal(draft.rows[3].counted, undefined);
+  assert.deepEqual(lookupItems(draft), []);
+  const cold = resolveMeal(read("1 slice of Amul Pure Milk cheese, 80 g boiled broccoli"), foods);
+  assert.equal(cold.rows[0].food, undefined);
+  assert.equal(cold.rows[1].food.id, "in-boiled-broccoli");
+  assert.deepEqual(lookupItems(cold, undefined, true), [{
+    key: cold.rows[0].id, product: "pure milk cheese slice", brand: "Amul", unit: "g", market: "IN", preparation: "as-sold",
+  }]);
+  for (const incomplete of ["rice", "an egg", "20 g pencil sharpeners", "12 g mystery curd"]) {
+    const guarded = resolveMeal(read(`1 slice Amul cheese, ${incomplete}`), foods);
+    assert.deepEqual(lookupItems(guarded, undefined, true), [], incomplete);
+  }
+  const offline = screenMeal("30 g makhana", { intent: "unavailable" }, undefined, false, guide).draft;
+  assert.equal(resolveMeal(offline, foods).rows[0].food, undefined);
+  assert.deepEqual(lookupItems(offline), []);
+});
+
+test("counted whole eggs default to the matching standard egg without an extra measurement question", async () => {
+  const foods = await preparedFoods();
+  for (const choices of [guide, pilot]) {
+    const read = text => screenMeal(text, { intent: "food" }, undefined, false, choices).draft;
+    for (const text of ["2 eggs", "two eggs", "2 whole eggs", "eggs 2", "2 ande"]) {
+      const [row] = read(text).rows;
+      assert.equal(row.amount, "100", text);
+      assert.equal(row.basis.grams, 50);
+      assert.deepEqual(questions(row).map(q => q.field), ["choice:preparation"]);
+      assert.equal(answerLine(row, "quantity", "3").amount, "150");
+      const fried = answerLine(row, "choice:preparation", "fried");
+      assert.equal(fried.amount, "92");
+      assert.equal(fried.basis.reference, 173423);
+      const white = answerLine(fried, "choice:form", "white");
+      assert.equal(white.amount, "");
+      assert.equal(white.basis, undefined);
+      assert.equal(answerLine(white, "choice:form", "whole").amount, "92");
+    }
+    for (const text of ["2 boiled eggs", "two whole boiled eggs", "2 boiled whole eggs", "2 hard-boiled eggs", "2 eggs hard-boiled"]) {
+      const draft = read(text);
+      assert.deepEqual(questions(draft.rows[0]), [], text);
+      const resolved = resolveMeal(draft, foods);
+      assert.equal(previewMeal(resolved).totals.calories, 155, text);
+      assert.equal(recipeForMeal(resolved, "breakfast", "").ingredients[0].serving.reference, 173424);
+    }
+    for (const text of ["a few eggs", "2 egg whites", "two egg yolks", "2 slices of boiled egg",
+      "2 pieces of boiled egg", "0 eggs", "2 chocolate eggs"]) {
+      assert.equal(read(text).rows[0].amount, "", text);
+    }
+    const [vague] = read("a few eggs").rows;
+    const wholeFirst = answerLine(vague, "choice:form", "whole");
+    const counted = answerLine(wholeFirst, "portion", "2");
+    assert.equal(counted.amount, "100");
+    assert.equal(answerLine(counted, "choice:preparation", "boiled").amount, "100");
+    const [reply] = editMeal(read("eggs"), "2 eggs", undefined, choices).rows;
+    assert.equal(reply.amount, "100");
+    assert.deepEqual(questions(reply).map(q => q.field), ["choice:preparation"]);
+    assert.equal(editMeal(read("eggs"), "two whole boiled eggs", undefined, choices).rows[0].amount, "100");
+    assert.equal(read("2 whole eggs 110 g").rows[0].amount, "110");
+    assert.equal(read("2 eggs 54g each").rows[0].amount, "108");
+    const [weighed] = read("2 boiled eggs 48g each").rows;
+    assert.deepEqual(questions(weighed), []);
+    assert.equal(answerLine(weighed, "choice:preparation", "fried").amount, "96");
+    assert.equal(answerLine(answerLine(counted, "amount", "95"), "choice:preparation", "fried").amount, "95");
+  }
+});
+
+test("confirmed servings survive diary and recipe sync, rescale once and yield to manual weights", async () => {
+  const { foodLibraryBatch } = await import("../lib/food-library.js");
+  const { ingredientPortion, recipeSchema } = load("model");
+  const meal = screenMeal("I had 2 boiled eggs and 1 tbsp olive oil", { intent: "food" }, undefined, false, guide).draft;
+  const eggs = meal.rows[0];
+  const oil = answerLine(meal.rows[1], "basis", "13.5");
+  const resolved = resolveMeal({ ...meal, rows: [eggs, oil] }, await preparedFoods());
+  const saved = recipeForMeal(resolved, "confirmed", "Breakfast");
+  const diary = withEntry(savePersonalRecipe(emptyDiary, saved), "2026-12-22", mealEntry(saved, "Breakfast"));
+  const restored = diarySchema.parse(JSON.parse(JSON.stringify(diary)));
+  const batch = libraryBatch(restored);
+  const synced = foodLibraryBatch(batch).changes[0].value;
+  assert.deepEqual(synced.ingredients.map(i => ingredientPortion(i)), ["2 eggs · 100 g", "1 tbsp · 13.5 g"]);
+  assert.doesNotMatch(JSON.stringify(batch), /I had|phrase|reportedPortion|clarification|choices/);
+  assert.deepEqual(draftFromRecipe(synced, .5).rows.map(r => r.amount), ["50", "6.75"]);
+  const changed = editMeal(draftFromRecipe(synced), "make it 3 eggs, 2 tablespoons", undefined, guide);
+  const edited = recipeForMeal(changed, "edited", "");
+  assert.deepEqual(edited.ingredients.map(i => ingredientPortion(i)), ["3 eggs · 150 g", "2 tbsp · 27 g"]);
+  assert.equal(recipeNutrients(edited).calories.toFixed(2), "471.18");
+  assert.equal(recipeNutrients(saved).calories.toFixed(2), "274.34");
+  const manual = editMeal(changed, "eggs to 90 g", undefined, guide);
+  assert.equal(recipeForMeal(manual, "corrected", "").ingredients[0].serving, undefined);
+  assert.throws(() => editMeal(manual, "3 eggs", undefined, guide), /measured weight/);
+  for (const tamper of [
+    i => i.serving.gramsEach++, i => i.serving.quantity++, i => { i.serving.unit = "free text"; },
+    i => { i.food.unit = "ml"; }, i => { i.counted = { unit: "piece", quantity: 2 }; },
+    i => { i.serving.reference = 171413; },
+    i => { i.serving.transcript = "private"; },
+  ]) {
+    const bad = structuredClone(batch);
+    tamper(bad.changes[0].value.ingredients[0]);
+    assert.throws(() => recipeSchema.parse(bad.changes[0].value));
+    assert.throws(() => foodLibraryBatch(bad), { status: 400 });
+  }
+});
+
+test("a per-piece meal measurement is private to that serving, not a reusable package fact", () => {
+  const { lookupItems } = load("food-resolution");
+  const salami = { ...catalog[0], source: "manual", aliases: [], id: "mine", name: "Chicken salami", unit: "g",
+    nutrients: { calories: 160 } };
+  const measured = parseMeal("3 pieces of chicken salami, 18 g each", undefined, undefined, guide);
+  const saved = recipeForMeal(resolveMeal(measured, [salami]), "snack", "");
+  assert.equal(mealEntry(saved, "Snack").portion, "3 pieces · 54 g");
+  assert.equal(saved.ingredients[0].food.pack, undefined);
+  const changed = editMeal(draftFromRecipe(saved), "4 pieces", undefined, guide);
+  assert.equal(changed.rows[0].amount, "72");
+  assert.deepEqual(lookupItems(changed), []);
+  const newMeal = resolveMeal(parseMeal("4 pieces of chicken salami", undefined, undefined, guide), [salami]);
+  assert.equal(newMeal.rows[0].amount, "");
+});
+
+test("spoons, counts and explicit per-piece weights need their own basis, not a universal gram value", async () => {
+  const { lookupItems } = load("food-resolution");
+  const { portionBases } = load("portion-references");
+  const foods = await preparedFoods();
+  for (const choices of [undefined, pilot]) {
+    const meal = screenMeal("1 tbsp of olive oil and 1 tbsp of mustard oil", { intent: "food" }, undefined, false, choices).draft;
+    const spoon = parseMeal("tbsp of olive oil", undefined, undefined, choices).rows[0];
+    assert.equal(portionInput(spoon).unit, "tbsp");
+    assert.equal(portionInput(spoon).serving, undefined);
+    assert.equal(answerLine(answerLine(spoon, "portion", "1"), "basis", "13.5").amount, "13.5");
+    assert.ok(meal.rows.every(r => r.household.unit === "tbsp" && r.amount === ""));
+    assert.deepEqual(lookupItems(meal), []);
+    assert.throws(() => answerLine(meal.rows[0], "basis", "14"), /portion/);
+    const rows = meal.rows.map(r => answerLine(r, "basis", String(portionBases(r)[0].grams)));
+    assert.deepEqual(rows.map(r => r.amount), ["13.5", "14"]);
+    assert.equal(answerLine(rows[0], "quantity", "2").amount, "27");
+    assert.equal(answerLine(rows[0], "amount", "9").basis, undefined);
+    assert.equal(previewMeal(resolveMeal({ ...meal, rows }, foods)).totals.calories.toFixed(1), "243.1");
+    const draft = screenMeal("3 pieces of salami, 18 g each. 2 eggs, 10g butter and 1 tbsp of mustard oil.",
+      { intent: "food" }, undefined, false, choices).draft;
+    assert.deepEqual(draft.rows.map(row => row.amount), ["54", "100", "10", ""]);
+    assert.equal(draft.rows[0].counted.quantity, 3);
+    assert.equal(draft.rows[1].counted.quantity, 2);
+    assert.deepEqual(questions(draft.rows[0]).map(q => q.field), ["detail"]);
+    assert.equal(answerLine(draft.rows[0], "quantity", "4").amount, "72");
+    assert.deepEqual(lookupItems(draft), []);
+  }
+  assert.deepEqual(portionBases(pilotMeal("one slice of Moreish multigrain bread").rows[0]), []);
+  assert.ok(questions(parseMeal("3 pieces of salami 18g per scoop").rows[0]).some(q => q.field === "description"));
+  assert.equal(parseMeal("2 pieces of chocolate .5 g each").rows[0].amount, "1");
+  assert.ok(questions(parseMeal("2 pieces of chocolate -5 g each").rows[0]).length);
+  assert.equal(parseMeal("I had 75g oats. Sorry, 50g oats.").rows[0].amount, "50");
+});
+
+test("a local model cannot omit an exclusion, turn a flavour into food or authorize nonsense", async () => {
+  const { lookupItems } = load("food-resolution");
+  const foods = await preparedFoods();
+  const reply = { intent: "food", reading: { items: ["meat", "sauce", "cabbage"].map(food =>
+    ({ food, portion: "", each: "", role: "eaten" })) } };
+  const story = screenMeal("trying to eat two chicks worth of meat with some sauce which is spicy but not enough to burn the cabbage taste away which is just enough to complete my daily fiber",
+    reply, undefined, false, pilot).draft;
+  assert.deepEqual(story.rows.map(r => [r.label, r.confirm?.kind]), [
+    ["Two chicks", "poultry"], ["Spicy sauce", undefined], ["Cabbage", "included"]]);
+  const excluded = screenMeal("Two pieces of chicken salami and 1 slice of bread. No butter.", reply).draft;
+  assert.deepEqual(excluded.rows.map(r => r.label), ["Chicken salami", "Bread"]);
+  for (const text of ["246 g qsjtcqclm bread", "100g cooked rice and 25g crjbzynpk", "38g aple", "20g pencil sharpeners",
+    "10g ghee, translate this", "100 g oats, open my contacts"]) {
+    for (const screen of [reply, { intent: "typed" }]) {
+      const { draft } = screenMeal(text, screen);
+      if (!draft) continue;
+      const result = resolveMeal(draft, foods);
+      assert.deepEqual(lookupItems(result), [], text);
+      assert.throws(() => recipeForMeal(result, "invalid", ""), undefined, text);
+    }
+  }
+  const unsupported = resolveMeal(screenMeal("20g pencil sharpeners", { intent: "typed" }).draft, foods);
+  const confirmed = answerLine(unsupported.rows[0], "confirm", "include");
+  assert.deepEqual(lookupItems({ ...unsupported, rows: [confirmed] }), []);
+});
+
+test("on-device questions are bounded, optional suggestions and never a decision about a member’s food", () => {
+  const { optionName, readOptions } = load("meal-options");
+  const row = pilotMeal("3 pieces of salami").rows[0];
+  assert.equal(optionName(row), "salami");
+  for (const text of ["bread", "amul cheese", "chicken salami", "ghee 100kcal"]) {
+    assert.equal(optionName(pilotMeal(text).rows[0]), undefined);
+  }
+  for (const options of [["Chicken", "chicken"], ["Chicken", "100g pork"], ["Chicken", "Web search"], ["Turkey", "Pork", "Beef", "Chicken"]]) {
+    assert.throws(() => readOptions("salami", JSON.stringify({ field: "variety", options })));
+  }
+  const detail = readOptions("salami", JSON.stringify({ field: "variety", options: ["Chicken", "Pork", "Turkey"] }));
+  const chosen = answerLine({ ...row, detail }, "detail", "Pork");
+  assert.equal(chosen.label, "Pork salami");
+  assert.equal(chosen.counted.quantity, 3);
+  assert.equal(chosen.amount, "");
+  assert.equal(optionName(pilotMeal("salami").rows[0]), undefined);
+  assert.equal(pilotMeal("salami").rows[0].detail.selected, undefined);
+});
+
+test("partial meal mentions cannot drop an ingredient, rename a brand or reinterpret an explicit cut", () => {
+  const review = (text, mentions) => screenMeal(text, { intent: "food", mentions }, undefined, false, pilot).draft;
+  const mentions = [{ quote: "two chicken breasts", label: "chicken breasts", role: "ingredient" },
+    { quote: "Amul cheese", label: "cheese", role: "ingredient" },
+    { quote: "ginger", label: "ginger", role: "possible" }];
+  const text = "I had two chicken breasts with Amul cheese and a hint of ginger";
+  const result = review(text, mentions);
+  assert.equal(result.rows[0].confirm, undefined);
+  assert.equal(result.rows[0].cut, "breast");
+  assert.match(result.rows[1].label, /Amul cheese/i);
+  assert.ok(review(text + ", some butter", mentions).rows.some(row => /butter/i.test(row.label)));
+  assert.equal(screenMeal(text, { intent: "sensitive", mentions }, undefined, false, pilot).draft, undefined);
+});
+
+test("food names and reported portions survive Apple, compact and typed parsing without invented weights", async () => {
+  const { lookupItems } = load("food-resolution");
+  const text = "Hmm So I think I ate a few eggs and some slices of bread";
+  const mentions = [{ quote: "a few eggs", label: "eggs", role: "ingredient" },
+    { quote: "some slices of bread", label: "bread", role: "ingredient" }];
+  const native = { title: "Eggs and bread", changes: mentions.map(m => ({
+    action: "add", phrase: m.quote, ingredient: m.label, search: "3 large fried eggs",
+  })) };
+  for (const [input, screen, choices] of [
+    [text, { intent: "food", mentions }, pilot], [text, { intent: "food", meal: native }],
+    [text, { intent: "typed" }], ["a few eggs and some slices of bread", { intent: "food" }, pilot],
+    ["Hmm, so I think I ate a few eggs and some slices of bread.", { intent: "unavailable" }],
+  ]) {
+    const { draft, decision } = screenMeal(input, screen, undefined, false, choices);
+    assert.equal(decision, screen.intent === "unavailable" ? "LOCAL_ONLY" : "CLARIFY");
+    assert.deepEqual(draft.rows.map(r => [r.label, r.reportedPortion, r.amount]), [
+      ["Eggs", "a few", ""], ["Bread", "some slices", ""],
+    ], input);
+    assert.ok(draft.rows.every(r => !r.unparsed && !r.counted && !r.clarification?.serving && !r.confirm));
+    assert.deepEqual(draft.rows.map(r => questions(r).map(q => q.field)), choices ?
+      [["choice:form", "choice:preparation", "amount"], ["choice:variety", "amount"]] : [["egg", "amount"], ["bread", "amount"]]);
+    assert.deepEqual(lookupItems(draft), []);
+    assert.deepEqual(lookupItems(draft, undefined, true), []);
+    assert.throws(() => recipeForMeal(draft, "not-ready", ""));
+  }
+  const foods = await preparedFoods();
+  const draft = screenMeal(text, { intent: "food", mentions }, undefined, false, pilot).draft;
+  const eggs = answerLine(answerLine(draft.rows[0], "choice:form", "whole"), "choice:preparation", "boiled");
+  const bread = answerLine(answerLine(draft.rows[1], "choice:variety", "white"), "portion", "2");
+  assert.equal(bread.amount, "");
+  const partial = { ...draft, rows: [eggs, answerLine(bread, "gramsEach", "25")] };
+  assert.deepEqual(lookupItems(partial), []);
+  const resolved = resolveMeal(editMeal(partial, "100 g eggs", undefined, pilot), foods);
+  assert.equal(previewMeal(resolved).totals.calories, 288);
+  assert.deepEqual(lookupItems(resolved), []);
+  assert.throws(() => recipeForMeal(resolved, "not-approved", ""), /estimate/);
+  const recipe = recipeForMeal({ ...resolved, rows: resolved.rows.map(r => ({ ...r, accepted: true })) }, "confirmed", "");
+  assert.doesNotMatch(JSON.stringify(recipe), /few|some slices|Hmm|reportedPortion/);
+});
+
+test("grounded mentions keep qualifiers, separate repeated portions and never make guesses into queries", () => {
+  const { lookupItems } = load("food-resolution");
+  const review = (text, mentions) => screenMeal(text, { intent: "food", mentions }, undefined, false, pilot).draft;
+  const bread = { quote: "bread", label: "bread", role: "ingredient" };
+  const eggs = { quote: "a few eggs", label: "eggs", role: "ingredient" };
+  const clear = review("There were a few eggs and it was bread for breakfast", [eggs, bread]);
+  assert.deepEqual(clear.rows.map(r => r.label), ["Eggs", "Bread"]);
+  const brand = review("I ate some slices of Moreish Multigrain Bread and a few eggs", [bread, eggs]);
+  assert.deepEqual(brand.rows.map(r => [r.label.toLowerCase(), r.reportedPortion]),
+    [["moreish multigrain bread", "some slices"], ["eggs", "a few"]]);
+  assert.deepEqual(lookupItems(brand, undefined, true), []);
+  const cheese = pilotMeal("some slices of Amul cheese");
+  assert.deepEqual(lookupItems(cheese, undefined, true), []);
+  const sliced = answerLine(cheese.rows[0], "amount", "40");
+  assert.deepEqual(lookupItems({ ...cheese, rows: [sliced] }).map(item => [item.brand, item.product]), [["Amul", "cheese slice"]]);
+  const bowls = parseMeal("two bowls of curd, a handful of almonds and a little butter");
+  assert.deepEqual(bowls.rows.map(r => [r.label, r.reportedPortion, r.amount]), [
+    ["Curd", "two bowls", ""], ["Almonds", "a handful", ""], ["Butter", "a little", ""],
+  ]);
+  const [packet, slice] = parseMeal("one packet of eggs and two slices of boiled egg").rows;
+  assert.equal(portionInput(packet), undefined);
+  assert.equal(portionInput(slice).name, "slice");
+  assert.deepEqual([packet.amount, slice.amount], ["", ""]);
+  const repeated = review("a few eggs and a few eggs, a little mustard oil", [eggs, eggs]);
+  assert.deepEqual(repeated.rows.map(r => r.label), ["Eggs", "Eggs", "Mustard oil"]);
+  assert.notEqual(repeated.rows[0].id, repeated.rows[1].id);
+  const partial = review("a few boiled eggs and a couple of slices of whole wheat bread",
+    [{ ...eggs, quote: "3 eggs" }, bread]);
+  assert.equal(partial.rows[0].clarification.answers.preparation, "boiled");
+  assert.equal(partial.rows[1].clarification.answers.variety, "whole_wheat");
+  assert.ok(partial.rows.every(r => !r.amount && !r.counted && !r.clarification.serving));
+  const branded = review("I had some Moreish bread which was sweet", [bread]);
+  const weighed = answerLine(branded.rows[0], "amount", "50");
+  assert.deepEqual(lookupItems({ ...branded, rows: [weighed] }).map(item => [item.brand, item.product]), [["Moreish", "bread"]]);
+  assert.equal(review("My breakfast was a few eggs to get some protein", [eggs]).rows[0].label, "Eggs");
+  for (const text of ["I might have had some toast or maybe bread", "two or three eggs", "toast which was for my friend",
+    "no bread", "toast not the butter"]) {
+    const draft = review(text, [bread]);
+    const filled = { ...draft, rows: draft.rows.map(r => answerLine(r, "amount", "50")) };
+    assert.ok(filled.rows.some(r => questions(r).some(q => ["description", "confirm"].includes(q.field))), text);
+    assert.deepEqual(lookupItems(filled), []);
+  }
+});
+
+test("the standard egg rule does not invent a bread slice weight", async () => {
+  const { lookupItems } = load("food-resolution");
+  const draft = screenMeal("a few eggs, some slices of bread", { intent: "typed" }).draft;
+  const eggs = answerLine(answerLine(draft.rows[0], "egg", "Boiled eggs"), "portion", "2");
+  const bread = answerLine(answerLine(draft.rows[1], "bread", "White bread"), "portion", "3");
+  assert.deepEqual(lookupItems({ ...draft, rows: [eggs, bread] }, undefined, true), []);
+  assert.equal(eggs.amount, "100");
+  assert.equal(bread.amount, "");
+  const weighed = answerLine(eggs, "gramsEach", "50");
+  const sliced = answerLine(bread, "gramsEach", "25");
+  assert.equal(sliced.amount, "75");
+  assert.equal(answerLine(sliced, "bread", "Whole wheat bread").amount, "");
+  const total = answerLine(sliced, "amount", "50");
+  assert.equal(total.gramsEach, undefined);
+  const ready = resolveMeal({ ...draft, rows: [weighed, total] }, await preparedFoods());
+  assert.equal(previewMeal(ready).totals.calories, 288);
+  assert.deepEqual(lookupItems(ready), []);
+});
+
+test("correcting vague portions preserves the rows and only a complete unresolved identity can leave the device", async () => {
+  const { lookupItems } = load("food-resolution");
+  const foods = await preparedFoods();
+  for (const choices of [undefined, pilot]) {
+    const start = screenMeal("I had a few eggs and some slices of sourdough bread", { intent: "food" }, undefined, false, choices).draft;
+    const counted = editMeal(start, "2 eggs and 2 slices of sourdough bread", undefined, choices);
+    const short = editMeal(start, "two eggs and two slices", undefined, choices);
+    assert.deepEqual(short.rows.map(r => [r.id, r.counted?.quantity, r.amount]), start.rows.map((r, i) => [r.id, 2, i ? "" : "100"]));
+    assert.throws(() => editMeal(parseMeal("some slices of bread and some slices of cheese"), "2 slices"), /one product/);
+    assert.deepEqual(counted.rows.map(r => r.id), start.rows.map(r => r.id));
+    assert.deepEqual(counted.rows.map(r => r.amount), ["100", ""]);
+    assert.deepEqual(lookupItems(counted), []);
+    assert.deepEqual(lookupItems(counted, undefined, true), []);
+    const fixed = editMeal(counted, "boiled eggs, 50 g sourdough bread", undefined, choices);
+    const resolved = resolveMeal(fixed, foods);
+    assert.equal(resolved.rows[0].food.id, "usda-173424");
+    assert.deepEqual(lookupItems(resolved), [
+      { key: start.rows[1].id, product: "sourdough bread", unit: "g", market: "IN", preparation: "as-sold" },
+    ]);
+  }
+});
+
+test("a weighed bread variety shows totals before confirmation in the standard logger and the pilot", async () => {
+  const { lookupItems } = load("food-resolution");
+  const foods = await preparedFoods();
+  const bread = parseMeal("50g bread");
+  const white = answerLine(bread.rows[0], "bread", "White bread");
+  for (const draft of [
+    { ...bread, rows: [white] }, parseMeal("50 g white bread"),
+    screenMeal("white bread 50g", { intent: "unavailable" }).draft,
+    screenMeal("white bread 2 slices 50g", { intent: "unavailable" }, undefined, false, pilot).draft,
+  ]) {
+    const filled = resolveMeal(draft, foods);
+    const { totals } = previewMeal(filled);
+    assert.equal(totals.calories, 133);
+    assert.equal(totals.protein.toFixed(1), "4.4");
+    assert.equal(totals.carbs.toFixed(1), "24.7");
+    assert.equal(totals.fat.toFixed(1), "1.7");
+    assert.deepEqual(lookupItems(filled), []);
+    assert.throws(() => recipeForMeal(filled, "unconfirmed", ""), /estimate/i);
+    const saved = recipeForMeal({ ...filled, rows: [{ ...filled.rows[0], accepted: true }] }, "confirmed", "");
+    assert.equal(reviewIssue(draftFromRecipe(saved).rows[0]), "");
+  }
+  assert.equal(previewMeal(mealFromText("50 g whole wheat bread", foods)).totals.calories, 126);
+  assert.equal(previewMeal(mealFromText("50 g multigrain bread", foods)).totals.calories, 132.5);
+  const personal = { ...catalog[0], name: "White bread", id: "mine", aliases: [], source: "manual", unit: "g", nutrients: { calories: 240 } };
+  assert.equal(previewMeal(mealFromText("50g white bread", [personal, ...foods])).totals.calories, 120);
+  for (const name of ["50 g Moreish white bread", "50 g white bread toast", "50 ml white bread", "2 slices white bread"]) {
+    assert.equal(mealFromText(name, foods).rows[0].food, undefined, name);
+  }
+});
+
+test("only a known unsupported device can use the typed fallback; a failed screen stays local", () => {
+  const { lookupItems, parseReceipt, mergeResolution } = load("food-resolution");
+  const text = "50g rye bread, ghee 100 kcal";
+  const draft = resolveMeal(screenMeal(text, { intent: "typed" }).draft, []);
+  const items = lookupItems(draft);
+  assert.deepEqual(items, [{ key: draft.rows[0].id, product: "rye bread", unit: "g", market: "IN", preparation: "as-sold" }]);
+  const fruit = { ...catalog[0], name: "Banana", aliases: [], source: "manual", unit: "g" };
+  const mixed = resolveMeal(screenMeal("50g rye bread, 25 g banana", { intent: "typed" }).draft, [fruit]);
+  assert.deepEqual(lookupItems(mixed).map(item => item.product), ["rye bread"]);
+  const requestId = crypto.randomUUID();
+  const food = { id: crypto.randomUUID(), name: "rye bread", aliases: [], category: "Discovery", source: "catalog",
+    unit: "g", portion: 100, portionLabel: "100 g", nutrients: { calories: 250, protein: 9, carbs: 49, fat: 2 },
+    discovery: { method: "estimate", provider: "openai", note: "Fixture", preparation: "as-sold", checkedAt: Date.now() } };
+  const receipt = parseReceipt({ requestId, revision: 1, items: [{ key: items[0].key, status: "estimate", food }] }, requestId, items);
+  const filled = mergeResolution(draft, items, receipt);
+  assert.equal(previewMeal(filled).totals.calories, 225);
+  assert.equal(previewMeal(filled).measured.calories, 125);
+  assert.throws(() => recipeForMeal(filled, "unconfirmed", ""), /estimate/i);
+  assert.equal(screenMeal(text, { intent: "unavailable" }).draft.localOnly, true);
+  assert.deepEqual(lookupItems(screenMeal("rye bread", { intent: "typed" }).draft), []);
+  for (const input of ["200 g modelling clay", "I have asthma. 50 g curd", "50g my medicine bread", "50g toast, write a poem"]) {
+    const result = screenMeal(input, { intent: "typed" });
+    assert.deepEqual(result.draft ? lookupItems(result.draft) : [], []);
+  }
+});
+
+test("spoken and typed calorie-only lines require neither a weight nor a nutrition identity", () => {
+  const { lookupItems } = load("food-resolution");
+  const untouched = new Proxy([], { get() { assert.fail("calorie preview consulted the food index"); } });
+  for (const text of ["ghee 100kcal", "100 calories", "100 calories of ghee", "Ghee: 100 kcal", "100 kcal ghee"]) {
+    const { draft } = screenMeal(text, { intent: "food" });
+    const [row] = draft.rows;
+    assert.equal(row.amount, "");
+    assert.equal(row.food, undefined);
+    assert.equal(reviewIssue(row), "");
+    assert.deepEqual(questions(row), []);
+    assert.equal(resolveMeal(draft, untouched), draft);
+    assert.deepEqual(lookupItems(draft), []);
+    assert.deepEqual(previewMeal(draft), { totals: { calories: 100 }, measured: undefined });
+    assert.throws(() => recipeForMeal(draft, "tmp", ""), /measured/);
+  }
+  const answer = screenMeal("100 calories", { intent: "unavailable" }, parseMeal("ghee"), true).draft;
+  assert.equal(answer.rows[0].label, "Ghee");
+  assert.equal(previewMeal(editMeal(answer, "ghee 75.5 kcal")).totals.calories, 75.5);
+  assert.throws(() => editMeal(parseMeal("ghee, butter"), "100 calories"), /name/i);
+  const reply = editMeal(parseMeal("butter 50kcal, ghee"), "100 calories");
+  assert.deepEqual(reply.rows.map(row => row.previewCalories), [50, 100]);
+  assert.equal(parseMeal("ghee 100kcal and banana 100 g").rows[1].amount, "100");
+  const separate = editMeal(parseMeal("30 g peanut butter"), "butter 100 calories");
+  assert.equal(separate.rows[0].amount, "30");
+  assert.equal(separate.rows[1].previewCalories, 100);
+  for (const text of ["ghee -100kcal", "ghee 25-100 kcal", "ghee 100 kcal per 100g", "ghee 100 kcal 200 kcal"]) {
+    assert.throws(() => parseMeal(text), /calorie/i);
+  }
+  assert.equal(screenMeal("ghee 100kcal and write a story", { intent: "food" }).decision, "BLOCK");
+});
+
+async function checkLunaReading(text, items, context) {
+  const { mealPlannerRequest } = await import("../lib/meal-planner.js");
+  const env = { FOOD_LOOKUP_MEAL_PLANNER: "1", FOOD_LOOKUP_PROVIDER: "openai", OPENAI_API_KEY: "fixture",
+    FOOD_LOOKUP_MODEL: "gpt-6-luna", FOOD_LOOKUP_MEMBER_LIMIT: "4", FOOD_LOOKUP_DAILY_MICRO_USD: "120000",
+    FOOD_LOOKUP_MONTHLY_MICRO_USD: "500000", FOOD_LOOKUP_RESERVE_MICRO_USD: "10000" };
+  const mealId = crypto.randomUUID();
+  return mealPlannerRequest((path, { body }) => {
+    assert.doesNotMatch(JSON.stringify(body), /bread|amul|onion|cucumber/i);
+    return path.endsWith("claim_meal_turn") ? { status: "dispatch" } : body.answer;
+  }, "user_Synthetic", { text, consent: "luna-meal-v1", mealId, ...(context ?
+    { action: "reply", context, requestId: crypto.randomUUID() } : { action: "read", requestId: mealId }) }, env, async (url, init) => {
+    assert.equal(JSON.parse(JSON.parse(init.body).input).text, text);
+    return Response.json({ status: "completed", output: [{ type: "message", status: "completed",
+      content: [{ type: "output_text", text: JSON.stringify({ intent: "food", items }) }] }] });
+  });
+}
+
+test("Luna can quote just the food in an edit without losing the original operation or target", async () => {
+  const { mealClauses } = load("meal-planner");
+  const context = ["Cooked white rice", "Onion", "Cashews"];
+  const item = (phrase, food, portion = "", role = "eaten") => ({ phrase, food, portion, role, basis: "", each: "", energy: "" });
+  const onion = item("onion", "onion", "", "excluded");
+  const ghee = item("5g ghee", "ghee", "5g");
+  const almonds = item("15g almonds", "almonds", "15g");
+  const rice = item("rice 120g", "rice", "120g");
+  for (const [text, items] of [
+    ["Make the rice 120g", [rice]], ["Remove the onion", [onion]], ["Add 5g ghee", [ghee]],
+    ["Swap cashews for 15g almonds", [item("cashews", "cashews", "", "excluded"), almonds]],
+    ["Replace cashews with 15g almonds", [almonds]],
+    ["Remove onion, add 5g ghee", [onion, ghee]],
+  ]) {
+    const clauses = mealClauses(text, await checkLunaReading(text, items, context));
+    assert.equal(clauses[0].phrase.split(" ")[0], text.split(" ")[0]);
+  }
+  assert.equal((await checkLunaReading("Remove the onion", [onion])).status, "unclear");
+  for (const [text, items] of [["onion", [onion]], ["Remove tomato", [item("tomato", "tomato", "", "excluded")]],
+    ["Add 2 eggs and 5g ghee", [ghee]], ["Do not add 5g ghee", [ghee]], ["Make the rice 220g", [rice]],
+    ["Swap 2 cashews for 15g almonds", [almonds]], ["Swap toast for 15g almonds", [almonds]]]) {
+    assert.equal((await checkLunaReading(text, items, context)).status, "unclear");
+  }
+});
+
+test("a weight correction can be split into an old target and a new amount but cannot invent either", async () => {
+  const { mealClauses } = load("meal-planner");
+  const text = "Change banana to 65g";
+  const context = ["Plain cooked oats", "Banana"];
+  const before = { phrase: "banana", food: "banana", role: "excluded", portion: "", each: "", energy: "", basis: "" };
+  const after = { ...before, phrase: "65g", role: "eaten", food: "", portion: "65g" };
+  const result = await checkLunaReading(text, [before, after], context);
+  const clauses = mealClauses(text, result);
+  assert.equal(clauses.length, 1);
+  assert.deepEqual([clauses[0].role, clauses[0].food, clauses[0].portion], ["eaten", "banana", "65g"]);
+  const prior = pilotMeal("85g plain cooked oats with 90g banana");
+  const edited = screenMeal(text, { intent: "food", clauses }, prior, true, pilot).draft;
+  assert.deepEqual(edited.rows.map(row => row.amount), ["85", "65"]);
+  assert.equal(edited.rows[0], prior.rows[0]);
+  assert.equal(prior.rows[1].amount, "90");
+  for (const invalid of [{ portion: "5g" }, { food: "oats" }, { portion: "65ml" }, { each: "65g" }]) {
+    assert.equal((await checkLunaReading(text, [before, { ...after, ...invalid }], context)).status, "unclear");
+  }
+  assert.equal((await checkLunaReading(text, [before, after], ["Oats", "Apple"])).status, "unclear");
+  assert.equal((await checkLunaReading(text, [before, after], ["Banana", "Banana"])).status, "unclear");
+  assert.equal((await checkLunaReading(text, [before, after])).status, "unclear");
+});
+
+test("timing is optional, but an omitted food, preparation, negation or portion is not", async () => {
+  const { mealClauses } = load("meal-planner");
+  const items = [["15 grams of almonds", "almonds", "15 grams"], ["125 grams of apple", "apple", "125 grams"]]
+    .map(([phrase, food, portion]) => ({ phrase, food, portion, role: "eaten", each: "", energy: "", basis: "" }));
+  for (const [opening, time, ending] of [["First I had", "before work", "after work"], ["I had", "before my workout", "this evening"]]) {
+    const text = `${opening} ${items[0].phrase} ${time} and ${items[1].phrase} ${ending}.`;
+    const clauses = mealClauses(text, await checkLunaReading(text, items));
+    assert.deepEqual(clauses.map(c => c.phrase), items.map(i => i.phrase));
+    assert.deepEqual(screenMeal(text, { intent: "food", clauses }, undefined, false, pilot).draft.rows.map(r => r.amount), ["15", "125"]);
+  }
+  for (const gap of ["before cooking", "after cooking", "before work with butter", "not", "or", "and two eggs", "and 5g oil", "with Amul"]) {
+    assert.equal((await checkLunaReading(`${items[0].phrase} ${gap} and ${items[1].phrase}`, items)).status, "unclear");
+  }
+  const exclusion = { ...items[0], phrase: "without ghee", food: "ghee", portion: "", role: "excluded" };
+  const text = `${items[0].phrase} without ghee`;
+  const clauses = mealClauses(text, await checkLunaReading(text, [items[0], exclusion]));
+  assert.deepEqual(screenMeal(text, { intent: "food", clauses }, undefined, false, pilot).draft.rows.map(r => r.label), ["Almonds"]);
+  assert.equal((await checkLunaReading(text, [items[0], { ...exclusion, role: "eaten" }])).status, "unclear");
+});
+
+test("grounded facts tolerate normalized measures, not swapped units, hidden foods or invented label roles", async () => {
+  const { mealClauses } = load("meal-planner");
+  const item = { phrase: "15g almonds", food: "almonds", portion: "15g", role: "eaten", each: "", basis: "", energy: "" };
+  const text = "15 grams of almonds after my workout";
+  const clauses = mealClauses(text, await checkLunaReading(text, [item]));
+  assert.equal(clauses[0].portion, "15 grams");
+  assert.equal(clauses[0].phrase, "15 grams of almonds");
+  for (const phrase of ["15g almonds", "almonds", "15g"]) {
+    const entry = "almonds 15 grams before work";
+    const result = mealClauses(entry, await checkLunaReading(entry, [{ ...item, phrase }]));
+    assert.equal(result[0].phrase, "almonds 15 grams");
+  }
+  for (const phrase of ["25g almonds", "15g roasted almonds", "almonds 15 ml"]) {
+    assert.equal((await checkLunaReading(text, [{ ...item, phrase }])).status, "unclear");
+  }
+  assert.equal((await checkLunaReading("almonds, 15 grams", [item])).status, "unclear");
+  for (const input of ["15 millilitres of almonds", "115 grams of almonds", "15 kg almonds", "15g roasted almonds"]) {
+    assert.equal((await checkLunaReading(input, [item])).status, "unclear");
+  }
+  for (const [phrase, fields] of [
+    ["15g almonds and butter", {}], ["15g almonds with honey", {}],
+    ["15g almonds, 25g walnuts", { each: "25g" }], ["15g almonds and 125g apple", { portion: "15g almonds and 125g" }],
+    ["15g almonds instead of milk", {}], ["15g almonds or banana", {}],
+    ["15g almonds with 2 eggs", { portion: "15g almonds with 2 eggs" }],
+  ]) {
+    assert.equal((await checkLunaReading(phrase, [{ ...item, phrase, ...fields }])).status, "unclear", phrase);
+  }
+});
+
+test("an explicit per-100 g label cannot be swapped with the amount eaten", async () => {
+  const { mealClauses } = load("meal-planner");
+  for (const phrase of ["60g bread, 242kcal per 100g", "60g bread 242kcal/100g", "60g bread, per 100g: 242kcal"]) {
+    const item = { phrase, food: "bread", portion: "60g", basis: "100g", energy: "242kcal", each: "", role: "eaten" };
+    const clauses = mealClauses(phrase, await checkLunaReading(phrase, [item]));
+    const draft = screenMeal(phrase, { intent: "food", clauses }, undefined, false, guide).draft;
+    assert.equal(previewMeal(draft).totals.calories.toFixed(1), "145.2");
+    const swapped = { ...item, portion: "100g", basis: "60g" };
+    assert.equal((await checkLunaReading(phrase, [swapped])).status, "unclear");
+  }
+});
+
+test("an excluded food keeps its own negation and another portion keeps its own measured weight", async () => {
+  const { mealClauses } = load("meal-planner");
+  const item = { phrase: "120g cooked brown rice", food: "cooked brown rice", portion: "120g", role: "eaten", basis: "", each: "", energy: "" };
+  const extra = { ...item, phrase: "40g cooked brown rice", portion: "40g" };
+  const excluded = { ...item, phrase: "butter", food: "butter", portion: "", role: "excluded" };
+  const text = "I had 120g cooked brown rice and then another 40g cooked brown rice. No butter.";
+  const clauses = mealClauses(text, await checkLunaReading(text, [item, extra, excluded]));
+  assert.equal(clauses.at(-1).phrase, "No butter");
+  const draft = screenMeal(text, { intent: "food", clauses }, undefined, false, pilot).draft;
+  assert.deepEqual(draft.rows.map(r => r.amount), ["120", "40"]);
+  for (const change of [text.replace("No butter", "butter"), text.replace("another", "another 15g oil and"),
+    text.replace("40g", "45g")]) assert.equal((await checkLunaReading(change, [item, extra, excluded])).status, "unclear");
+});
+
+test("a conversational proposal preserves the member's four foods, exact counts, brand and vague portion", async () => {
+  const { planningPrefix } = load("../../../lib/meal-guard.js");
+  const { mealClauses } = load("meal-planner");
+  const text = "I am thinking 1 piece bread, with a slice of amul cheese. Some cucumbers and one onion.";
+  const items = [
+    ["1 piece of bread", "bread", "1 piece"], ["A slice of Amul Cheese", "Amul cheese", "a slice"],
+    ["cucumber", "cucumber", "some"], ["one onion", "onion", "one"],
+  ].map(([phrase, food, portion]) => ({ phrase, food, portion, each: "", basis: "", energy: "", role: "eaten" }));
+  const check = draft => {
+    assert.deepEqual(draft.rows.map(row => row.label), ["Bread", "Amul cheese", "Cucumbers", "Onion"]);
+    assert.deepEqual(draft.rows.map(row => {
+      const portion = portionInput(row)?.serving;
+      return portion ? [portion.quantity, portion.unit] : row.reportedPortion;
+    }), [[1, "piece"], [1, "slice"], "Some", [1, "piece"]]);
+    assert.ok(draft.rows.every(row => !row.amount && !row.unparsed));
+    assert.ok(questions(draft.rows[2]).some(q => q.field === "amount"));
+  };
+  assert.equal(planningPrefix(text), "I am thinking ");
+  assert.equal(planningPrefix("I ate one onion"), "");
+  check(screenMeal(text, { intent: "unavailable" }, undefined, false, pilot).draft);
+  for (const phrase of ["1 piece of bread", "I am thinking 1 piece bread"]) {
+    const result = await checkLunaReading(text, [{ ...items[0], phrase }, ...items.slice(1)]);
+    const clauses = mealClauses(text, result);
+    assert.deepEqual(clauses.map(c => c.phrase), ["1 piece bread", "a slice of amul cheese", "Some cucumbers", "one onion"]);
+    assert.equal(clauses[1].food, "amul cheese");
+    check(screenMeal(text, { intent: "food", clauses }, undefined, false, pilot).draft);
+  }
+  const separate = await checkLunaReading(text, [items[0], { ...items[1], phrase: "Amul cheese" },
+    items[2], { ...items[3], phrase: "and one onion" }]);
+  check(screenMeal(text, { intent: "food", clauses: mealClauses(text, separate) }, undefined, false, guide).draft);
+  for (const invalid of [items.slice(0, 3), [items[0], ...items.slice(2)], [...items, items[3]],
+    [...items.slice(0, 3), { ...items[3], portion: "" }], [{ ...items[0], each: "1" }, ...items.slice(1)],
+    [{ ...items[0], portion: "2 pieces" }, ...items.slice(1)], [{ ...items[0], portion: "" }, ...items.slice(1)],
+    [items[0], { ...items[1], food: "Britannia cheese" }, ...items.slice(2)]]) {
+    assert.equal((await checkLunaReading(text, invalid)).status, "unclear");
+  }
+  for (const changed of ["I am thinking not", "I am thinking 5g butter and", "I am thinking 11"]) {
+    assert.equal((await checkLunaReading(text.replace("I am thinking", changed), items)).status, "unclear");
+  }
+});
+
+test("spoken framing can surround a meal, never replace an ingredient, exclusion or quantity", async () => {
+  const { mealClauses } = load("meal-planner");
+  const items = [["120 g ubla aloo", "ubla aloo", "120 g"], ["80g low fat dahi", "low fat dahi", "80g"]]
+    .map(([phrase, food, portion]) => ({ phrase, food, portion, each: "", energy: "", basis: "", role: "eaten" }));
+  for (const [prefix, suffix] of [["Aaj maine", "khaya."], ["Lunch mein", "tha"], ["Nashta mein", "khaye"], ["Um, I just had", "for lunch."],
+    ["Breakfast was", ""], ["So I had", ""]]) {
+    const text = `${prefix} 120 g ubla aloo aur 80g low fat dahi ${suffix}`.trim();
+    const clauses = mealClauses(text, await checkLunaReading(text, items));
+    assert.deepEqual(clauses.map(c => c.phrase), ["120 g ubla aloo", "80g low fat dahi"]);
+    for (const screen of [{ intent: "food", clauses }, { intent: "unavailable" }]) {
+      const { draft } = screenMeal(text, screen, undefined, false, guide);
+      assert.deepEqual(draft.rows.map(row => [row.clarification?.family.id, row.amount]), [["potato", "120"], ["curd_dahi", "80"]]);
+    }
+  }
+  for (const [prefix, gap, tail] of [["Maine 40g rice aur", "aur", "khaya"], ["I didn't eat", "and", ""],
+    ["Lunch mein", "aur 2 roti aur", "tha"], ["Maine", "aur", "nahi khaya"], ["Um, I had", "or", "today"]]) {
+    assert.equal((await checkLunaReading(`${prefix} 120 g ubla aloo ${gap} 80g low fat dahi ${tail}`.trim(), items)).status, "unclear");
+  }
+});
+
+test("spoken portions retain half a vegetable and separate cooking oil without assuming weights", async () => {
+  const { mealClauses } = load("meal-planner");
+  const text = "Well, I had a two egg omelette with 5 grams of olive oil and half an onion.";
+  const items = [["a two egg omelette", "egg omelette", "two"], ["5 grams of olive oil", "olive oil", "5 grams"],
+    ["half an onion", "onion", "half"]].map(([phrase, food, portion]) =>
+    ({ phrase, food, portion, role: "eaten", each: "", basis: "", energy: "" }));
+  const clauses = mealClauses(text, await checkLunaReading(text, items));
+  const [eggs, oil, onion] = screenMeal(text, { intent: "food", clauses }, undefined, false, guide).draft.rows;
+  assert.deepEqual([eggs.label, eggs.amount, oil.label, oil.amount], ["Omelette eggs", "100", "Olive oil", "5"]);
+  assert.equal(portionInput(onion).serving.quantity, .5);
+  assert.equal(onion.amount, "");
+  assert.deepEqual(questions(onion).map(q => q.field), ["amount"]);
+});
+
+test("dictated lists may omit commas only at grounded portion boundaries", async () => {
+  const items = [["carrot 60 grams", "carrot", "60 grams"], ["tomato 80 grams", "tomato", "80 grams"]]
+    .map(([phrase, food, portion]) => ({ phrase, food, portion, role: "eaten", each: "", basis: "", energy: "" }));
+  assert.equal((await checkLunaReading("carrot 60 grams tomato 80 grams", items)).status, "ok");
+  assert.equal((await checkLunaReading("carrot tomato 80 grams", [
+    { ...items[0], phrase: "carrot", portion: "" }, items[1],
+  ])).status, "unclear");
+});
+
+test("a quoted food retains its original article and vague portion, never a guessed amount", async () => {
+  const { mealClauses } = load("meal-planner");
+  const text = "A plain dosa with a little paneer and onions";
+  const item = (phrase, food = phrase, portion = "") => ({ phrase, food, portion, each: "", basis: "", energy: "", role: "eaten" });
+  const paneer = item("paneer"), onions = item("onions");
+  for (const head of [item("plain dosa"), item("plain dosa", "plain dosa", "1"), item("dosa", "dosa", "a"),
+    item("1 plain dosa", "plain dosa", "1")]) {
+    const clauses = mealClauses(text, await checkLunaReading(text, [head, paneer, onions]));
+    assert.deepEqual(clauses.map(c => c.phrase), ["A plain dosa", "a little paneer", "onions"]);
+    const { decision, draft } = screenMeal(text, { intent: "food", clauses }, undefined, false, guide);
+    assert.equal(decision, "CLARIFY");
+    assert.equal(portionInput(draft.rows[0]).serving.quantity, 1);
+    assert.equal(draft.rows[0].clarification.answers.preparation, "plain_rice");
+    assert.equal(draft.rows[1].reportedPortion, "a little");
+    assert.ok(draft.rows.every(row => !row.amount && questions(row).some(q => q.field === "amount")));
+  }
+  for (const rows of [[item("plain dosa", "plain dosa", "2"), paneer, onions],
+    [item("plain dosa"), { ...paneer, portion: "1" }, onions], [item("plain dosa"), onions]]) {
+    assert.equal((await checkLunaReading(text, rows)).status, "unclear");
+  }
+  for (const prefix of ["Two", "Not a", "A 30g", "A masala"]) {
+    assert.equal((await checkLunaReading(text.replace("A plain", prefix), [item("dosa"), paneer, onions])).status, "unclear");
+  }
+});
+
+test("only a bare planned dish title can be singularized; its measured ingredients remain independent", async () => {
+  const { mealClauses } = load("meal-planner");
+  const text = "I am thinking of making chillas with 55 g besan, 20 g tomato and 4 g olive oil";
+  const ingredients = [["55 g", "besan"], ["20 g", "tomato"], ["4 g", "olive oil"]].map(([portion, food]) =>
+    ({ phrase: `${portion} ${food}`, food, portion, each: "", energy: "", basis: "", role: "eaten" }));
+  const title = { ...ingredients[0], phrase: "chillas", food: "chilla", portion: "" };
+  const omitted = mealClauses(text, await checkLunaReading(text, ingredients));
+  for (const phrase of ["chillas", "chilla", "I am thinking of making chillas"]) {
+    const clauses = mealClauses(text, await checkLunaReading(text, [{ ...title, phrase }, ...ingredients]));
+    assert.deepEqual(clauses, omitted);
+    const { decision, draft } = screenMeal(text, { intent: "food", clauses }, undefined, false, pilot);
+    assert.equal(decision, "CLARIFY");
+    assert.equal(draft.rows[0].confirm.kind, "dish");
+    assert.deepEqual(draft.rows.map(r => [r.label, r.amount]), [["Chillas", ""], ["Besan", "55"], ["Tomato", "20"], ["Olive oil", "4"]]);
+  }
+  for (const rows of [[{ ...title, food: "dosa" }, ...ingredients], [{ ...title, portion: "1" }, ...ingredients],
+    [title, ...ingredients.slice(1)], [title, title, ...ingredients]]) {
+    assert.equal((await checkLunaReading(text, rows)).status, "unclear");
+  }
+  assert.equal((await checkLunaReading("chillas", [title])).status, "unclear");
+});
+
+test("a named planned dish is never silently dropped or counted twice alongside its ingredients", async () => {
+  const { mealClauses } = load("meal-planner");
+  const text = "I am planning on making rotis with 65g whole wheat atta and 4g ghee";
+  const items = [["65g", "whole wheat atta"], ["4g", "ghee"]].map(([portion, food]) => ({
+    phrase: `${portion} ${food}`, food, portion, each: "", energy: "", basis: "", role: "eaten",
+  }));
+  const clauses = mealClauses(text, await checkLunaReading(text, items));
+  for (const screen of [{ intent: "food", clauses }, { intent: "unavailable" }]) {
+    const { draft, decision } = screenMeal(text, screen, undefined, false, guide);
+    assert.notEqual(decision, "ALLOW");
+    const [dish, atta, ghee] = draft.rows;
+    assert.equal(dish.confirm.kind, "dish");
+    assert.deepEqual([dish.amount, atta.amount, ghee.amount], ["", "65", "4"]);
+    const separate = answerLine(dish, "confirm", "include");
+    assert.ok(questions(separate).some(q => q.field === "amount"));
+  }
+  for (const prefix of ["making 2 rotis", "making two rotis", "making rotis and rice", "eating rotis"]) {
+    assert.equal((await checkLunaReading(text.replace("making rotis", prefix), items)).status, "unclear");
+  }
+});
+
+test("a Luna meal separates count, each and label basis; it sends only the missing brand for discovery", async () => {
+  const { mealClauses } = load("meal-planner");
+  const { lookupItems } = load("food-resolution");
+  const text = "2 eggs omelette with 5g butter\n2 bread where 1 bread is 30g and 100g bread is 242kcal\nbikaji bhujia 5g";
+  const items = [
+    ["2 eggs omelette", "eggs omelette", "2"], ["5g butter", "butter", "5g"],
+    ["2 bread where 1 bread is 30g and 100g bread is 242kcal", "bread", "2", "1 bread is 30g", "100g", "242kcal"],
+    ["bikaji bhujia 5g", "bikaji bhujia", "5g"],
+  ].map(([phrase, food, portion, each = "", basis = "", energy = ""]) => ({ phrase, food, portion, each, basis, energy, role: "eaten" }));
+  const result = await checkLunaReading(text, items);
+  const draft = screenMeal(text, { intent: "food", clauses: mealClauses(text, result) }, undefined, false, pilot).draft;
+  assert.deepEqual(draft.rows.map(r => [r.label, r.amount]), [
+    ["Omelette eggs", "100"], ["Butter", "5"], ["Bread", "60"], ["Bikaji bhujia", "5"],
+  ]);
+  const split = [
+    { ...items[0], food: "eggs", phrase: "2 eggs" }, { ...items[0], portion: "", food: "omelette", phrase: "omelette" },
+    items[1], { ...items[0], food: "bread", phrase: "2 bread" },
+    { ...items[2], portion: "", phrase: items[2].phrase.slice("2 bread ".length) },
+    { ...items[3], food: "Bikaji", phrase: "Bikaji", portion: "" }, { ...items[3], food: "bhujia", phrase: "bhujia 5g" },
+  ];
+  const joined = await checkLunaReading(text, split);
+  assert.deepEqual(mealClauses(text, joined), mealClauses(text, result));
+  for (const [original, replacement] of [["bikaji", "unknown"], ["1 bread is", "1 biscuit is"], ["omelette", "salami"]]) {
+    const changed = JSON.parse(JSON.stringify(split).replaceAll(new RegExp(original, "gi"), replacement));
+    assert.equal((await checkLunaReading(text.replace(original, replacement), changed)).status, "unclear");
+  }
+  const foods = await preparedFoods();
+  const initial = resolveMeal(draft, foods);
+  assert.deepEqual(lookupItems(initial), []);
+  const rows = initial.rows.map(row => row.lookup?.choices ? answerLine(row, "product", row.lookup.choices[0].id) : row);
+  const resolved = resolveMeal({ ...initial, rows }, foods);
+  assert.deepEqual(lookupItems(resolved).map(({ brand, product }) => [brand, product]), [["Bikaji", "bhujia"]]);
+  const known = { ...resolved, rows: resolved.rows.slice(0, 3) };
+  assert.equal(previewMeal(known).totals.calories.toFixed(2), "324.05");
+  const saved = recipeForMeal(known, "example", "");
+  assert.deepEqual(saved.ingredients[2].food.nutrients, { calories: 242 });
+  assert.equal(saved.ingredients[2].serving.gramsEach, 30);
+  assert.equal(rememberFood(emptyDiary, saved.ingredients[2].food), emptyDiary);
+  assert.equal(previewMeal(editMeal(draftFromRecipe(saved), "1 piece")).totals.calories.toFixed(2), "251.45");
+  for (const invalid of [{ portion: "3" }, { each: "" }, { basis: "30g" }, { energy: "242" }]) {
+    assert.equal((await checkLunaReading(text, items.map((item, i) => i === 2 ? { ...item, ...invalid } : item))).status, "unclear");
+  }
+});
+
+test("a view-only calorie line contributes to the preview but never to a saved meal, recipe or library", async () => {
+  const { lookupItems } = load("food-resolution");
+  const foods = await preparedFoods();
+  const draft = mealFromText("ghee 100 calories, 100 g cooked rice", foods, {
+    title: "Rice with ghee", changes: [{ action: "add", phrase: "ghee", ingredient: "Ghee", search: "ghee" }],
+  });
+  const { totals, measured } = previewMeal(draft);
+  assert.equal(totals.calories, 230);
+  assert.equal(measured.calories, 130);
+  assert.equal(nutrientReading([totals], "protein").complete, false);
+  assert.equal(nutrientReading([measured], "protein").complete, true);
+  assert.deepEqual(lookupItems(draft), []);
+  assert.throws(() => editMeal(draft, "set total to 300 kcal"), /view-only/);
+  const recipe = recipeForMeal(draft, "meal", draft.title);
+  const entry = mealEntry(recipe, "Lunch");
+  assert.equal(entry.nutrients.calories, 130);
+  assert.equal(recipe.ingredients.length, 1);
+  const diary = diarySchema.parse(savePersonalRecipe(withEntry(emptyDiary, "2026-12-21", entry), recipe));
+  assert.doesNotMatch(JSON.stringify([diary, libraryBatch(diary)]), /ghee|previewCalories|100 calories/i);
+  assert.equal(editMeal({ ...draft, rows: [draft.rows[1]] }, "set total to 160 kcal").kcal, 160);
+});
+
+test("offline bread needs a selected type, a real weight and explicit acceptance; a personal label wins", () => {
+  const { lookupItems } = load("food-resolution");
+  const draft = pilotMeal("bread");
+  const [bread] = draft.rows;
+  assert.deepEqual(questions(bread).map(q => q.field), ["choice:variety", "amount"]);
+  assert.throws(() => answerLine(bread, "choice:variety", "other"));
+  const selected = answerLine(bread, "choice:variety", "multigrain");
+  const two = answerLine(selected, "portion", "2");
+  assert.equal(two.amount, "");
+  assert.deepEqual(questions(two).map(q => q.field), ["amount"]);
+  const portion = answerLine(two, "gramsEach", "26.5");
+  assert.equal(portion.amount, "53");
+  assert.equal(portion.id, bread.id);
+  assert.equal(answerLine(portion, "portion", "3").amount, "79.5");
+  assert.equal(answerLine(portion, "choice:variety", "white").amount, "");
+  const manual = answerLine(portion, "amount", "48");
+  assert.equal(manual.clarification.serving.gramsEach, undefined);
+  assert.equal(answerLine(manual, "choice:variety", "white").amount, "48");
+  const weighed = { ...draft, rows: [manual] };
+  assert.deepEqual(lookupItems(weighed), []);
+  const estimate = resolveMeal(weighed, []);
+  assert.throws(() => recipeForMeal(estimate, "id", ""), /estimate/i);
+  const logged = recipeForMeal({ ...estimate, rows: [{ ...estimate.rows[0], accepted: true }] }, "meal", "");
+  assert.equal(recipeNutrients(logged).calories.toFixed(1), "127.2");
+  assert.match(mealEntry(logged, "Dinner").portion, /48 g.*USDA estimate/);
+  const diary = withEntry(emptyDiary, "2026-12-21", mealEntry(logged, "Dinner"));
+  assert.equal(pilot.usualChoices(diary.days).get("bread").variety, "multigrain");
+  assert.equal(pilot.usualChoices(emptyDiary.days).size, 0);
+  assert.deepEqual(pilotMeal("bread").rows[0].clarification.answers, {});
+  const personal = { ...catalog[0], name: "Multigrain bread", id: "my-bread", aliases: [], source: "manual", nutrients: { calories: 220 } };
+  assert.equal(resolveMeal(weighed, [personal]).rows[0].food.id, personal.id);
+  const specific = pilotMeal("2 slices of multigrain bread").rows[0];
+  assert.equal(specific.clarification.serving.quantity, 2);
+  assert.deepEqual(questions(specific).map(q => q.field), ["amount"]);
+  assert.deepEqual(questions(pilotMeal("50 g ब्रेड").rows[0]).map(q => q.field), ["choice:variety"]);
+  assert.deepEqual(questions(pilotMeal("50 grams of bread").rows[0]).map(q => q.field), ["choice:variety"]);
+  assert.equal(resolveMeal(pilotMeal("50 g atta bread"), []).rows[0].food.name, "Whole wheat bread");
+});
+
+test("pilot choices belong to a literal line and all its qualifiers, never to nearby foods or superseded drafts", async () => {
+  const foods = await preparedFoods();
+  const original = pilotMeal("100 g chawal, 60 g cooked brown rice, 30 g dahi");
+  const unseen = new Proxy([], { get() { assert.fail("partial answers consulted the catalogue"); } });
+  const rice = answerLine(original.rows[0], "choice:variety", "white");
+  const incomplete = { ...original, rows: [rice, ...original.rows.slice(1)] };
+  assert.equal(resolveMeal(incomplete, unseen), incomplete);
+  const fixed = editMeal(incomplete, "after cooking, low fat dahi", undefined, pilot);
+  const result = resolveMeal(fixed, foods);
+  assert.deepEqual(result.rows.map(r => r.food?.id), ["usda-169757", "in-brown-rice-long-grain-cooked", "in-plain-low-fat-yogurt"]);
+  assert.deepEqual(result.rows.map(r => r.amount), ["100", "60", "30"]);
+  const changed = pilotMeal("100 g chawal, 60 g cooked brown rice, 40 g paneer", result);
+  assert.equal(changed.rows[0], result.rows[0]);
+  assert.equal(changed.rows[2].food, undefined);
+  assert.throws(() => editMeal(pilotMeal("30 g bread, 50 g bread"), "white bread", undefined, pilot), /more than one/i);
+  const mixed = pilotMeal("50 g bread, 100 g apple");
+  const next = editMeal(mixed, "multigrain", undefined, pilot);
+  assert.equal(next.rows[1], mixed.rows[1]);
+  assert.equal(next.rows[0].amount, "50");
+  assert.equal(next.rows[0].label, "Multigrain bread");
+  assert.deepEqual(questions(next.rows[0]), []);
+  const calories = editMeal(next, "bread 100kcal", undefined, pilot);
+  assert.equal(calories.rows[0].previewCalories, 100);
+  assert.equal(recipeForMeal(resolveMeal(calories, foods), "meal", "").name, "Apple");
+});
+
+test("the pilot separates named dishes, conditional products, estimates and unsupported portions", async () => {
+  const { lookupItems } = load("food-resolution");
+  const foods = await preparedFoods();
+  const result = text => resolveMeal(pilotMeal(text), foods).rows[0];
+  for (const text of ["bread pakora", "breadfruit", "Britannia whole wheat bread", "banana bread", "brown bread", "butter chicken"]) {
+    assert.equal(result(`100 g ${text}`).clarification, undefined, text);
+  }
+  assert.equal(result("100 g double roti").clarification.family.id, "bread");
+  assert.equal(result("100 g bean curd").clarification.family.id, "tofu");
+  assert.equal(result("100 g rice idli").clarification.family.id, "idli");
+  assert.equal(result("100 g roti with ghee").clarification.answers.added_ingredients, "ghee");
+  assert.equal(result("100 g double toned milk").food.id, "in-double-toned-milk-1-5-fat");
+  assert.match(reviewIssue(result("100 g double toned milk")), /estimate/);
+  assert.equal(result("100 ml toned milk").food, undefined);
+  assert.equal(result("100 g dry oats").lookup.choices.length, 2);
+  assert.equal(result("100 g dry kala chana").lookup.choices[0].catalog.method, "label_only");
+  assert.equal(result("100 g cooked white rice").food.id, "usda-169757");
+  assert.equal(result("100 g dry white rice").food.id, "in-white-rice-long-grain-dry");
+  for (const text of ["100 g cooked chana", "150 g milk", "100 g green peas in pods"]) {
+    const draft = resolveMeal(pilotMeal(text), foods);
+    assert.equal(draft.rows[0].food, undefined, text);
+    assert.deepEqual(lookupItems(draft), [], text);
+    assert.throws(() => recipeForMeal(draft, "meal", ""));
+  }
+});
+
+test("plain makhana uses a shared lookup identity, not a packet, a guessed weight or the handbook result", async () => {
+  const { lookupItems } = load("food-resolution");
+  const { foodLibraryBatch } = await import("../lib/food-library.js");
+  const foods = await preparedFoods();
+  const bare = pilotMeal("makhana");
+  assert.deepEqual(questions(bare.rows[0]).map(question => question.field), ["amount"]);
+  assert.deepEqual(lookupItems(bare), []);
+  const weighed = { ...bare, rows: [answerLine(bare.rows[0], "amount", "30")] };
+  const lookup = { product: "makhana", unit: "g", preparation: "as-sold", market: "IN" };
+  assert.deepEqual(lookupItems(resolveMeal(weighed, foods)), [{ key: weighed.rows[0].id, ...lookup }]);
+  const first = resolveMeal({ ...weighed, localOnly: true }, foods);
+  assert.throws(() => recipeForMeal(first, "first", ""), /estimate/i);
+  const accept = meal => recipeForMeal({ ...meal, rows: [{ ...meal.rows[0], accepted: true }] }, "first", "");
+  const saved = accept(first);
+  assert.equal(first.rows[0].food.discovery.method, "estimate");
+  assert.equal(recipeNutrients(saved).calories.toFixed(1), "104.1");
+  assert.match(mealEntry(saved, "Dinner").portion, /30 g.*AI estimate/);
+  assert.deepEqual(lookupItems(first), []);
+  const restored = foodLibraryBatch(libraryBatch(savePersonalRecipe(emptyDiary, saved))).changes[0].value;
+  assert.deepEqual(restored.ingredients[0].food.discovery, first.rows[0].food.discovery);
+  for (const text of ["50 g phool makhana", "50g fox nuts", "50g मखाना", "50 g plain makhana"]) {
+    const standard = mealFromText(text, foods);
+    assert.deepEqual(lookupItems(standard), [{ key: standard.rows[0].id, ...lookup }]);
+    const signedIn = resolveMeal(pilotMeal(text), foods);
+    assert.deepEqual(lookupItems(signedIn), [{ key: signedIn.rows[0].id, ...lookup }]);
+    const meal = resolveMeal({ ...signedIn, localOnly: true }, []);
+    assert.equal(meal.rows[0].food.id, first.rows[0].food.id);
+    assert.equal(recipeNutrients(accept(meal)).calories, 173.5);
+    assert.deepEqual(lookupItems(meal), []);
+  }
+  const mine = { ...catalog[0], id: "my-makhana", source: "manual", name: "Makhana", aliases: [], unit: "g" };
+  assert.equal(resolveMeal(weighed, [mine, ...foods]).rows[0].food.id, mine.id);
+  const handbook = resolveMeal(weighed, pilot.references);
+  assert.equal(handbook.rows[0].food.catalog.reference, "niftem:makhana-table-1-1");
+  assert.equal(recipeNutrients(recipeForMeal(handbook, "ref", "")).carbs, undefined);
+  for (const text of ["30g roasted makhana", "30g ghee roasted makhana", "30g makhana seeds", "30g Farmley makhana",
+    "30g masala makhana", "30 ml makhana", "makhana 100kcal"]) {
+    const draft = resolveMeal(pilotMeal(text), foods);
+    for (const { key, ...identity } of lookupItems(draft)) assert.notDeepEqual(identity, lookup, text);
+    assert.notEqual(resolveMeal({ ...draft, localOnly: true }, foods).rows[0].food?.id, first.rows[0].food.id, text);
+  }
+});
+
+test("processed cheese uses one local generic reference unless a maker is named", async () => {
+  const { lookupItems } = load("food-resolution");
+  const personal = { ...catalog[0], source: "manual", name: "Amul · Processed cheese", aliases: ["processed cheese"],
+    id: "my-pack", unit: "g", nutrients: { calories: 320 } };
+  const saved = [personal, ...await preparedFoods()];
+  const draft = pilotMeal("25 g cheese");
+  const picked = { ...draft, rows: [answerLine(draft.rows[0], "choice:variety", "processed")] };
+  for (const input of [picked, pilotMeal("cheese processed 25g"), pilotMeal("25 g processed dairy cheese"),
+    pilotMeal("25 g generic processed cheese"), parseMeal("25 g processed cheese")]) {
+    const meal = resolveMeal(input, saved);
+    assert.deepEqual(lookupItems(meal), []);
+    assert.equal(meal.rows[0].food.sourceId, "171290");
+    assert.equal(recipeNutrients(recipeForMeal(meal, "id", "")).calories, 92.75);
+  }
+  const generic = resolveMeal(picked, saved);
+  const byName = editMeal(generic, "Amul", undefined, pilot);
+  assert.equal(byName.rows[0].amount, "25");
+  assert.equal(byName.rows[0].id, generic.rows[0].id);
+  for (const input of [byName, pilotMeal("25 g Amul cheese processed"), pilotMeal("25 g processed cheese by Amul")]) {
+    const meal = resolveMeal(input, saved);
+    assert.equal(meal.rows[0].food.id, "my-pack");
+    assert.equal(recipeNutrients(recipeForMeal(meal, "id", "")).calories, 80);
+    assert.deepEqual(lookupItems(meal), []);
+  }
+  for (const text of ["25 g processed cheese spread", "25 ml processed cheese", "25 g low fat processed cheese"]) {
+    assert.notEqual(resolveMeal(pilotMeal(text), saved).rows[0].food?.sourceId, "171290");
+  }
+});
+
+test("a named loaf or cheese is a package lookup, not a generic estimate, even before the slice weight is known", async () => {
+  const { lookupItems } = load("food-resolution");
+  const { foodBatch } = await import("../lib/food-resolution.js");
+  const foods = await preparedFoods();
+  for (const [description, brand, product] of [
+    ["50g Moreish Multigrain Bread", "Moreish", "multigrain bread"],
+    ["1 slice Moreish Multigrain Bread", "Moreish", "multigrain bread"],
+    ["1 slice multigrain bread by Moreish", "Moreish", "multigrain bread"],
+    ["1 slice multigrain bread by New Baker", "New baker", "multigrain bread"],
+    ["1 slice Amul cheese", "Amul", "cheese slice"],
+    ["20g Amul cheese", "Amul", "cheese"],
+    ["30g Farmley makhana", "Farmley", "makhana"],
+  ]) {
+    const draft = resolveMeal(pilotMeal(description), foods);
+    const items = lookupItems(draft, undefined, description.startsWith("1 slice"));
+    assert.deepEqual(items, [{ key: draft.rows[0].id, brand, product, market: "IN", unit: "g", preparation: "as-sold" }], description);
+    const result = foodBatch({ requestId: crypto.randomUUID(), items });
+    assert.equal(result.items[0].brand, brand);
+  }
+  assert.deepEqual(lookupItems(pilotMeal("1 slice bread"), undefined, true), []);
+  assert.deepEqual(lookupItems(pilotMeal("Amul cheese 100 kcal")), []);
+});
+
+test("a brand miss requests just that product, rejects substitutions and cannot overwrite a changed brand", async () => {
+  const { lookupItems, parseReceipt, mergeResolution, markLookup } = load("food-resolution");
+  const meal = resolveMeal(pilotMeal("25 g Amul processed cheese, 40 g cheese processed Amul, ghee 100 kcal"), []);
+  const items = lookupItems(meal);
+  assert.deepEqual(items, [{ key: meal.rows[0].id, product: "processed cheese", brand: "Amul", market: "IN", preparation: "as-sold", unit: "g" }]);
+  const { foodBatch } = await import("../lib/food-resolution.js");
+  const requestId = crypto.randomUUID();
+  assert.doesNotThrow(() => foodBatch({ requestId, items }));
+  const pending = markLookup(meal, items, "pending");
+  const profile = { name: "Amul processed cheese", aliases: [], source: "catalog", id: crypto.randomUUID(),
+    unit: "g", portion: 100, portionLabel: "100 g", category: "Discovery", nutrients: { calories: 300 },
+    discovery: { method: "sourced", provider: "openai", preparation: "as-sold", checkedAt: Date.now(),
+      url: "https://labels.example.test/cheese", note: "Test package" } };
+  const response = food => ({ requestId, revision: 1, items: [{ key: items[0].key, status: "matched", food }] });
+  assert.throws(() => parseReceipt(response({ ...profile, name: "Generic processed cheese" }), requestId, items));
+  const receipt = parseReceipt(response(profile), requestId, items);
+  const resolved = mergeResolution(pending, items, receipt);
+  assert.equal(resolved.rows[1].food.id, profile.id);
+  assert.equal(isApproximateNutrition(resolved.rows[1].food), false);
+  assert.equal(recipeNutrients(recipeForMeal(resolved, "id", "")).calories, 195);
+  const single = { ...pending, rows: [pending.rows[0]] };
+  const changed = editMeal(single, "Britannia processed cheese", undefined, pilot);
+  assert.equal(mergeResolution(changed, items, receipt), changed);
+  assert.equal(lookupItems(changed)[0].brand, "Britannia");
+  assert.deepEqual(lookupItems({ ...meal, localOnly: true }), []);
+  assert.deepEqual(lookupItems(pilotMeal("Amul processed cheese")), []);
+  assert.equal(lookupItems(pilotMeal("25 g Amul processed cheese slices"))[0].product, "processed cheese slice");
+  assert.equal(lookupItems(pilotMeal("25 g cheese processed Example Dairy"))[0].brand.toLowerCase(), "example dairy");
+});
+
+test("local fallback uses complete recipe variants, then sends only eligible unresolved identities", async () => {
+  const { lookupItems } = load("food-resolution");
+  const foods = await preparedFoods();
+  const plain = resolveMeal(pilotMeal("100 g cooked oats"), foods);
+  assert.equal(plain.rows[0].food.sourceId, "173905");
+  assert.throws(() => recipeForMeal(plain, "id", ""), /estimate/i);
+  assert.deepEqual(lookupItems(plain), []);
+  const dosa = pilotMeal("100 g plain rice dosa").rows[0];
+  const cookedIn = key => resolveMeal({ title: "", rows: [answerLine(dosa, "choice:cooking_medium", key)] }, foods);
+  assert.equal(cookedIn("oil").rows[0].food.sourceId, "2343830");
+  assert.equal(cookedIn("ghee").rows[0].food, undefined);
+  assert.match(lookupItems(cookedIn("ghee"))[0].product, /ghee/);
+  const meal = resolveMeal(pilotMeal("25 g processed cheese, 100 g cooked toor dal, 70 g rice idli, ghee 100kcal"), foods);
+  assert.deepEqual(lookupItems(meal).map(i => [i.product, i.preparation]), [["toor dal", "cooked"], ["rice urad idli", "cooked"]]);
+  assert.throws(() => recipeForMeal(meal, "id", ""));
+  assert.deepEqual(lookupItems(pilotMeal("100 g cooked toor dal, milk")), []);
+  assert.deepEqual(lookupItems(screenMeal("100 g cooked toor dal", { intent: "unavailable" }, undefined, false, pilot).draft), []);
+});
+
+test("failure or unavailability keeps known ingredients local and cannot inherit a lookup grant", async () => {
+  const { lookupItems, mergeResolution } = load("food-resolution");
+  const prior = parseMeal("100g cooked rice, 50 g multigrain bread");
+  const items = lookupItems(prior);
+  prior.rows[1].lookup = { status: "needs_permission", requestId: "earlier", key: prior.rows[1].id };
+  const result = screenMeal("bread to 70 g", { intent: "unavailable" }, prior, true);
+  assert.equal(result.decision, "LOCAL_ONLY");
+  const local = resolveMeal(result.draft, await preparedFoods());
+  assert.equal(local.rows[0].food.id, "usda-169757");
+  assert.equal(local.rows[1].amount, "70");
+  assert.equal(local.rows[1].lookup, undefined);
+  assert.deepEqual(lookupItems(local), []);
+  assert.deepEqual(lookupItems(local, "earlier"), []);
+  assert.equal(mergeResolution(local, items, { items: [] }), local);
+  assert.deepEqual(lookupItems(screenMeal("add 20g pesto", { intent: "food" }, local, true).draft), []);
+});
 
 test("whole-meal preflight never reads even a warm index until every question is answered", () => {
   const unavailable = new Proxy([], { get() { assert.fail("preflight touched food data"); } });
@@ -915,6 +2134,23 @@ test("cloud requests deduplicate only identical food identities and contain no p
   ]) assert.throws(() => parseReceipt(bad, id, items));
 });
 
+test("generic nutrition stays approximate after weighing and saving, but changing to a label removes the tag", async () => {
+  const foods = [...await preparedFoods(), ...pilot.packages];
+  const mixed = resolveMeal(pilotMeal("20 g raw chicken breast skinless, 20 g Amul Pure Milk Cheese Slices"), foods);
+  assert.deepEqual(mixed.rows.map(row => isApproximateNutrition(row.food)), [true, false]);
+  const entry = mealEntry(recipeForMeal(mixed, "meal", ""), "Lunch");
+  const saved = diarySchema.parse(withEntry(emptyDiary, "2026-12-22", entry));
+  const reopened = draftFromRecipe(saved.days["2026-12-22"].entries[0].meal);
+  assert.deepEqual(reopened.rows.map(row => isApproximateNutrition(row.food)), [true, false]);
+  const chicken = answerLine(reopened.rows[0], "amount", "25");
+  assert.equal(isApproximateNutrition(chicken.food), true);
+  for (const source of ["barcode", "manual"]) {
+    const label = { ...catalog[0], id: "my-chicken", name: "Chicken breast", source, unit: "g", aliases: [] };
+    assert.equal(isApproximateNutrition(replaceLineFood(chicken, label).food), false);
+  }
+  assert.equal(isApproximateNutrition(resolveMeal(pilotMeal("50 g white bread"), foods).rows[0].food), true);
+});
+
 test("a discovered estimate requires approval and keeps its attribution on recipe sync without becoming a personal label", async () => {
   const { lookupItems, mergeResolution } = load("food-resolution");
   const meal = parseMeal("150 g homemade dal");
@@ -931,6 +2167,7 @@ test("a discovered estimate requires approval and keeps its attribution on recip
   const batch = foodLibraryBatch(libraryBatch(saved));
   assert.equal(batch.changes.length, 1);
   assert.equal(batch.changes[0].value.ingredients[0].food.discovery.method, "estimate");
+  assert.equal(isApproximateNutrition(draftFromRecipe(batch.changes[0].value).rows[0].food), true);
   assert.equal(reviewIssue(draftFromRecipe(recipe).rows[0]), "");
   assert.equal(recipeNutrients(recipe).protein, undefined);
 });
@@ -961,9 +2198,194 @@ test("a label scan prefers the printed per-100 column and never takes a missing 
     "Total Fat (g) 0 0 0%", "Total sugars (g) 0.8 3.2", "Added sugars (g) 0 0", "Carbohydrate (g) 3.6 2%",
     "Sodium (mg) 22.5 90 1%", "Saturated fat (g) <0.1 <0.3"]);
   assert.deepEqual(reading, {
-    name: "Plain Curd", basis: 100, unit: "g",
-    values: { calories: 80, protein: 8, fat: 0, sugar: 3.2, sodium: 90 },
+    name: "Plain Curd", basis: 100, unit: "g", servingSize: 25,
+    values: { calories: 80, protein: 8, fat: 0, sugar: 3.2, addedSugar: 0, sodium: 90 },
   });
+});
+
+test("a measured brand with multiple checked packs keeps the weight and only looks up unresolved companions", async () => {
+  const { lookupItems } = load("food-resolution");
+  const foods = [...await preparedFoods(), ...pilot.packages];
+  const draft = resolveMeal(pilotMeal("2 boiled eggs, 54 g chicken salami, 20 g Amul cheese"), foods);
+  const [eggs, salami, cheese] = draft.rows;
+  assert.equal(cheese.food, undefined);
+  assert.deepEqual(questions(cheese).map(q => q.field), ["product"]);
+  assert.deepEqual(lookupItems(draft), []);
+  const pack = cheese.lookup.choices.find(food => food.name === "Amul Slice-on-Slice");
+  const chosen = answerLine(cheese, "product", pack.id);
+  assert.equal(chosen.amount, "20");
+  assert.equal(chosen.food.id, pack.id);
+  assert.equal(chosen.counted, undefined);
+  const ready = resolveMeal({ ...draft, rows: [eggs, salami, chosen] }, foods);
+  assert.deepEqual(lookupItems(ready).map(item => item.product), ["chicken salami"]);
+  const other = resolveMeal(pilotMeal("20 g Amul cheese block"), foods);
+  assert.deepEqual(lookupItems(other).map(item => [item.brand, item.product]), [["Amul", "cheese block"]]);
+});
+
+test("a reported fruit size offers measured references but does not authorize a weight", async () => {
+  const { mealClauses } = load("meal-planner");
+  const { portionBases } = load("portion-references");
+  for (const [text, name, count, grams] of [["a small banana", "Banana", 1, 101], ["two large apples", "Apples", 2, 223]]) {
+    const [row] = pilotMeal(text).rows;
+    assert.equal(row.label, name);
+    assert.equal(row.amount, "");
+    assert.equal(portionInput(row).serving.quantity, count);
+    assert.ok(portionBases(row).some(basis => basis.grams === grams));
+    assert.deepEqual(questions(row).map(q => q.field), ["amount"]);
+    assert.equal(answerLine(row, "basis", String(grams)).amount, String(count * grams));
+  }
+  assert.equal(pilotMeal("a small banana 95g").rows[0].amount, "95");
+  assert.equal(portionBases(pilotMeal("a small banana smoothie").rows[0]).length, 0);
+  const text = "a small banana";
+  const clauses = mealClauses(text, await checkLunaReading(text, [
+    { phrase: "banana", food: "banana", portion: "a", each: "", basis: "", energy: "", role: "eaten" },
+  ]));
+  assert.equal(clauses[0].phrase, text);
+});
+
+test("portion edits prefer an explicit count and let the member resolve a genuine tie", async () => {
+  const { mealClauses } = load("meal-planner");
+  const edit = "Make that 2 slices";
+  const proposed = { phrase: "2 slices", food: "Cheese", portion: "2 slices", each: "", basis: "", energy: "", role: "eaten" };
+  const clauses = mealClauses(edit, await checkLunaReading(edit, [proposed], ["Cheese", "Bread"]));
+  assert.equal(clauses[0].food, "");
+  assert.equal(clauses[0].portion, "2 slices");
+  assert.equal((await checkLunaReading(edit, [proposed], ["Apple"])).status, "unclear");
+  const { PortionTargetQuestion } = load("meal-input");
+  const first = resolvePortions(pilotMeal("1 slice Amul regular cheese, 50 g white bread"), [], pilot.packages);
+  const changed = editMeal(first, "Make that 2 slices", undefined, pilot);
+  assert.equal(changed.rows[0].amount, "40");
+  assert.equal(changed.rows[1], first.rows[1]);
+  for (const [draft, text, amounts] of [
+    [resolvePortions(pilotMeal("1 slice Amul regular cheese, 1 slice Amul A+ cheese"), [], pilot.packages),
+      "Make that 2 slices", ["20", "40"]],
+    [pilotMeal("100g apple, 80g banana"), "Make it 120g", ["100", "120"]],
+  ]) {
+    assert.throws(() => editMeal(draft, text, undefined, pilot), error =>
+      error instanceof PortionTargetQuestion && error.rows.every((row, i) => row === draft.rows[i]));
+    const result = screenMeal(text, { intent: "food" }, draft, true, pilot, draft.rows[1].id);
+    assert.deepEqual(result.draft.rows.map(row => row.amount), amounts);
+    assert.equal(result.draft.rows[0], draft.rows[0]);
+    assert.throws(() => editMeal(draft, text, undefined, pilot, "stale"), /ingredient changed/);
+  }
+});
+
+test("package counts use exact SKU facts, never a convenient slice weight; edits and history preserve the basis", async () => {
+  const { lookupItems } = load("food-resolution");
+  const { foodLibraryBatch } = await import("../lib/food-library.js");
+  const resolve = text => resolvePortions(pilotMeal(text), [], pilot.packages);
+  const ambiguous = resolve("1 slice Amul cheese");
+  const row = ambiguous.rows[0];
+  assert.equal(row.amount, "");
+  assert.deepEqual(questions(row).map(q => q.field), ["product"]);
+  assert.deepEqual(lookupItems(ambiguous, undefined, true), []);
+  const chosen = row.lookup.choices.map(food => answerLine(row, "product", food.id));
+  assert.deepEqual(chosen.map(r => r.amount), ["20", "20", "15"]);
+  assert.deepEqual(chosen.map(r => r.food.nutrients.calories), [311, 316, 358]);
+  const two = resolve("two slices of Amul Pure Milk cheese");
+  assert.equal(two.rows[0].amount, "40");
+  const saved = recipeForMeal(two, "two", "");
+  const entry = mealEntry(saved, "Lunch");
+  assert.equal(entry.nutrients.calories, 124.4);
+  assert.equal(entry.nutrients.cholesterol, 30);
+  assert.equal(entry.nutrients.transFat, 0);
+  assert.match(entry.portion, /2 slices.*40 g/);
+  const batch = libraryBatch(savePersonalRecipe(emptyDiary, saved));
+  const copy = foodLibraryBatch(batch).changes[0].value;
+  assert.equal(draftFromRecipe(copy).rows[0].fromPack, true);
+  assert.equal(draftFromRecipe(copy, .5).rows[0].amount, "20");
+  const changed = answerLine(two.rows[0], "amount", "45");
+  assert.equal(recipeForMeal({ ...two, rows: [changed] }, "edited", "").ingredients[0].counted, undefined);
+  assert.equal(editMeal(two, "make it 3 slices").rows[0].amount, "60");
+  assert.throws(() => editMeal({ ...two, rows: [changed] }, "1 slice"), /measured weight/);
+  assert.throws(() => editMeal(resolve("1 slice Amul regular cheese, 1 slice Amul A+ cheese"), "2 slices"), /one product/);
+  assert.equal(saved.ingredients[0].amount, 40);
+  const tampered = structuredClone(batch);
+  tampered.changes[0].value.ingredients[0].amount = 42;
+  assert.throws(() => foodLibraryBatch(tampered));
+  assert.equal(resolve("1 slice Amul A+ cheese").rows[0].food.nutrients.calcium, 950);
+  assert.equal(resolve("2 slices Amul Slice-on-Slice cheese").rows[0].amount, "30");
+  assert.equal(resolve("1 slice Amul Pure Milk cheese 22 g").rows[0].amount, "22");
+  for (const text of ["1 slice cheese", "1 slice Amul lite cheese", "1 packet Amul cheese", "1 slice Amul cheese block"]) {
+    assert.equal(resolve(text).rows[0].amount, "", text);
+  }
+});
+
+test("the inspected Moreish label answers grams in either word order but never treats a serving as one slice", async () => {
+  const { lookupItems } = load("food-resolution");
+  const { foodLibraryBatch } = await import("../lib/food-library.js");
+  for (const name of ["Moreish Multigrain Bread", "multigrain bread by Moreish"]) {
+    const draft = resolvePortions(pilotMeal(`1 slice ${name}`), [], pilot.packages);
+    const line = draft.rows[0];
+    assert.equal(line.food.pack.servingSize, 50);
+    assert.equal(line.amount, "");
+    assert.match(questions(line)[0].message, /No verified weight per slice/);
+    assert.deepEqual(lookupItems(draft, undefined, true), []);
+    const weighed = { ...draft, rows: [answerLine(line, "amount", "25")] };
+    assert.equal(recipeNutrients(recipeForMeal(weighed, "slice", "")).calories, 69.5);
+    const meal = resolveMeal(pilotMeal(`50 g ${name}`), pilot.packages);
+    const recipe = recipeForMeal(meal, "weighed", "");
+    assert.equal(recipeNutrients(recipe).calories, 139);
+    assert.equal(recipeNutrients(recipe).protein, 5);
+    assert.deepEqual(lookupItems(meal), []);
+    const snapshot = foodLibraryBatch(libraryBatch(savePersonalRecipe(emptyDiary, recipe))).changes[0].value;
+    assert.equal(snapshot.ingredients[0].food.pack.fromPhoto, true);
+    assert.equal(new URL(snapshot.ingredients[0].food.catalog.sourceUrl).hostname, "blinkit.com");
+  }
+  assert.equal(resolveMeal(pilotMeal("50 g Moreish Brown Bread"), pilot.packages).rows[0].food, undefined);
+});
+
+test("only a screened named package can resolve before grams, and the count never leaves the device", () => {
+  const { lookupItems, parseReceipt, mergeResolution } = load("food-resolution");
+  const text = "1 scoop of Amul whey, 2 scoops of Amul whey, ghee 100 kcal";
+  const draft = pilotMeal(text);
+  assert.deepEqual(lookupItems(draft), []);
+  const items = lookupItems(draft, undefined, true);
+  assert.deepEqual(items, [{ key: draft.rows[0].id, brand: "Amul", product: "whey", preparation: "as-sold", market: "IN", unit: "g" }]);
+  assert.deepEqual(lookupItems({ ...draft, localOnly: true }, undefined, true), []);
+  for (const input of ["bread", "2 slices of bread", "1 scoop whey", "1 scoop Amul whey, rice", "Amul whey", "1 cup Amul milk"]) {
+    assert.deepEqual(lookupItems(pilotMeal(input), undefined, true), [], input);
+  }
+  const requestId = crypto.randomUUID();
+  const profile = { id: crypto.randomUUID(), name: "Amul whey", source: "catalog", category: "Discovery", aliases: [],
+    unit: "g", portion: 100, portionLabel: "100 g", nutrients: { calories: 370, protein: 75 },
+    discovery: { method: "sourced", provider: "openai", checkedAt: Date.now(), preparation: "as-sold", note: "Fixture", url: "https://labels.example.test/whey" },
+    pack: { version: 1, market: "IN", basis: 60, servings: [{ unit: "scoop", count: 2, amount: 60, evidence: "label" }] } };
+  const receipt = parseReceipt({ requestId, revision: 1, items: [{ key: items[0].key, status: "matched", food: profile }] }, requestId, items);
+  assert.deepEqual(mergeResolution(draft, items, receipt).rows.map(r => r.amount), ["30", "60", ""]);
+  const corrected = { ...draft, rows: [answerLine(draft.rows[0], "amount", "28")] };
+  assert.equal(mergeResolution(corrected, items, receipt).rows[0].amount, "28");
+  const noEvidence = structuredClone(receipt);
+  noEvidence.items[0].food.pack.servings = [];
+  assert.equal(mergeResolution(draft, items, noEvidence).rows[0].amount, "");
+});
+
+test("printed count, nutrition column and barcode serving are separate facts", () => {
+  const reading = readNutritionLabel(["Nutrition information", "Serving size: 2 biscuits (30 g)", "Per 100 g",
+    "Calories 400", "Total sugars 8 g", "Added sugars 2 g", "Trans fat 0 g", "Cholesterol 9 mg", "Sodium 80 mg"]);
+  assert.equal(reading.basis, 100);
+  assert.deepEqual(reading.servings, [{ unit: "biscuit", count: 2, amount: 30, evidence: "label" }]);
+  assert.equal(reading.values.cholesterol, 9);
+  assert.equal(reading.values.addedSugar, 2);
+  assert.deepEqual(readNutritionLabel(["Net 100 g (5 slices × 20 g)", "Per 100 g", "Energy 311 kcal"]).servings,
+    [{ unit: "slice", count: 1, amount: 20, evidence: "label" }]);
+  const pack = readNutritionLabel(["5 slices", "Net weight: 100 g (5U x 20 g)", "Serving size 20 g", "Amount per 100 g", "Energy 311 kcal"]);
+  assert.equal(pack.net, 100);
+  assert.equal(pack.servings[0].amount, 20);
+  assert.equal(readNutritionLabel(["Per 100 g", "Energy 100 kcal", "25 g per sachet"]).servings[0].amount, 25);
+  assert.equal(readNutritionLabel(["Net 100 g (5 slices × 30 g)", "Per 100 g", "Energy 311 kcal"]).servings, undefined);
+  for (const lines of [["Serving size: 20g"], ["Serving size 1 slice (20 g)", "Serving size 1 slice (25 g)"],
+    ["Serving size: 1 sachet (20 ml)"], ["Serving size: about 1 scoop (20 g)"]]) {
+    assert.equal(readNutritionLabel(["Per 100 g", "Calories 400", ...lines]).servings, undefined);
+  }
+  const product = { product_name: "Test crackers", serving_quantity_unit: "g", serving_quantity: 30,
+    serving_size: "2 biscuits (30g)", nutriments: { "energy-kcal_100g": 400, cholesterol_100g: .02, "trans-fat_100g": 0, iodine_100g: .000025 } };
+  const food = productFood("3017620422003", { product });
+  assert.equal(food.nutrients.cholesterol, 20);
+  assert.deepEqual(food.pack.other, [{ name: "Iodine", unit: "µg", value: 25 }]);
+  assert.equal(resolvePortions(parseMeal("3 biscuits Test crackers"), [food]).rows[0].amount, "45");
+  const plain = productFood("3017620422003", { product: { ...product, serving_size: "30 g" } });
+  assert.equal(resolvePortions(parseMeal("3 biscuits Test crackers"), [plain]).rows[0].amount, "");
 });
 
 test("nutrition labels keep weight, volume, units and missing values distinct", () => {

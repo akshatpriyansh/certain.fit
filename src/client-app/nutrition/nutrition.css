@@ -145,6 +145,18 @@ html[data-certain-ios-wallpaper-panels] .ca-app-native .nt-summary {
 .nt-macros progress { accent-color: var(--nt-macro); }
 
 .nt-ingredient-nutrition { display: grid; gap: 5px; min-width: 0; font-variant-numeric: tabular-nums; }
+.nt-approximate {
+  display: inline-block;
+  margin-inline-end: 5px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  color: var(--certain-ios-companion, var(--nt-text));
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  font-size: .7rem;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+}
 .nt-nutrition-line {
   display: flex;
   flex-wrap: wrap;

@@ -92,6 +92,24 @@ const voiceStorage = {
   read: path => voiceFiles.get(path),
   remove: path => voiceFiles.delete(path),
 };
+async function mealFixture() {
+  const { PGlite } = await import("@electric-sql/pglite");
+  const { pilotResolver } = await import("./food-pilot-lookup.mjs");
+  const { plannerReply } = await import("./fixtures/planner-replies.mjs");
+  return pilotResolver(new PGlite(), {
+    FOOD_LOOKUP_MEAL_PLANNER: "1", FOOD_LOOKUP_PROVIDER: "openai", FOOD_LOOKUP_MODEL: "gpt-6-luna", OPENAI_API_KEY: "fixture",
+    FOOD_LOOKUP_MEMBER_LIMIT: "4", FOOD_LOOKUP_RESERVE_MICRO_USD: "10000",
+    FOOD_LOOKUP_DAILY_MICRO_USD: "120000", FOOD_LOOKUP_MONTHLY_MICRO_USD: "500000",
+  }, async (_url, init) => {
+    const { mode } = JSON.parse(JSON.parse(init.body).input);
+    if (mode !== "read" && mode !== "reply") throw new Error("Unexpected planner fixture request.");
+    const text = JSON.stringify(plannerReply("edit-count", mode));
+    return Response.json({ status: "completed", output: [
+      { type: "message", status: "completed", content: [{ type: "output_text", text }] },
+    ] });
+  });
+}
+const planner = process.env.CERTAIN_PLANNER_FIXTURE === "1" ? await mealFixture() : null;
 const server = createServer(async (req, res) => {
   const respond = (status, body) => {
     res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
@@ -130,7 +148,8 @@ const server = createServer(async (req, res) => {
     return respond(200, { saved: true, accepted: events.length });
   }
   const url = new URL(req.url, "http://127.0.0.1");
-  if (!["/api/mobile/coaching","/api/mobile/coaching/voice","/api/mobile/sync/habits","/api/mobile/sync/food-library","/api/mobile/foods/resolve"].includes(url.pathname)) return respond(404, { error: "Unknown fixture route." });
+  const meal = url.pathname === "/api/mobile/foods/meal" && req.method === "POST";
+  if (!meal && !["/api/mobile/coaching","/api/mobile/coaching/voice","/api/mobile/sync/habits","/api/mobile/sync/food-library","/api/mobile/foods/resolve"].includes(url.pathname)) return respond(404, { error: "Unknown fixture route." });
   const rest = async (path, options = {}) => {
     const now = new Date().toISOString();
     if (path.startsWith("app_weekly_checkins")) {
@@ -166,6 +185,7 @@ const server = createServer(async (req, res) => {
     }
     let data = "";
     for await (const chunk of req) data += chunk;
+    if (meal) return respond(200, planner ? await planner("meal", JSON.parse(data)) : { status: "disabled" });
     if (url.pathname === "/api/mobile/foods/resolve") {
       const { requestId, items } = foodBatch(JSON.parse(data));
       if (items.length === 1 && items[0].product === "chicken sausages" && items[0].preparation === "as-sold") {

@@ -299,7 +299,11 @@ the person can do more.
 ### Nutrition diary and coach handoff
 
 1. In **Nutrition**, select a day and tap **Log meal** above the app tabs.
-   Type a whole meal or use **Dictate**. Include ingredient weights in grams.
+   Type a whole meal or use **Dictate**. Use the units you know: counts,
+   pieces, spoons, weights or volumes. For example, `2 boiled eggs and
+   1 tbsp olive oil` keeps both portions. Two boiled eggs use a standard
+   100 g without shells unless you supply a different weight. For the oil,
+   choose a supported reference, give the weight per spoon, or enter a measured total.
    For example, `350 g raw bone-in mutton, 40 g curd, 10 g mustard oil`.
    Tap **Log meal** inside the card to see every ingredient. Answer the
    highlighted questions or dictate a correction. Tap **Log meal** again
@@ -353,18 +357,32 @@ only to the Nutrition main frame in the active account's WebKit store. It
 uses Apple’s on-device Foundation Models on compatible iOS 26+ devices when
 available. This path does not automatically escalate to
 [Private Cloud Compute](docs/member-api.md#private-cloud-compute-preflight).
-Simple descriptions bypass the model. For complex text the phone can start
-after a 400 ms pause and reuse the same extraction on submit. A changed
-description cancels the old request. Quantities and preparation must be
+Apple Intelligence only classifies intent. The phone can start after a
+350 ms pause and reuse that classification on submit. A changed
+description cancels the old check. Quantities and preparation must be
 grounded in the user's text or supplied by the member, not guessed. The
 diary calculates nutrients locally and never auto-saves a model result.
-Without model support, enter measured ingredients separated by commas,
-search manually or scan. Direct dictation requires permission and an
+The [50-family question guide](docs/food-clarifications.md) is shared by
+Nutrition and **Home → Had something else**, even without the model. Counts
+and selected per-item weights belong to the saved meal, not the public food.
+Direct dictation requires permission and an
 available on-device speech recognizer. Otherwise use keyboard dictation.
-No microphone recording, raw prompt or model transcript is sent to the API.
+No microphone recording is sent to the API. In the
+[five-credit planner](docs/meal-resolution.md#five-ai-meal-credits), **Use Luna**
+explicitly sends the submitted text and same-meal replies to OpenAI via Certain
+for structured validation and missing options. Typing, manual logging,
+structured edits and recipe reuse do not spend a meal credit.
 
-**Diagnosing a missing food.** If **Meal details** shows the right name and
-weight but asks for a match, check the personal library and the active
+**Automatic nutrition.** The ingredient card checks exact private labels,
+published foods and known generic estimates before asking the resolver.
+`50 g white bread` shows 133 kcal without a nutrition discovery call. For a real miss
+the signed-in app checks Certain, then asks **Allow once** before sending
+only the unresolved food identities to the configured provider. Totals
+appear before accepting an estimate, not before resolving the food.
+The [loopback browser pilot](docs/meal-resolution.md#browser-pilot-lookup)
+uses its own local database and optional server-side developer key.
+
+**Diagnosing a missing food.** Check the personal library and the active
 ingredient catalogue before troubleshooting Apple Intelligence. For example,
 `cooked rice 100g` needs the v2 catalogue or a personal cooked rice label.
 The first release's snapshot did not contain cooked ingredients.

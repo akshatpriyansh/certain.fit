@@ -6,6 +6,7 @@ import { confirmsHabitBatch, habitBatch } from "../../lib/habits.js";
 import { confirmsFoodLibrary, foodLibraryBatch } from "../../lib/food-library.js";
 import { resolutionRequest } from "../../lib/food-resolution.js";
 import { foodService, runFoodJobs } from "../../lib/food-provider.js";
+import { mealPlannerEnabled, mealPlannerRequest } from "../../lib/meal-planner.js";
 import { authorizedWorker, deliverProgrammePushes, registerProgrammeDevice } from "../../lib/programme-push.js";
 
 const MAX_REPORT_BYTES = 25 * 1024 * 1024;
@@ -577,10 +578,18 @@ export default async function handler(req, res) {
       }
     }
 
+    if (route === "foods/meal") {
+      if (req.method !== "POST") return res.status(405).json({ error: "Use POST." });
+      const result = await mealPlannerRequest((path, options) => sbRest(sb, path, options),
+        identity.workosUserId, parseJsonBody(req));
+      return res.status(200).json(result);
+    }
+
     if (route === "foods/resolve" || route === "foods/report" || route.startsWith("foods/resolutions/")) {
       const rest = (path, options) => sbRest(sb, path, options);
       const owner = identity.workosUserId;
-      const result = await resolutionRequest(rest, owner, req.method, route, parseJsonBody(req), foodService());
+      const result = await resolutionRequest(rest, owner, req.method, route, parseJsonBody(req), foodService(),
+        mealPlannerEnabled(process.env));
       if (route === "foods/resolve" && result.items.some(item => item.status === "pending")) {
         waitUntil(runFoodJobs(rest, owner, result.requestId).catch(() => console.warn("Food lookup worker interrupted.")));
       }

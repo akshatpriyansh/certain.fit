@@ -59,7 +59,8 @@ fictional `PUT /daily-checkin` body:
 | `POST` or `PATCH /sync/telemetry` | `summary`, `workouts` (up to 40), `measurements` (120), `nutrition_days` (30), optional string `backup_snapshot` (2,000,000 UTF-8 bytes). At least one section. | Check `synced`, `partial_updates`, `activity_version`, `backup_saved`, `updated_at`. Acknowledge a pending backup only when it was actually saved. |
 | `POST /sync/habits` | `habits`, `entries`, integer `cursor` starting at 0. At most 300 registrations and edits combined. | `habits`, `entries`, `accepted`, `cursor`, `more`. Apply winning edits, persist the returned cursor and repeat while `more`. |
 | `POST /sync/food-library` | `cursor` starting at 0 and `changes` (0–8 saved foods or recipes). Both tiers. | `items`, `cursor`, `more`. A successful write returns the stored item, not just a count. |
-| `POST /foods/resolve` | Section 14. `requestId` (UUID), 1–40 unique `items` with product, optional brand, market, preparation, unit and key. For an approved external request only, include `consent` tied to a prior request. | `requestId`, `revision`, `provider` and ordered `items` with matches, choices, pending work, permission requirements or explicit misses. |
+| `POST /foods/meal` | Section 17. Authenticated `balance`, `read`, `reply`, `options` or `close`. See [meal credits](meal-resolution.md#five-ai-meal-credits). | Status, available credits and reset instant. A validated response returns positions in the submitted text or generic options, not a saved meal. |
+| `POST /foods/resolve` | Section 14. `requestId` (UUID), 1–40 unique `items` with product, optional brand, market, preparation, unit and key. With section 17 enabled include the active `mealId` for both permission and dispatch. For an approved external request only, include `consent` tied to a prior request. | `requestId`, `revision`, `provider` and ordered `items` with matches, choices, pending work, permission requirements or explicit misses. |
 | `GET /foods/resolutions/{requestId}` | Section 14. Own receipt only, no body. | Same response, updated job results. Never starts a provider call. |
 | `POST /foods/report` | Section 14. `foodId` (private discovery UUID). | `reported: true` after invalidation. Does not change the diary or another account. |
 | `GET /events` | `limit` defaults to 50; maximum 200 | Recent account events, sorted by occurrence time. |
@@ -131,13 +132,67 @@ Habit registrations contain `key`, `title`, `category`, `started_on` and
 ## Private food library
 
 See [meal resolution and rollout](meal-resolution.md#rollout-and-rollback)
-for section 14, the `certainFoodResolution` handler and publication. These
+for sections 14–16, the `certainFoodResolution` handler and publication. These
 routes require a separate migration; do not infer deployment from this file.
 Discovery snapshots can be ingredients of a saved recipe, never standalone
 private label uploads. The `discovery` field distinguishes a sourced match
 from an explicitly accepted estimate, and retains method, provider, checked
 time, preparation, note and optional HTTPS citation. A reviewed package
 instead has `catalog` with optional `sourceUrl`, `brand` and `product`.
+
+On an exact generic miss, [section 16](meal-resolution.md#shared-generic-estimates)
+may return a previous OpenAI `estimate` without a new grant or paid call,
+even when the provider is off. The member receives their own discovery ID;
+`/foods/report` invalidates only that private association. An estimate is
+not a package label. A new automated [package lookup](meal-resolution.md#required-web-search-for-a-new-label)
+requires OpenAI web search and a matching product citation. Never strip
+the brand or accept a text-only model answer when the search is unavailable.
+`pack.fromPhoto: true` on a new sourced discovery means the exact product's
+public pack images were read and its core nutrition was corroborated against
+that SKU's per-100 metadata. `discovery.url` links to the product page, not
+the image CDN. No member photo is sent. Extra nutrients without corroboration
+are omitted. A UI may display `servingSize` but only `pack.servings` can
+convert a named count to grams or ml.
+
+`food.pack` is optional, including on older saved foods. See
+[counted packages](meal-resolution.md#counted-packages-and-complete-labels).
+For a printed column per 40 g and an explicit two-slice serving:
+
+```json
+{
+  "version": 1, "market": "IN", "basis": 40, "net": 200, "servingSize": 40,
+  "servings": [{ "unit": "slice", "count": 2, "amount": 40, "evidence": "label" }]
+}
+```
+
+`basis`, `net`, `servingSize` and declaration `amount` use `food.unit`.
+The optional `gtin` must pass its check digit. Optional `other` contains
+additional printed `{name, unit, value}` rows normalized to the same 100-unit
+basis as `nutrients`. An ingredient with `counted: {unit: "slice", quantity: 3}`
+must have `amount: 60` for the example above. A measured edit drops `counted`;
+it never changes the label or an earlier snapshot. Do not combine `counted`
+with the bone-in `packGrams` fields.
+
+`ingredient.serving` is a separate, optional record for a confirmed
+non-pack portion. For example, `{"unit":"egg","quantity":2,"gramsEach":50,"reference":173424}`
+belongs to a 100 g ingredient. `reference` is the numeric USDA ID for a
+reference portion, including the standard counted whole egg rule; omit it for a member-entered per-item
+weight. A serving requires a supported unit and a gram-based food, and the
+quantity times the weight per item, rounded to three decimals, must agree
+with the saved total. It cannot coexist with `counted` or `packGrams`.
+Both the diary and sync handler validate this. A later total-weight edit
+removes the serving from that snapshot. Neither the unit nor the per-item
+weight can create a reusable label fact, and neither goes to food discovery.
+
+Release the API validator before the hosted diary; older API builds reject
+unknown ingredient fields. The private library already stores structured
+JSON, so there is no DDL or backfill. Existing grams-only recipes and
+verified pack counts remain valid. Exercise
+`ClientTabsTests/testMealLoggerRetainsEggsAndTablespoonsAcrossSaveAndCorrection`
+with a fresh local fixture. After saving two boiled eggs by count and a
+tablespoon of olive oil, reopen the entry and verify both original units.
+`Make it 3 eggs` must change only the egg count and its weight (150 g),
+not the spoon or the original saved recipe.
 
 This is a collection of reusable items, not a backup of the diary, an AI
 transcript, or a submission to the public catalogue. Store the original label
@@ -349,7 +404,6 @@ Source: [mobile router](../api/mobile/index.js), [coaching](../lib/coaching.js),
 [database schema](../supabase/schema.sql). Update the corresponding contract
 and fixture together. Run `node --test scripts/test-coaching.mjs` and
 `npm run test:nutrition` before releasing a member sync change.
-
 ## Coach programme notifications
 
 The CRM optionally uses `publish_coach_programme_alert` instead of the

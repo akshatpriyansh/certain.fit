@@ -3,13 +3,14 @@ import type { NutrientTotals } from "./nutrition/model";
 type NativeMessageBridge = { postMessage: (message: unknown) => void };
 type FoodLibraryBridge = { postMessage: (batch: string) => Promise<string> };
 export type FoodResolutionBridge = { postMessage: (message: {
-  action: "resolve" | "status" | "report"; payload: string;
+  action: "resolve" | "status" | "report" | "meal"; payload: string;
 }) => Promise<string> };
 type MealInputBridge = { postMessage: (message: {
-  action: "capabilities" | "interpret" | "dictate" | "scanLabel" | "finish" | "cancel";
+  action: "capabilities" | "preflight" | "dictate" | "scanLabel" | "finish" | "cancel";
   id?: string;
   text?: string;
   items?: string[];
+  extract?: false;
   photo?: string;
 }) => Promise<unknown> };
 type NativeWindow = Window & {
@@ -30,14 +31,60 @@ export function foodLibraryBridge(): FoodLibraryBridge | undefined {
   return (window as NativeWindow).webkit?.messageHandlers?.certainFoodLibrary;
 }
 
+function pilotMarker() {
+  if (typeof window !== "undefined" && !isEmbeddedClient && window.location?.hostname === "127.0.0.1") {
+    return document.querySelector<HTMLMetaElement>('meta[name="certain-food-pilot"]');
+  }
+}
+
+export function pilotLunaDiagnostics() {
+  return !getBridge() && pilotMarker()?.dataset.lunaDiagnostics === "local";
+}
+
+async function pilotRequest(action: string, body: string, signal: AbortSignal) {
+  const response = await fetch(`/__food-pilot/${action}`, {
+    method: "POST", credentials: "omit", redirect: "error", signal,
+    headers: { "Content-Type": "application/json", "X-Certain-Pilot": "1",
+      ...(action === "meal" && pilotLunaDiagnostics() && { "X-Certain-Luna-Diagnostics": "1" }) }, body,
+  });
+  if (!response.ok) throw new Error(`Local meal request failed (${response.status}).`);
+  return response.text();
+}
+
+export const pilotFoodBridge: FoodResolutionBridge = {
+  postMessage: ({ action, payload }) =>
+    pilotRequest(action, action === "status" ? JSON.stringify(payload) : payload, AbortSignal.timeout(40000)),
+};
+
+const pendingMeals = new Map<string, AbortController>();
+const pilotMealBridge: MealInputBridge = {
+  async postMessage({ action, id, text, items }) {
+    if (action === "capabilities") return { preflight: true, mealPlanner: true, dictate: false, scanLabel: false };
+    if (action === "cancel") {
+      pendingMeals.get(id)?.abort();
+      return;
+    }
+    if (action !== "preflight" || !id) throw new Error("Unsupported local meal action.");
+    const controller = new AbortController();
+    pendingMeals.set(id, controller);
+    try {
+      return await pilotRequest("preflight", JSON.stringify({ text, items, extract: false }), controller.signal);
+    } finally {
+      pendingMeals.delete(id);
+    }
+  },
+};
+
 export function foodResolutionBridge(): FoodResolutionBridge | undefined {
-  if (typeof window === "undefined" || !getBridge()) return undefined;
-  return (window as NativeWindow).webkit?.messageHandlers?.certainFoodResolution;
+  if (typeof window === "undefined") return;
+  if (getBridge()) return (window as NativeWindow).webkit?.messageHandlers?.certainFoodResolution;
+  if (pilotMarker()) return pilotFoodBridge;
 }
 
 export function mealInputBridge(): MealInputBridge | undefined {
-  if (typeof window === "undefined" || !getBridge()) return undefined;
-  return (window as NativeWindow).webkit?.messageHandlers?.certainMealInput;
+  if (typeof window === "undefined") return;
+  if (getBridge()) return (window as NativeWindow).webkit?.messageHandlers?.certainMealInput;
+  if (pilotMarker()?.dataset.apple === "local") return pilotMealBridge;
 }
 
 export const isEmbeddedClient =

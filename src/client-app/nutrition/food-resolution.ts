@@ -1,7 +1,12 @@
 import { z } from "zod";
-import { foodResolutionBridge } from "../app-host";
+import { isLookupName, mealTextRisk } from "../../../lib/meal-guard.js";
+import { foodResolutionBridge, pilotFoodBridge } from "../app-host";
 import { catalogRevision, refreshIfDue } from "./catalog-cache";
-import { productIdentity, matchesState, questions, type MealDraft, type MealLine } from "./meal-input";
+import { choiceLookup } from "./food-clarifications";
+import { processedCheeseIdentity } from "./food-products";
+import { productIdentity, matchesState, missingPackWeight, questions, type MealDraft, type MealLine } from "./meal-input";
+import { typedFood } from "./meal-preflight";
+import { packageIdentity, withPackageAmount } from "./pack-portions";
 import { foodSchema, type Food } from "./model";
 
 const itemSchema = z.object({
@@ -19,27 +24,48 @@ const receiptSchema = z.object({
 });
 type Receipt = z.infer<typeof receiptSchema>;
 export type Consent = { requestId: string; provider: "openai" | "google" };
-const ticketSchema = z.object({ requestId: z.string().uuid(), items: z.array(itemSchema).min(1).max(40), createdAt: z.number() });
+const ticketSchema = z.object({ requestId: z.string().uuid(), items: z.array(itemSchema).min(1).max(40),
+  createdAt: z.number(), mealId: z.string().uuid().optional() });
 type Ticket = z.infer<typeof ticketSchema>;
 const storedSchema = z.object({ food: foodSchema, revision: z.number(), expiresAt: z.number() });
 const identity = (item: LookupItem) => JSON.stringify([item.market, item.brand ?? "", item.product, item.preparation, item.unit]);
 
 function itemFor(row: MealLine): LookupItem | undefined {
   // Do not turn an unparsed sentence, recipe or personal label into a remote search term.
-  if (row.food || !row.phrase || /[,@/\\:;?!]|\d{7}|\b(?:my|weighed|breakfast|lunch|dinner|and|with|katori|tablespoons?|cups?)\b/i.test(row.label) ||
-      /[@/\\:]|\d{7}|\b(?:email|phone|allergy|allergic|diabetes|diabetic|medication|pregnant|doctor|diagnosed|prescription|https?)\b/i.test(row.phrase)) return;
+  if (row.previewCalories !== undefined || row.food || row.unparsed || row.confirm || !row.phrase ||
+      /[@/\\:]|\d{7}|\bdoctor\b/i.test(row.phrase) || mealTextRisk(row.phrase)) return;
+  const pack = packageIdentity(row);
+  if (pack) {
+    if (!isLookupName(pack.brand) || !isLookupName(pack.product)) return;
+    return { key: row.id, ...pack, unit: row.unit, market: "IN", preparation: "as-sold" };
+  }
+  if (row.clarification) {
+    const choice = choiceLookup(row.clarification, row.unit);
+    if (!choice || row.boneIn || !isLookupName(choice.product)) return;
+    return { key: row.id, market: "IN", unit: row.unit, ...choice };
+  }
+  if (/[,@/\\:;?!]|\b(?:katori|tablespoons?|cups?)\b/i.test(row.label)) return;
+  const cheese = processedCheeseIdentity(row.label);
+  if (cheese && (!cheese.brand || row.unit !== "g" || row.state)) return;
   const { product, brand } = productIdentity(row);
-  if (product.length > 100 || !/^\p{L}[\p{L}\p{N}\p{M} ]*$/u.test(product) || product.split(" ").length > 8) return;
+  if (!isLookupName(product) || (brand && !isLookupName(brand))) return;
   return {
     key: row.id, product, ...(brand && { brand }),
     unit: row.unit, market: "IN", preparation: row.state === "before" ? "raw" : row.state === "after" ? "cooked" : "as-sold",
   };
 }
 
-export function lookupItems(draft: MealDraft, permission?: string): LookupItem[] {
-  if (!draft.rows.length || draft.rows.length > 40 || draft.rows.some(r => questions(r).length)) return [];
+function servingOnly(row: MealLine) {
+  return missingPackWeight(row) && !!itemFor(row);
+}
+
+export function lookupItems(draft: MealDraft, permission?: string, portionsOnly = false): LookupItem[] {
+  if (draft.localOnly || !draft.rows.length || draft.rows.length > 40 ||
+      (draft.typedOnly && !draft.rows.every(typedFood)) ||
+      draft.rows.some(r => questions(r).length && !(portionsOnly && servingOnly(r)))) return [];
   const misses = new Map<string, LookupItem>();
   for (const row of draft.rows) {
+    if (portionsOnly && !servingOnly(row)) continue;
     if (permission ? row.lookup?.status !== "needs_permission" || row.lookup.requestId !== permission : !!row.lookup) continue;
     const item = itemFor(row);
     if (!item) continue;
@@ -55,7 +81,8 @@ function compatible(item: LookupItem, food: Food) {
     (food.discovery.method === "sourced") === !!item.brand &&
     food.name.toLowerCase() === [item.brand, item.product].filter(Boolean).join(" ").toLowerCase();
   if (!food.catalog) return false;
-  if (item.brand && (food.catalog.brand?.toLowerCase() !== item.brand.toLowerCase() ||
+  if (item.brand && (food.catalog.method !== "label_only" || food.catalog.preparation !== item.preparation ||
+    food.catalog.brand?.toLowerCase() !== item.brand.toLowerCase() ||
     food.catalog.product?.toLowerCase() !== item.product.toLowerCase())) return false;
   return matchesState({ state: item.preparation === "raw" ? "before" : item.preparation === "cooked" ? "after" : undefined }, food);
 }
@@ -74,6 +101,7 @@ export function parseReceipt(raw: unknown, requestId: string, items: LookupItem[
 }
 
 export function mergeResolution(draft: MealDraft, items: LookupItem[], receipt: Receipt, cached = false): MealDraft {
+  if (draft.localOnly) return draft;
   const valid = new Map<string, number>();
   items.forEach((item, i) => {
     const current = draft.rows.some(row => {
@@ -89,8 +117,8 @@ export function mergeResolution(draft: MealDraft, items: LookupItem[], receipt: 
     const index = item && valid.get(identity(item));
     if (index == null || (row.lookup && row.lookup.status !== "pending" && row.lookup.status !== "needs_permission")) return row;
     const result = receipt.items[index];
-    if (result.food) return { ...row, food: result.food, accepted: false,
-      lookup: { status: cached ? "cached" as const : "matched" as const } };
+    if (result.food) return withPackageAmount({ ...row, food: result.food, accepted: false,
+      lookup: { status: cached ? "cached" : "matched" } }, result.food);
     if (result.status === "estimate" || result.status === "matched") throw new Error("Food profile missing.");
     return { ...row, lookup: { status: result.status, requestId: receipt.requestId,
       key: result.key, provider: receipt.provider, choices: result.choices } };
@@ -99,6 +127,7 @@ export function mergeResolution(draft: MealDraft, items: LookupItem[], receipt: 
 }
 
 export function markLookup(draft: MealDraft, items: LookupItem[], status: "pending" | "declined" | "unavailable") {
+  if (draft.localOnly) return draft;
   const keys = new Map(items.map(item => [identity(item), item.key]));
   const rows = draft.rows.map(row => {
     const item = itemFor(row);
@@ -144,7 +173,7 @@ async function cachedFood(item: LookupItem) {
     return;
   }
   const entry = parsed.data;
-  if (entry.expiresAt <= Date.now() || (!entry.food.discovery && entry.revision < catalogRevision()) ||
+  if (entry.expiresAt <= Date.now() || entry.revision < catalogRevision() ||
       !compatible(item, entry.food)) {
     await storage("profiles", "readwrite", store => store.delete(identity(item)));
     return;
@@ -162,20 +191,22 @@ async function receive(ticket: Ticket, send: boolean, update?: (items: LookupIte
       const host = foodResolutionBridge();
       if (!host) throw new Error("Food lookup unavailable.");
       const submit = send && !attempt;
-      const json = await host.postMessage(submit ? { action: "resolve", payload: JSON.stringify({ requestId, items, consent }) } :
+      const json = await host.postMessage(submit ? { action: "resolve", payload: JSON.stringify({ requestId, items, consent, mealId: ticket.mealId }) } :
         { action: "status", payload: requestId });
       const receipt = parseReceipt(JSON.parse(json), requestId, items);
-      if (!foodResolutionBridge()) return;
+      if (!foodResolutionBridge()) throw new Error("Food lookup connection closed.");
       update?.(items, receipt);
       refreshIfDue(receipt.revision);
-      await Promise.all(receipt.items.map(async (line, i) => {
+      if (host !== pilotFoodBridge) await Promise.all(receipt.items.map(async (line, i) => {
         if (!line.food) return;
         const discovery = line.food.discovery;
-        const expiresAt = discovery ? discovery.checkedAt + (discovery.method === "estimate" ? 7 : 30) * 86400000 : Date.now() + 900000;
+        // A durable OpenAI estimate can be older than its new, account-local receipt.
+        const expiresAt = !discovery ? Date.now() + 900000 : discovery.method === "sourced" ?
+          discovery.checkedAt + 30 * 86400000 : (discovery.provider === "openai" ? Date.now() : discovery.checkedAt) + 7 * 86400000;
         await storage("profiles", "readwrite", store => store.put({ food: line.food, revision: receipt.revision, expiresAt }, identity(items[i])));
       }));
       if (receipt.items.every(line => line.status !== "pending")) {
-        await storage("tickets", "readwrite", store => store.delete(requestId));
+        if (host !== pilotFoodBridge) await storage("tickets", "readwrite", store => store.delete(requestId));
         return;
       }
       await new Promise(resolve => window.setTimeout(resolve, Math.min(4000, 450 * 2 ** attempt)));
@@ -185,9 +216,15 @@ async function receive(ticket: Ticket, send: boolean, update?: (items: LookupIte
 }
 
 export async function resolveMisses(items: LookupItem[], update: (items: LookupItem[], receipt: Receipt, cached?: boolean) => void,
-  consent: Consent | undefined, active: () => boolean) {
-  if (!items.length || !foodResolutionBridge()) return;
+  consent: Consent | undefined, active: () => boolean, mealId?: string) {
+  const host = foodResolutionBridge();
+  if (!items.length) return;
+  if (!host) throw new Error("Food lookup unavailable.");
   const requestId = crypto.randomUUID();
+  if (host === pilotFoodBridge) {
+    if (!active()) throw new Error("The draft changed before lookup.");
+    return receive({ requestId, items, createdAt: Date.now(), mealId }, true, update, consent);
+  }
   const missing: LookupItem[] = [];
   const cached = await Promise.all(items.map(cachedFood));
   items.forEach((item, index) => {
@@ -198,7 +235,7 @@ export async function resolveMisses(items: LookupItem[], update: (items: LookupI
   });
   if (!missing.length) return;
   if (!navigator.onLine || !active()) throw new Error("Food lookup is no longer available.");
-  const ticket = { requestId, items: missing, createdAt: Date.now() };
+  const ticket = { requestId, items: missing, createdAt: Date.now(), ...(mealId && { mealId }) };
   await storage("tickets", "readwrite", store => store.put(ticket, requestId));
   if (!active()) {
     await storage("tickets", "readwrite", store => store.delete(requestId));
@@ -208,7 +245,8 @@ export async function resolveMisses(items: LookupItem[], update: (items: LookupI
 }
 
 export async function resumeDiscoveries() {
-  if (!foodResolutionBridge() || !navigator.onLine || document.hidden) return;
+  const host = foodResolutionBridge();
+  if (!host || host === pilotFoodBridge || !navigator.onLine || document.hidden) return;
   const saved = await storage("tickets", "readonly", store => store.getAll());
   for (const value of saved) {
     const ticket = ticketSchema.parse(value);
@@ -223,5 +261,5 @@ export async function reportMatch(row: MealLine) {
   if (!host || !item || !row.food?.discovery) throw new Error("Food lookup unavailable.");
   const response = await host.postMessage({ action: "report", payload: JSON.stringify({ foodId: row.food.id }) });
   z.object({ reported: z.literal(true) }).parse(JSON.parse(response));
-  await storage("profiles", "readwrite", store => store.delete(identity(item)));
+  if (host !== pilotFoodBridge) await storage("profiles", "readwrite", store => store.delete(identity(item)));
 }

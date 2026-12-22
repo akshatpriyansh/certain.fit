@@ -1,0 +1,68 @@
+import { z } from "zod";
+import { foodResolutionBridge } from "../app-host";
+
+const index = z.number().int().min(0).max(1200);
+const range = z.tuple([index, index]);
+const span = z.object({
+  start: index, end: index, food: range, role: z.enum(["eaten", "excluded", "uncertain"]),
+  portion: range.optional(), each: range.optional(), basis: range.optional(), energy: range.optional(),
+}).strict();
+const balance = z.object({
+  remaining: z.number().int().min(0).max(5), limit: z.literal(5), resetAt: z.string().datetime({ offset: true }),
+});
+const receipt = balance.partial().extend({
+  status: z.enum(["ready", "disabled", "ok", "closed", "pending", "conflict", "limit", "expired",
+    "unavailable", "budget", "context_limit", "unclear", "rejected"]),
+  spans: z.array(span).min(1).max(40).optional(),
+  choices: z.object({ field: z.enum(["none", "variety", "preparation"]), options: z.array(z.string()).max(3) }).optional(),
+}).strict();
+export type MealAllowance = z.infer<typeof balance>;
+type Receipt = z.infer<typeof receipt>;
+type Turn = { mealId: string; requestId: string };
+type Request = { action: "balance" } | { action: "close"; mealId: string } |
+  (Turn & ({ action: "read"; text: string } | { action: "reply"; text: string; context: string[] } |
+    { action: "options"; name: string }));
+
+export async function plannerRequest(body: Request): Promise<Receipt> {
+  const bridge = foodResolutionBridge();
+  if (!bridge) throw new Error("Meal planning is unavailable.");
+  const payload = JSON.stringify("requestId" in body ? { ...body, consent: "luna-meal-v1" } : body);
+  return receipt.parse(JSON.parse(await bridge.postMessage({ action: "meal", payload })));
+}
+
+export function allowanceOf(result: Receipt) {
+  const credits = balance.safeParse(result);
+  if (credits.success) return credits.data;
+}
+
+export function plannerNotice(status: Receipt["status"]) {
+  switch (status) {
+    case "rejected": return "Enter only the foods, portions and preparation for this meal.";
+    case "unclear": return "Luna couldn’t confirm every food and portion. Edit the text or log manually.";
+    case "limit": return "You’ve used all 5 AI meal credits. More at midnight IST. You can still log manually.";
+    case "expired": return "This AI meal session has ended. Your draft is still here. Continue manually.";
+    case "context_limit": return "This meal has reached its AI follow-up limit. Use the ingredient controls to finish.";
+    case "budget": return "AI service capacity reached. Your draft is still here. Continue manually.";
+    case "pending": return "This meal is still being checked. Retry in a moment.";
+    default: return "Luna couldn’t finish this meal. Retry or continue manually.";
+  }
+}
+
+export function mealClauses(text: string, result: Receipt) {
+  if (result.status !== "ok" || !result.spans) throw new Error(plannerNotice(result.status));
+  let cursor = 0;
+  return result.spans.map(item => {
+    const { start, end, role } = item;
+    if (start < cursor || end <= start || end > text.length) throw new Error("Check the meal description.");
+    cursor = end;
+    function quote(pos?: z.infer<typeof range>) {
+      if (!pos) return "";
+      if (pos[0] < start || pos[1] > end || pos[1] < pos[0]) throw new Error("Check the portion details.");
+      return text.slice(pos[0], pos[1]);
+    }
+    return { phrase: text.slice(start, end), role, food: quote(item.food), portion: quote(item.portion),
+      each: quote(item.each), basis: quote(item.basis), energy: quote(item.energy) };
+  });
+}
+
+export type MealClause = ReturnType<typeof mealClauses>[number];

@@ -1,9 +1,13 @@
 import { z } from "zod";
+import { printedServings, validBarcode, type OtherNutrient } from "../../../lib/food-package.js";
 import { foodSchema, type Food, type Nutrients } from "./model";
+
+export { validBarcode };
 
 // Combining marks carry vowels and other distinctions in Indian scripts.
 export function normalize(text: string) {
-  return text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
+  return text.normalize("NFKC").toLowerCase().replace(/\bamul\s+a\s*\+/g, "amul aplus")
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
 }
 
 function makeIndex(foods: Food[]) {
@@ -65,15 +69,6 @@ export function findIngredients(foods: Food[], query: string, category = "All") 
   return { matches: alternatives, alternatives: alternatives.length > 0 };
 }
 
-export function validBarcode(value: string) {
-  if (!/^(?:\d{8}|\d{12}|\d{13}|\d{14})$/.test(value)) return false;
-  let sum = 0;
-  for (let i = value.length - 2, weight = 3; i >= 0; i--, weight = 4 - weight) {
-    sum += Number(value[i]) * weight;
-  }
-  return (10 - sum % 10) % 10 === Number(value.at(-1));
-}
-
 export function canonicalBarcode(text: string, compressed: boolean) {
   if (!compressed) return text;
   if (!/^[01]\d{7}$/.test(text)) return "";
@@ -93,6 +88,7 @@ const productSchema = z.object({
     product_quantity_unit: z.string().optional(),
     serving_quantity_unit: z.string().optional(),
     serving_quantity: z.number().optional(),
+    serving_size: z.string().max(200).optional(),
     nutriments: z.record(z.unknown()).optional(),
   }).optional(),
 });
@@ -116,11 +112,27 @@ export function productFood(code: string, payload: unknown): Food {
     product.serving_quantity_unit?.toLowerCase() === "ml" ? "ml" : "g";
   const portion = product.serving_quantity_unit?.toLowerCase() === unit && product.serving_quantity > 0
     ? Math.min(product.serving_quantity, 5000) : 100;
+  const servings = printedServings([product.serving_size ?? ""], unit).filter(fact =>
+    !product.serving_quantity || (product.serving_quantity_unit?.toLowerCase() === unit && product.serving_quantity === fact.amount));
+  const other: OtherNutrient[] = [];
+  for (const [key, name, unit, factor] of [
+    ["phosphorus", "Phosphorus", "mg", 1000], ["copper", "Copper", "mg", 1000],
+    ["selenium", "Selenium", "µg", 1_000_000], ["iodine", "Iodine", "µg", 1_000_000],
+    ["vitamin-a", "Vitamin A", "µg", 1_000_000], ["vitamin-e", "Vitamin E", "mg", 1000],
+    ["vitamin-k", "Vitamin K", "µg", 1_000_000], ["vitamin-b1", "Vitamin B1", "mg", 1000],
+    ["vitamin-b2", "Vitamin B2", "mg", 1000], ["vitamin-b6", "Vitamin B6", "mg", 1000],
+    ["vitamin-b9", "Vitamin B9", "µg", 1_000_000], ["salt", "Salt", "g", 1],
+    ["monounsaturated-fat", "Monounsaturated fat", "g", 1], ["polyunsaturated-fat", "Polyunsaturated fat", "g", 1],
+  ] as const) {
+    const value = measured(data, key, factor);
+    if (value !== undefined) other.push({ name, unit, value });
+  }
   // Open Food Facts normalises mass-based *_100g values to grams, regardless of the label unit.
   const nutrients: Nutrients = {
     calories, protein: measured(data, "proteins"), carbs: measured(data, "carbohydrates"),
     fat: measured(data, "fat"), fiber: measured(data, "fiber"), sugar: measured(data, "sugars"),
     saturatedFat: measured(data, "saturated-fat"), sodium: measured(data, "sodium", 1000),
+    addedSugar: measured(data, "added-sugars"), transFat: measured(data, "trans-fat"), cholesterol: measured(data, "cholesterol", 1000),
     calcium: measured(data, "calcium", 1000), iron: measured(data, "iron", 1000),
     magnesium: measured(data, "magnesium", 1000), potassium: measured(data, "potassium", 1000),
     zinc: measured(data, "zinc", 1000), vitaminC: measured(data, "vitamin-c", 1000),
@@ -128,8 +140,11 @@ export function productFood(code: string, payload: unknown): Food {
   };
   const food = foodSchema.safeParse({
     id: `barcode-${code}`, name: [name, product.brands?.trim()].filter(Boolean).join(" · ").slice(0, 100),
-    category: "Packaged", aliases: [], unit, portion, portionLabel: `${portion} ${unit}`,
+    category: "Packaged", aliases: product.brands && !normalize(name).startsWith(`${normalize(product.brands)} `)
+      ? [`${product.brands} ${name}`.slice(0, 200)] : [], unit, portion, portionLabel: `${portion} ${unit}`,
     source: "barcode", sourceId: code, nutrients,
+    pack: { version: 1, market: "IN", gtin: code, basis: 100, servings, ...(other.length && { other }),
+      servingSize: product.serving_quantity_unit?.toLowerCase() === unit && product.serving_quantity > 0 ? product.serving_quantity : undefined },
   });
   if (!food.success) throw new Error("This package label contains unsupported nutrition values.");
   return food.data;
@@ -137,7 +152,7 @@ export function productFood(code: string, payload: unknown): Food {
 
 export async function lookupBarcode(code: string, signal: AbortSignal) {
   if (!validBarcode(code)) throw new Error("Enter a valid EAN or UPC number from the package.");
-  const fields = "product_name,product_name_en,brands,product_quantity_unit,serving_quantity_unit,serving_quantity,nutriments";
+  const fields = "product_name,product_name_en,brands,product_quantity_unit,serving_quantity_unit,serving_quantity,serving_size,nutriments";
   const response = await fetch(`https://world.openfoodfacts.org/api/v3/product/${code}?fields=${fields}`, {
     headers: { "X-User-Agent": "CertainNutrition/1.0 (https://www.certain.fit/)" },
     signal,

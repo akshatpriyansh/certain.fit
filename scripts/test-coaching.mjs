@@ -74,6 +74,32 @@ test("the food resolver uses a single member-scoped batch and polls without subm
   assert.equal(calls, 2);
 });
 
+test("the meal planner is opt-in and uses server identity for the shared credit balance", async t => {
+  const settings = { FOOD_LOOKUP_MEAL_PLANNER: "1", FOOD_LOOKUP_PROVIDER: "openai",
+    OPENAI_API_KEY: "fixture", FOOD_LOOKUP_MODEL: "gpt-6-luna", FOOD_LOOKUP_MEMBER_LIMIT: "4",
+    FOOD_LOOKUP_RESERVE_MICRO_USD: "10000", FOOD_LOOKUP_DAILY_MICRO_USD: "120000", FOOD_LOOKUP_MONTHLY_MICRO_USD: "500000" };
+  for (const [key, value] of Object.entries(settings)) {
+    const old = process.env[key];
+    process.env[key] = value;
+    t.after(() => { if (old === undefined) delete process.env[key]; else process.env[key] = old; });
+  }
+  let calls = 0;
+  const balance = { limit: 5, remaining: 2, resetAt: "2026-12-22T18:30:00+00:00" };
+  const call = fixture(t, (url, method, body) => {
+    calls++;
+    assert.equal(url.pathname, "/rest/v1/rpc/meal_allowance");
+    assert.equal(method, "POST");
+    assert.deepEqual(body, { owner_id: owner });
+    return balance;
+  });
+  assert.equal((await call("foods/meal")).status, 405);
+  assert.equal((await call("foods/meal", { action: "balance", tier: "paid" })).status, 400);
+  assert.deepEqual((await call("foods/meal", { action: "balance" })).data, { status: "ready", ...balance });
+  process.env.FOOD_LOOKUP_MEAL_PLANNER = "0";
+  assert.deepEqual((await call("foods/meal", { action: "balance" })).data, { status: "disabled" });
+  assert.equal(calls, 1);
+});
+
 test("a private label and its recipe sync under the signed-in account only with a complete receipt", async t => {
   const label = { id: randomUUID(), source: "manual", name: "My curd", category: "Manual", aliases: [],
     portion: 100, portionLabel: "100 g", unit: "g", nutrients: { calories: 70 } };

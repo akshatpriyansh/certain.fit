@@ -76,7 +76,20 @@
 .ml-dialog .ml-scroll.nt-stack { align-content: start; gap: 15px; }
 .ml-dialog h2:not(.sr-only), .nt-page-head h1 { margin: 0; font: 600 33px/1.04 "Certain Newsreader", Georgia, serif; letter-spacing: -.04em; }
 .ml-description { padding: 12px 0 2px; }
-.ml-dialog .ml-description h2 { font-size: clamp(28px, 9vw, 35px); margin-bottom: 19px; white-space: nowrap; line-height: 1.08; }
+.ml-dialog .ml-description h2 { font-size: clamp(28px, 9vw, 35px); margin-bottom: 6px; white-space: nowrap; line-height: 1.08; }
+.ml-dialog .ml-hint { color: var(--nt-muted); margin-bottom: 13px; font-size: 14px; }
+.ml-dialog .ml-credits { color: var(--sun); font-size: 12px; font-weight: 600; margin-bottom: 6px; }
+.ml-start { display: flex; align-items: center; gap: 12px; }
+.ml-start .ca-button { flex: 1; padding-inline: 7px; }
+.ml-dialog[data-mode="Describe"]:has(.ml-credits):not([data-compact]) { min-height: min(594px, var(--available)); }
+@media (max-width: 374px) { .ml-start { flex-direction: column; gap: 0; } }
+.ml-guide summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 7px; min-height: 44px; color: var(--bright); font-size: 14px; font-weight: 600; }
+.ml-guide summary::-webkit-details-marker { display: none; }
+.ml-guide svg { width: 16px; height: 16px; }
+.ml-guide[open] summary svg:last-child { transform: rotate(180deg); }
+.ml-dialog .ml-guide p { color: var(--nt-muted); margin-bottom: 10px; font-size: 14px; }
+.ml-guide b { color: var(--nt-text); font-weight: 600; }
+.ml-description:has(.ml-guide[open]) .ml-notes textarea:placeholder-shown { height: 70px; }
 .ml-art { flex: 0 0 min(29%, 102px); aspect-ratio: 128/120; background: var(--looks) no-repeat 60% center / 600% 100%; filter: drop-shadow(0 5px 6px #0002); }
 .ml-notes, .ml-summary, .ml-lines, .ml-follow { border: 1px solid var(--nt-line); border-radius: 20px; background: var(--nt-surface); }
 .ml-notes, .ml-summary { background: linear-gradient(128deg, var(--wash), var(--nt-surface) 72%); }
@@ -84,6 +97,7 @@
 .ml-kicker, .ml-subhead > span { display: flex; align-items: center; gap: 7px; text-transform: uppercase; font-weight: 700; letter-spacing: 1.2px; font-size: 10.5px; }
 .ml-kicker svg { width: 16px; height: 16px; }
 .ml-notes textarea { display: block; resize: none; width: 100%; height: 111px; margin-bottom: 9px; font-size: 21px !important; line-height: 1.44; letter-spacing: -.5px; padding: 0; }
+.ml-dialog .ml-notes textarea::placeholder { font-size: 17px; }
 .ml-notes:has(.ml-wave) textarea { height: 72px; }
 .ml-wave { height: 32px; display: flex; align-items: center; justify-content: space-between; gap: 3px; margin: 0 0 7px; }
 .ml-wave i { flex: 1; max-width: 5px; border-radius: 4px; background: var(--nt-orange); }
@@ -122,7 +136,10 @@
 .ml-summary small, .ml-summary strong { display: block; }
 .ml-summary small { color: var(--nt-macro,var(--bright)); font-size: 12px; }
 .ml-dialog .ml-summary button { flex-direction: column; gap: 0; padding-inline: 9px 14px; border-right: 1px solid var(--nt-line); }
-.ml-summary button strong { font-size: 25px; letter-spacing: -.75px; line-height: 1.15; }
+.ml-summary button strong, .ml-summary .ml-preview-total strong { font-size: 25px; letter-spacing: -.75px; line-height: 1.15; }
+.ml-summary .ml-preview-total { flex: none; padding-inline: 8px; border-right: 1px solid var(--nt-line); }
+.ml-dialog .ml-preview-notice { margin: 10px 0 4px; font-size: 13px; color: var(--sun); }
+.ml-calorie-preview > strong { color: var(--sun); font-variant-numeric: tabular-nums; }
 .ml-dialog .ml-summary small svg { display: inline; width: 13px; height: 13px; }
 .ml-subhead { margin-top: 6px; }
 .ml-subhead > span { margin-right: auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; color: var(--nt-muted); }
@@ -143,6 +160,7 @@
 .ml-glyph .ml-rice { background: url("./assets/meal-bowl.webp") no-repeat center / contain; }
 .ml-weight { display: flex; align-items: center; gap: 4px; width: 82px; min-height: 44px; flex: none; padding: 0 9px 0 3px; border-radius: 12px; border: 1px solid var(--nt-line); background: var(--surface-raised); font-size: 14px; color: var(--nt-muted); }
 .ml-weight input { width: 100%; text-align: right; font-weight: 600; color: var(--nt-text); appearance: textfield; }
+.ml-egg-count { width: 98px; gap: 7px; }
 .ml-weight input::-webkit-inner-spin-button { appearance: none; }
 .ml-lines [data-changed] .ml-weight { border-color: var(--spark); }
 .ml-lines [data-changed] .ml-weight input { color: var(--spark); }
@@ -224,14 +242,15 @@
 html .nt-dialog.nt-food-picker.ml-dialog[data-mode="Describe"] {
   --available: var(--nt-visible-height, 100dvh);
   inset: calc(var(--nt-visible-top, 0px) + var(--available)) auto auto 50%;
-  transform: translate(-50%, -100%); width: min(100%, 490px); height: min(438px, var(--available));
+  transform: translate(-50%, -100%); width: min(100%, 490px); height: min(518px, var(--available));
   max-height: var(--available); border: 0; border-top: 1px solid var(--nt-line);
   border-radius: 32px 32px 0 0; background-color: color-mix(in srgb, var(--nt-surface) 53%, var(--canvas));
   box-shadow: 0 -12px 54px #0005; padding: 0; animation: none;
 }
 html .nt-dialog.nt-food-picker.ml-dialog[data-mode="Describe"][data-expanded] { height: min(675px, max(438px, var(--available) * .92)); }
 html .nt-dialog.nt-food-picker.ml-dialog[data-mode="Describe"][data-compact] { height: var(--available); border-radius: 0; }
-html .nt-dialog.nt-food-picker.ml-dialog[data-mode="Describe"]:has(.ml-tools) { height: min(482px, var(--available)); }
+html .nt-dialog.nt-food-picker.ml-dialog[data-mode="Describe"]:has(.ml-tools) { height: min(562px, var(--available)); }
+html .nt-dialog.nt-food-picker.ml-dialog[data-mode="Describe"]:has(.ml-guide[open]) { height: min(760px, var(--available)); }
 html .nt-dialog.nt-food-picker.ml-dialog:is([data-mode="Review"],[data-mode="Discard"]) {
   inset: calc(var(--nt-visible-top, 0px) + var(--nt-visible-height, 100dvh) / 2) auto auto 50%;
   transform: translate(-50%, -50%); width: min(100% - 16px, 460px);
@@ -244,7 +263,7 @@ html .nt-dialog.nt-food-picker.ml-dialog[data-mode="Review"][data-compact] { max
 .ml-dialog[data-mode="Review"] .ml-header .ml-kicker { font: 700 11px/1.2 "Certain DM", sans-serif; letter-spacing: 1.2px; }
 .ml-dialog[data-mode="Review"] .ml-name { padding: 0 0 8px; }
 .ml-dialog[data-mode="Review"] .ml-keep { min-height: 46px; }
-.ml-dialog .ml-confirm > button:first-child { padding: 0 12px; color: var(--nt-muted); }
+.ml-dialog .ml-confirm > button:not(.ml-save) { padding: 0 12px; color: var(--nt-muted); }
 .ml-confirm .ml-save { flex: 1; }
 .ml-dialog[data-behind] { visibility: hidden; }
 .ml-consent { border: 1px solid var(--nt-line); background: var(--wash); border-radius: 17px; padding: 12px 14px; }
@@ -273,17 +292,44 @@ html .nt-dialog.nt-food-picker.ml-dialog[data-mode="Review"][data-compact] { max
 .ml-progress svg { width: 15px; height: 15px; }
 .ml-progress, .ml-missing, .ml-weight[data-missing], .ml-weight[data-missing] input::placeholder { color: var(--sun); }
 .ml-progress[data-ready] { color: var(--spark); }
+.ml-overview { display: grid; gap: 4px; margin-bottom: 12px; }
+.ml-dialog .ml-overview button { border: 1px solid transparent; border-radius: 12px; min-height: 50px; padding: 6px 9px; text-align: left; }
+.ml-overview button[aria-pressed="true"] { background: var(--wash); border-color: var(--bright); }
+.ml-overview button > span:not(.ml-glyph) { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.ml-overview button strong { color: var(--sun); text-align: right; font-size: 13px; max-width: 45%; }
+.ml-overview button strong[data-ready] { color: var(--spark); }
+.ml-overview button > svg { color: var(--nt-muted); }
+.ml-overview button[aria-pressed="true"] > svg { transform: rotate(180deg); }
 .ml-checks { list-style: none; padding: 0; margin: 0 0 14px; }
+.ml-footer .ml-targets { max-height: min(35vh, 230px); overflow-y: auto; margin-bottom: 0; }
+.ml-dialog .ml-targets fieldset > div { display: grid; gap: 6px; }
+.ml-dialog .ml-targets fieldset > div button { justify-content: space-between; text-align: left; min-height: 44px; padding-inline: 12px; overflow-wrap: anywhere; }
+.ml-targets button small { flex: none; color: var(--nt-muted); font-variant-numeric: tabular-nums; }
 .ml-checks li { padding: 13px 0; border-top: 1px solid var(--nt-line); }
 .ml-checks:has(li:nth-child(4)) li { padding-block: 8px; }
 .ml-check-name { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+.ml-reported { color: var(--nt-muted); font-weight: 400; }
 .ml-check-name small { display: block; margin-top: 2px; line-height: 1.35; }
 .ml-check-name small:not(.ml-missing) { color: var(--nt-muted); font-weight: 400; }
 .ml-checks fieldset { margin: 11px 0 0; border: none; min-width: 0; padding: 0; }
 .ml-checks legend { font-size: 14px; font-weight: 600; padding: 0; margin-bottom: 7px; }
-.ml-checks fieldset > div { display: flex; gap: 7px; }
+.ml-checks fieldset > div { display: flex; flex-wrap: wrap; gap: 7px; }
+.ml-dialog .ml-checks fieldset > div:has(:nth-child(4)) button { flex: 1 0 45%; }
+.ml-dialog .ml-checks [data-quick] fieldset:not(.ml-packs) > div { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 5px; }
+.ml-dialog .ml-checks [data-quick] fieldset:not(.ml-packs) button { padding-inline: 3px; font-size: 13px; gap: 2px; overflow-wrap: anywhere; }
+.ml-dialog .ml-checks [data-quick] button svg { width: 13px; }
 .ml-dialog .ml-checks button { flex: 1; border: 1px solid var(--nt-line); border-radius: 13px; background: var(--surface-raised); padding: 5px; }
 .ml-dialog .ml-checks button[aria-pressed="true"] { color: var(--bright); border-color: var(--bright); background: var(--wash); }
+.ml-dialog .ml-checks button svg { color: var(--spark); }
+.ml-dialog .ml-packs > div { display: grid; grid-template-columns: 1fr; }
+.ml-dialog .ml-packs button:not(.absolute) { justify-content: space-between; text-align: left; padding: 10px 13px; }
+.ml-packs button small { display: block; margin-top: 3px; font-weight: 400; color: var(--nt-muted); }
+.ml-dialog .ml-checks button.ml-link { background: none; border: 0; padding-inline: 0; }
+.ml-collected .ml-consent { margin-bottom: 12px; }
+.ml-usual, .ml-serving small { display: block; color: var(--nt-muted); font-size: 12px; line-height: 1.4; font-weight: 400; }
+.ml-serving { margin-top: 12px; font-size: 14px; font-weight: 600; }
+.ml-serving > label + label, .ml-serving fieldset + label { margin-top: 10px; }
+.ml-serving small { margin-top: 4px; }
 .ml-checks .ml-weight[data-missing] { border-color: var(--sun); background: color-mix(in srgb, var(--sun) 10%, transparent); }
 .ml-checks li[data-invalid] { background: var(--wash); box-shadow: 0 0 0 1px var(--bright); margin-inline: -9px; padding-inline: 9px; border-radius: 15px; }
 .ml-progress[data-invalid], .ml-checks li[data-invalid] .ml-missing { color: var(--bright); }

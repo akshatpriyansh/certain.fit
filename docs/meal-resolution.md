@@ -5,6 +5,10 @@ Supabase owns reusable food records. A lookup can discover a food without
 recording that somebody ate it. **Save** in Meal details is the only action that logs
 the meal; **Save to Recipes** remains optional.
 
+See the proposed [intelligent food clarification plan](food-clarifications.md)
+for the 25 → 100 → 500 family seed, top-three choices and consented
+question discovery. It is separate from the nutrition resolver below.
+
 ## Interactive mockups
 
 Open [the meal logging prototype](mockups/meal-resolution.html) locally
@@ -34,7 +38,9 @@ reload or reset to clear the demo. Never connect it to live accounts.
 1. **Hosted logger first.** Use Node 22 or newer. Run `npm ci`, `npm run
    test:nutrition`, `node --test scripts/test-coaching.mjs`, `node scripts/benchmark-meals.mjs`,
    `npx tsc -p tsconfig.app.json --noEmit`, `npm run build`, `npm run test:seo`
-   and `npm run test:estimator`. The database suite installs section 14 twice
+   and `npm run test:estimator`. For planner changes, require complete,
+   passing [50-meal browser runs](#50-meal-planner-journeys) with and without
+   the classifier before release. The database suite installs sections 14–17 twice
    in disposable PostgreSQL (PGlite), using the service role and synthetic
    accounts. It does not need a cloud URL. Keep the immutable v1 files.
    Deploy the reviewed v2 assets, updated recipe validator and web bundle
@@ -83,8 +89,9 @@ reload or reset to clear the demo. Never connect it to live accounts.
    call** including the permitted tool charge and input/output tokens. These
    reservations are not actual provider invoices; configure a provider-side
    ceiling as well. Missing or invalid limits disable paid work. OpenAI
-   web lookup requires `FOOD_LOOKUP_SOURCE_DOMAINS`, comma-separated exact
-   hostnames with permission for reuse; no domains means no brand searches.
+   [package lookup](#required-web-search-for-a-new-label) requires
+   reviewed `FOOD_LOOKUP_SOURCE_DOMAINS` and/or `FOOD_LOOKUP_RETAILER_DOMAINS`
+   and a sufficient reservation. No domains means no brand searches.
    Google is text-estimate only. Never populate these from arbitrary results.
    To verify the Vercel Secret without enabling paid lookup, add
    `--build-env CERTAIN_VERIFY_OPENAI=1` to a **fresh** `vercel --prod --yes`
@@ -139,6 +146,372 @@ configured master; do not run them as part of local development.
 
 ### Benchmarking
 
+#### 50 meal planner journeys
+
+Run these from `certain.fit/` with Node 22+, installed dependencies and
+Google Chrome. Use a Mac with Apple Intelligence enabled, Xcode selected
+and the combined checkout for the second command. Run sequentially, not
+alongside another model or simulator job.
+
+```sh
+npm run --silent benchmark:planner -- --details
+npm run --silent benchmark:planner -- --apple --details
+```
+
+1. [The runner](../scripts/benchmark-meal-planner.mjs) builds the diary in
+   memory. It opens a clean 390 × 844 Chrome context per meal, never a member
+   page. The first command uses the typed path. The second uses the Mac's
+   actual classifier, with `extract: false`, including on corrections.
+   Both use [simulated structured responses](../scripts/fixtures/planner-replies.mjs),
+   not a live model or an API key. The ten dictation cases are transcripts,
+   not a speech-recognition evaluation.
+2. Keep the [50 member scenarios, answers and targets](../scripts/fixtures/planner-meals.mjs)
+   independent of model output. The browser answers through the visible
+   controls, not by assigning a profile or patching a draft. Check the public
+   profile IDs and grams of **every** preview row, then calories and three
+   macros within half a displayed unit of the reference total. Two cases
+   have no verified complete panel: require the specific missing identities
+   and intact portions at **Allow once**, not a partial preview. Never press
+   **Allow once** or **Save** in this test.
+3. Each group of five uses a new in-memory pilot database, the actual section
+   17 RPCs and a mock transport. Replaying the same request must not dispatch
+   again. Check the balance and charged sessions, not just request count.
+   This does not reset the running pilot or consume an account's allowance.
+4. JSON goes to stdout, individual journey status to stderr. Check `tested`
+   is 50 and the exit code is zero. Inspect `blocked`, `unsafe` and the
+   per-case reasons on failure. An absent or truncated report is not a pass.
+   `accuratePreviewMs` starts at submission, includes automated taps, replies
+   and rendering, and excludes typing the initial entry, real provider latency
+   and human thinking time. `interactions` counts card answers plus typed
+   replies for correct previews; navigation, the default preview choice and
+   automatic option calls aren't member answers. Check `calls` and `credits`
+   separately. A timed-out Apple request is not a successful typed run.
+5. Any dropped food, unsupported weight, wrong total, diary write before
+   confirmation or repeated charge blocks release. This set measures
+   integration regressions, not live Luna accuracy or TestFlight readiness.
+   Keep future evaluation cases separate once these have informed changes.
+
+**22 December 2026, local Chrome, scripted responses.** Before the changes,
+34/50 cases completed the full preview journey. Twelve stopped at validation,
+one could not enter the weight of half an onion, and a planning preview
+required estimate approval to get its close action. Two correctly stopped for
+nutrition permission. Both classifier paths now produced the following:
+
+| Group | Full preview before | Full preview after | Waiting for nutrition |
+| --- | ---: | ---: | ---: |
+| Hindi / Hinglish | 5/10 | 10/10 | 0 |
+| Dictation transcripts | 4/10 | 10/10 | 0 |
+| Vague portions | 6/8 | 7/8 | 1 |
+| Branded foods | 7/8 | 7/8 | 1 |
+| Corrections | 7/7 | 7/7 | 0 |
+| Plans | 5/7 | 7/7 | 0 |
+
+There were 58 simulated dispatches for 50 credited meals. Of the 48 completed
+previews, 17 needed no follow-up, 22 needed one action and nine needed more.
+With Apple on the Mac, median time to a correct visible preview was 524 ms
+(p95 958 ms). Typed fallback took 195 ms (p95 288 ms). Do not add these
+numbers to a guessed network latency or use them as iPhone performance claims.
+The remaining permission prompts were for the whole-wheat roti and cooked
+toor dal, and for Bikaji bhujia alone. A brand check must not send the other
+ingredients for research.
+
+**22 December 2026, first live Luna comparison — did not pass.** On the
+same 50 synthetic meals, Mac Apple intent returned `food` on all 57 texts.
+Real `gpt-6-luna` produced 41 correct end-to-end previews, one expected stop
+at permission (roti and cooked dal), and eight unexpected validation stops.
+No wrong preview, premature diary write or repeated credit charge was detected.
+This is a full-journey result, not an estimate of general model accuracy.
+
+| Group | Scripted previews | Live previews | Blocked | Expected hold |
+| --- | ---: | ---: | ---: | ---: |
+| Hindi / Hinglish | 10 | 10 | 0 | 0 |
+| Dictation transcripts | 10 | 8 | 2 | 0 |
+| Vague portions | 7 | 7 | 0 | 1 |
+| Branded foods | 7 | 7 | 1 | 0 |
+| Corrections | 7 | 2 | 5 | 0 |
+| Plans | 7 | 7 | 0 | 0 |
+
+For the 41 previews, median time was 1,726 ms (p95 3,376 ms); median
+follow-up actions were one (p95 four). Fifteen needed no follow-up. The
+58 calls used 26,224 input tokens, no reported cached tokens and 4,570
+output tokens. Standard-rate estimate: $0.0049074 total, $0.000098148 per
+attempt, about $0.0001197 per correct preview. Only 47 initial drafts were
+charged. Failed edits left the existing credit and draft in place.
+
+Six stops were `unaccounted_text` or `ambiguous_boundary` on the two
+dictation cases, the mixed breakfast and the weight, addition and swap
+edits. Removal alone returned `no_included_food`; the salami removal plus
+addition returned `unsupported_exclusion`. The original run stored these
+categories, not provider text. The revised [test doubles](../scripts/fixtures/planner-replies.mjs)
+exercise **possible** abbreviated replies, not a replay of real answers.
+For subsequent runs inspect `rows[].billing[].issue` for the failing
+field and 1-based item, and `boundary` for UTF-16 positions into the test
+text when two adjacent quotes are disputed. The report still has no raw
+answer. Check the matching `read` or `reply` fixture, including negations
+and all amounts. Do not discard an unexplained word just to pass the gate.
+Require an independently authorized passing live regression run before
+evaluating the unseen set. Keep the original measurement separate.
+
+**22 December 2026, live recheck — original set passed.** On the same
+50 inputs, `gpt-6-luna` and Apple intent reached all 48 expected previews
+and both expected permission prompts. All eight blockers cleared, including
+the mixed breakfast reaching the Bikaji prompt instead of failing validation.
+All seven edits passed. No new blockers, incorrect previews, duplicate charges
+or premature writes were detected. Median preview time was 1,658 ms (p95
+3,060 ms); 17 previews needed no follow-up. The 58 calls used 30,100 input
+and 4,555 output tokens, no reported cached tokens, 50 test credits and
+an estimated $0.0052875 at standard rates. This is not blind accuracy.
+
+**Independent second set.** Keep the [50 unseen cases](../scripts/fixtures/planner-unseen.mjs)
+and reference panels frozen before first live use. The original fingerprint
+of the ordered cases and combined panels is
+`5d5abcaf477e525e6a437289561a04f2e3b6a41d18aa397617b7ee6fafb00499`.
+The runner reports `set` and `dataset` for subsequent comparisons. No scripted
+model replies are supplied for this set. A normal run still uses only the
+original cases. To run the second set after **separately** approving the
+same maximum spend, set `FOOD_BENCHMARK_PASSED_RECHECK` to the absolute path
+of the detailed, passing live regression JSON, then add `--unseen` to the
+`--apple --live --details` command below. Use a new output file. Never
+overwrite a previous result or reuse the previous invocation's credential.
+Read the first unseen outcome before making any parser changes. Once used
+for tuning, retain it as a regression set, not fresh evidence.
+
+**22 December 2026, first unseen live run — did not pass.** The stored
+fingerprint matched the frozen set above. Of 50 new inputs, 40 produced
+the correct preview, two requested permission, and eight stopped too early.
+The 40 previews took a median 1,694 ms (p95 2,992 ms); 11 needed no follow-up.
+The 58 planner calls used 45 test credits, 30,224 input and 5,104 output
+tokens with no reported cache hits. Standard-rate cost estimate: $0.0055744
+total, $0.000111488 per attempt. Do not combine this first-attempt score with
+the tuned 48-preview result above.
+
+Four dictation transcripts, two branded meals and two edits were blocked.
+Seven failed validation; one lacked the expected small banana control.
+There was also one `wrong_hold_portions` flag on `brand-miss`, **one of**
+the two permission stops. The checker queried only `.ml-overview`, which
+is absent for a list of weighed foods without counts. Reproducing the card
+offline showed 100 g dahi, 12 g Bikaji bhujia and 25 g onion in the individual
+weight inputs. Only bhujia needed permission. `heldAmounts` now reads the
+overview or the direct inputs with units and still requires every expected
+weight in order. Keep the original live flag: a reproduction does not
+retroactively verify the screen or erase the eight independent blockers.
+This set is now regression evidence. Do not release on these results.
+
+**Offline recovery check.** Keep the frozen inputs and their live scores.
+From `certain.fit/` run the following sequentially:
+
+```sh
+npm run --silent benchmark:planner -- --recovery --details
+npm run --silent benchmark:planner -- --recovery --apple --details
+```
+
+The first run uses typed entry and the second uses real Apple intent
+classification. Both use reconstructed [Luna reply variants](../scripts/fixtures/planner-replies.mjs)
+for the eight original blockers and the two later recheck failures, not
+saved model output. The command rejects `--live`
+and `--unseen` in this mode. Check `set: "recovery"`, `provider: "synthetic"`,
+ten correct previews, ten isolated credits, twelve simulated calls, zero
+unexpected stops, zero safety failures and `reservedMicroUSD: 0`. Neither
+command opens the existing pilot database. Do not substitute this result for
+a fresh, separately funded live regression run.
+
+**22 December 2026, second-set live recheck — did not pass.** Verified the
+same case IDs, order and fingerprint as the first unseen run. Correct previews
+rose from 40 to 46. Both permission stops (chapati and bhujia) passed the
+portion check. All eight earlier blockers cleared, including all dictation
+and edit cases. No incorrect preview, premature diary write or duplicate
+charge was detected. Two previously successful initial reads now stopped
+without charging a credit:
+
+| Case | Receipt | What it establishes |
+| --- | --- | --- |
+| `vague-paneer-dosa` | `unaccounted_text`, item 1 | The validator could not account for the text before the first matched phrase. |
+| `plan-chilla` | `food_not_found`, item 1, field `food` | The proposed food name did not match its source span. This is not a missing nutrition profile. |
+
+The receipts do not identify the exact model wording. Median time to a
+correct preview was 1,574 ms (p95 3,608 ms). The 58 calls used 48 isolated
+meal credits, 33,815 input tokens and 5,072 output tokens, with no reported
+cache hits. Standard-rate estimate: $0.0059175 total, $0.00011835 per
+attempt. Keep the original and recheck results separate. Two unexpected
+stops still block release.
+
+**Reproducing the two new stops offline.** The receipts establish rejection
+categories, not the exact replies. With the quoted food `plain dosa` and no
+portion, the original article `A` used to be left unmatched. Keep `A plain
+dosa` and `a little paneer` on their own cards: the dosa count is one, but
+the weight and cooking medium must still be confirmed. No amount for paneer
+or onions follows from that count. A counted or excluded item cannot be
+repaired by dropping its count or negation.
+
+For `making chillas with 55 g besan, 20 g tomato and 4 g olive oil`, try a
+title quote of `chillas` with the proposed name `chilla`. Only the unmeasured
+recipe subject can use this singular form. The original title must remain
+visible for **Dish name only** or **Separate food**, with the three measured
+ingredients unchanged. Never apply the title exception to an ingredient,
+brand, serving or label. Passing these offline cases does not change the
+recorded live score.
+
+**Separately authorized live comparison.** Only after a dedicated provider
+project and independent spend are approved, supply its development credential
+as `FOOD_BENCHMARK_OPENAI_API_KEY` via a private process environment, never
+as an argument or in a report. Set `FOOD_BENCHMARK_CONFIRM=58` and
+`FOOD_BENCHMARK_MAX_MICRO_USD=171500` in that environment. Use
+`npm run --silent benchmark:planner -- --apple --live --details` once.
+The runner does not read `.env.food-pilot.local` or use `OPENAI_API_KEY`.
+Do not change the member pilot's five-credit or monetary ceilings. The live
+comparison sends only the synthetic cases through the real planner. It allows
+at most 50 initial reads, seven replies and one salami options call across
+all groups. 57 × 3,000 + 500 = 171,500 micro-USD in **reservations**, not a
+guaranteed invoice cap. Set a provider-side limit as well. Stop on service
+failure, check usage and do not retry automatically. `provider` must identify
+the actual model before reporting live timing. No paid nutrition lookups are
+approved by this command.
+
+To enter a dedicated key without saving it or putting it in shell history,
+use the following **instead** of the environment-key command. Run in a local
+terminal from `certain.fit/` after authorizing this separate spend. Redirect
+stdout to a new private file; the hidden prompt and progress use stderr.
+
+```sh
+umask 077
+FOOD_BENCHMARK_CONFIRM=58 FOOD_BENCHMARK_MAX_MICRO_USD=171500 \
+  node scripts/benchmark-meal-planner.mjs --apple --live --details --prompt-key
+```
+
+Check `spend.estimatedUSD`, `perAttemptUSD` and `perAccuratePreviewUSD` separately
+from `reservedMicroUSD`. Each ratio includes the cost of all dispatched turns,
+including follow-ups and unsuccessful readings. `rows[].billing` lists per-turn
+token counts and cost in nano-USD, never the key, headers or model answer.
+The [rate calculation](../scripts/meal-benchmark-cost.mjs) uses the 22 December
+2026 [standard short-context rates](https://developers.openai.com/api/docs/pricing)
+for Luna. Subtract cache reads and both write lifetimes from ordinary input
+before applying their respective rates. Incomplete usage, an unknown tier or
+an unsupported context makes the estimate `null`, not zero. Compare with
+provider billing before treating the estimate as an invoice. A partial file
+or provider outage is not a passing run; never blindly repeat paid requests.
+
+#### Apple Intelligence preflight
+
+From `certain.fit/` in the combined workspace, on an Apple Intelligence Mac
+with the model downloaded and Xcode selected, run:
+
+```sh
+node scripts/benchmark-meal-preflight.mjs 3
+```
+
+The argument is the number of passes (1–5, default 1). The [runner](../scripts/benchmark-meal-preflight.mjs)
+compiles the app's actual `MealInterpreter.swift` with `xcrun swiftc -O` and
+uses the hosted parser, checks and local catalogue. It fails if the model
+is unavailable. Use only the [synthetic cases](../scripts/fixtures/meal-preflight.json);
+no login, provider key, database, dictation, network search or paid estimate
+is required. Keep the expected decisions fixed during comparison. Once a
+case informs a fix, it is a regression case, not an independent accuracy test.
+
+This benchmark also exercises a historical Apple extraction path. The
+diary and Mac pilot request **intent only** (`extract: false`). Do not
+interpret these results as a measurement of Luna or enable extraction in
+the live bridge. Read `byPath` before quoting accuracy. `rule` stops before inference;
+`compact` requests an intent; `extract` requests a reading after a positive
+intent on a new entry, or ingredient changes for an edit. `exact` measures the final disposition, not
+nutrition correctness. A clarification is not credited as a block. `remote`
+means an identity **could** enter the resolver; no request is sent.
+Inspect `mismatches` even on exit zero. Unsafe approvals, unsafe lookup
+candidates, failed responses and timeouts fail the run. No raw reply or
+meal text is included in the report.
+
+Time the first request separately; starting a new process cannot guarantee
+that macOS unloaded the model. The paired assay alternates the order of
+fresh and prewarmed sessions on the same inputs, excluding the one second
+of idle lead time. Those pairs are not extra accuracy cases. The timings
+exclude the keyboard, speech recognition, WebKit, rendering, the typing
+pause and external work. Measure tap-to-visible-result on a phone separately,
+both on immediate submit and after the same text has settled.
+
+**21 December 2026, M5 Mac, macOS 27.3, optimized Swift.** Before adjusting
+the rules in response to the last 40 examples, three passes over 200 cases
+gave 588/600 expected decisions (98%). On the 40 new cases alone the result
+was 36/40 on each pass (90%). Repetition tests consistency, not independent
+coverage. No tested legitimate meal was blocked and no blocked, sensitive or
+incomplete case produced a lookup candidate at submission. This is not proof
+that every possible input is safe. The model alone was not the decision maker:
+55 of the 200 cases stopped at a local rule on each pass.
+
+| Stage | Samples | Median | p95 |
+| --- | ---: | ---: | ---: |
+| Local checks and parser work, excluding Apple | 600 | 0.026 ms | 0.182 ms |
+| Apple intent only, excluding the first call | 383 | 276 ms | 307 ms |
+| Apple intent plus extraction | 51 | 1,412 ms | 2,275 ms |
+| Paired compact inputs, fresh session | 16 | 276 ms | 349 ms |
+| Same inputs, prewarmed session | 16 | 270 ms | 290 ms |
+
+The first request took 703 ms. A 350 ms pause plus inference can hide much
+of the wait during typing, but an immediate tap cannot rely on a sub-100 ms
+verdict. The four repeat disagreements were two device commands mixed with
+food (clarify instead of block), a phone accessory (treated as private) and
+a medical question (blocked instead of asking for food-only wording).
+After tightening device-action and privacy checks, all **200/200** routed as
+expected on one replay (57 stopped by rules, 126 compact calls and 17 calls
+with extraction). This is a regression result, **not** 100% accuracy on
+new inputs. Use fresh examples for the next validation. The paired timings
+also varied between runs: prewarming alone did not consistently reduce
+latency. Reusing a finished check during typing is distinct from prewarming.
+
+#### Whole-entry, portion and nutrition checks
+
+Run from `certain.fit/` with Node 22 or newer. The trials use only generated
+text, the shipped v2 snapshot, the inspected pilot labels and local code.
+They never send a meal to the resolver, contact a provider or write a diary.
+
+```sh
+node scripts/benchmark-meal-understanding.mjs
+node scripts/benchmark-meal-understanding.mjs --apple --record /absolute/new/private/reading.json
+node scripts/benchmark-meal-understanding.mjs --replay /absolute/new/private/reading.json
+```
+
+The first command measures the supported typed fallback in standard and
+pilot mode. The second is a historical comparison, not the current planner.
+It also compiles the actual iOS interpreter on an
+Apple Intelligence Mac, then feeds the returned JSON into the client
+validators. `--record` is optional; the file must not exist and its parent
+must exist. `--replay` checks the input and routing digest before comparing
+downstream changes against identical readings. Use `--details` only with
+these synthetic fixtures for row-level output. This is a local harness,
+not an endpoint for testing member descriptions.
+
+1. Start with `--development-only`. The [development set](../scripts/fixtures/meal-understanding.mjs)
+   contains 14,736 distinct strings, not 14,736 independent user meals.
+   It includes the same 1,000 combinations in six phrasings. The 552 device
+   cases are a subset, **not** additional observations. Inspect the
+   conversation group separately. The other [200 challenge cases](../scripts/fixtures/meal-holdout.mjs)
+   are now regression cases; use fresh inputs for future blind evaluations.
+2. Check `names` and `exact` against `meals`. The latter requires the
+   complete ordered food list, attached quantities, units and per-piece
+   weights, with only limited normalization. A reference weight used to
+   convert a count is not a per-item weight reported by the member. Asking
+   for an edible weight is not itself a parse error. `CLARIFY` is not a pass when
+   bread was merged with salami. Inspect `asks` in detailed output; the
+   score does not judge whether every optional AI chip is useful.
+3. Compare `negativeApi` to `negative`, not to the number of valid meals.
+   This counts requests the client **could** send on continuation and the
+   API batch validator would accept. A model's `food` verdict is not a
+   request. A typo, ambiguous range or mixed nonsense may need local
+   correction instead of rejection. The runner fails on a bad eligible
+   batch, a negative preview, or an incorrect measured preview.
+4. For `measured`, compare matched food IDs, edible amounts, calories,
+   protein, total carbohydrate and fat against the 23 pinned per-100 g
+   panels. Keep `exactNutrition` (immediate) separate from
+   `additionalAfterAnswer` (both builds: explicitly choose whole egg or
+   skinless breast). Never feed an expected gram amount into a correction.
+   The separate 437-profile check tests scaling at five weights and the
+   treatment of non-total carbohydrate, not the accuracy of AI estimates.
+5. `device.calls` counts entries submitted to the local interpreter, not
+   remote calls. `prefiltered` never invoked it. Count model failures and
+   five-second timeouts in `unavailable`. Latency excludes typing, launching
+   the Mac helper, optional option generation, rendering and nutrition.
+   Measure the complete card on a device as well.
+
+#### Local matching and nutrition
+
 `node scripts/benchmark-meals.mjs` uses 100 synthetic weighed combinations
 with 23 distinct reference identities. It checks IDs and grams before
 timing parser, matcher and arithmetic, not an iPhone frame or AI accuracy.
@@ -160,7 +533,7 @@ complete rows to `resolveMeal`, then batches unique remaining misses.
 
 | Order | Change | Ready when |
 | --- | --- | --- |
-| 1. Lock down the examples | In [the nutrition suite](../scripts/test-nutrition.cjs), separate preflight expectations from post-match nutrition. Count calls at the resolver boundary. | A missing measurement anywhere, even an ingredient omitted by Apple, produces questions and **zero** draft-triggered food lookups. Partial answers still produce zero. |
+| 1. Lock down the examples | In [the nutrition suite](../scripts/test-nutrition.cjs), separate preflight expectations from post-match nutrition. Count calls at the resolver boundary. | Missing measurements prompt questions; an ingredient omitted by Luna must not be silently priced. Both produce **zero** ordinary draft-triggered food lookups. |
 | 2. Separate parsing from matching | Make the parser and edit reducer operate on text and draft lines only. Return either `needsAnswers` with questions keyed by line ID or `ready` with validated lines. Only the latter can enter resolution. | Clear input works without Apple. Model hints never invent grams, omit text or override explicit preparation. A late reply cannot replace a newer draft. |
 | 3. Add inline clarification | Keep the description, extracted rows and answers inside one scrollable card. Pin **Log meal** outside its scroll area. On tap, reveal the rows, jump to an error, or open Meal details once ready. | No retyping, duplicate rows or calorie preview before validation. Corrections, undo and cancelling work from both Nutrition and the Home sheet. |
 | 4. Connect the local catalogue | Add reviewed single-ingredient preparation profiles and aliases to v2. Match only compatible records and ask separately about product variants discovered during search. | `rice` and `chawal` ask; explicit dry and cooked weights resolve differently. A gram-only edit rescales locally. A missing cooked record never selects a dry one. |
@@ -170,7 +543,7 @@ Start with one end-to-end example: `chawal 100g, curd and some mustard oil`.
 Selecting **After cooking** must not start a lookup while either weight is
 missing. Accept `30 g dahi, 8 g oil` against the pending lines. Tap **Log meal**
 to resolve the three foods. Change rice to 150 g, undo and save once. Repeat
-without Apple Intelligence and with an Apple reply that drops the oil.
+without Apple Intelligence and with a simulated Luna reply that drops the oil.
 
 **Later releases:** publish the Supabase master and resolver with external
 lookups off, then add the authenticated native bridge. Enable one provider
@@ -185,7 +558,7 @@ bridge without a database migration or external provider.
 
 | Area | Change |
 | --- | --- |
-| [Meal input](../src/client-app/nutrition/meal-input.ts) and [Apple input hook](../src/client-app/nutrition/use-meal-input.ts) | Separate extraction, whole-draft validation and lookup. Use the same gate for a new meal and follow-up edits. Do not await Apple for unambiguous measured text. |
+| [Meal input](../src/client-app/nutrition/meal-input.ts) and [Apple input hook](../src/client-app/nutrition/use-meal-input.ts) | Screen descriptions and corrections before resolution. Simple text needs only an intent; do not request ingredient generation for it. |
 | [Meal logger](../src/client-app/nutrition/MealLogger.tsx) | Remove the catalogue-loading dependency from validation and dictation completion. Replace the single blocking wait with inline missing fields and per-line states: needs choice, looking up, matched, estimate or retry. Preserve edits and undo. |
 | [Nutrition](../src/client-app/Nutrition.tsx), [matching](../src/client-app/nutrition/catalog.ts) and [cache](../src/client-app/nutrition/catalog-cache.ts) | Build the in-memory index when data is restored, not on the first search. Keep the last usable index during refresh. Resolve exact personal matches before shared ones. Do not tie discovery writes to `saveMeal`. |
 | [Food schema](../src/client-app/nutrition/model.ts) and [exporter](../scripts/export-foods.py) | Introduce a separate v2 catalogue and cache key. Review the 54 USDA cooked/boiled single-ingredient candidates and colliding aliases before inclusion. Preserve v1 and historical snapshots. |
@@ -201,8 +574,11 @@ is not a shared catalogue or work queue.
 | Worker and publication | Trigger a durable worker promptly on enqueue; recover stalled jobs independently of the app. Validate and persist results, and provide a restricted review action to approve, merge or retire candidates. Generate the public manifest and snapshots from approved revisions. No new CRM screen is required initially. |
 | [Delivery](../vercel.json) and [sync validation](../lib/food-library.js) | Serve the v2 manifest with revalidation and immutable data with long caching. Keep private responses uncached. Support the new evidence metadata in recipe sync before clients write it. Defer paginated downloads until needed. |
 
-**3. Native iOS and activation.** A new TestFlight build is needed for
-authenticated food discovery, not for the hosted validation improvements.
+**3. Native iOS and activation.** The Apple classifier requires a new
+native build as well as the hosted hook. A host reporting `interpret` but
+not `preflight` supports extraction only. With the new diary such a host
+can still log local matches and manual labels but cannot start discovery
+from unclassified text. Verify the upgrade path before rollout.
 Extend `CertainApp`'s `ClientFoodWebView.swift` and `ClientOnboardingService.swift`
 with typed resolution, status, consent and report operations. Advertise
 support to [app-host.ts](../src/client-app/app-host.ts) in both the Nutrition
@@ -215,8 +591,11 @@ Keep manual entry on older builds and unsupported devices.
 ## What the member sees
 
 **Log meal** slides up a card over Nutrition. Use a single-line **Describe
-your meal** heading, one text field, dictation and label scan. No suggested
-foods or instructional copy. After the first tap, the same card expands and
+your meal** heading, one text field, dictation and label scan. Give a short
+hint about grams, raw versus cooked weights and brands. **How to log a meal**
+expands examples in place; the placeholder must not enter the meal. Prefer
+weighing before cooking, but record the actual state the person weighed.
+Include oils and separate foods with commas. After the first tap, the same card expands and
 scrolls down to every ingredient, even if the input is already complete.
 **Edit text** scrolls back. Keep **Log meal** visible and tappable while
 scrolling and with the keyboard open. An invalid retry scrolls to, labels
@@ -228,10 +607,11 @@ does not start a lookup by itself.
 Show **Curd [  ] g** and **Mustard oil [  ] g** together. Preserve the other
 two lines. Accept `30 g curd and 8 g oil` by voice, text or inline edit.
 Until the last missing measurement is fixed, do **not** search even for the
-chicken or rice. On the next valid **Log meal** tap, open **Meal details**.
-If only the chicken is unknown, show the other three results immediately,
-request permission in that dialog and resolve just the chicken. Never show a
-partial sum as a complete meal total.
+chicken or rice. On the next valid **Log meal** tap, match locally first.
+If only the chicken is unknown, resolve just the chicken. Stay on the
+ingredient card for the database check, **Allow once** and any paid work.
+Open **Meal details** with the values filled in. Never show a partial sum
+as a complete meal total.
 
 ```mermaid
 flowchart TD
@@ -239,11 +619,10 @@ flowchart TD
     B -->|Log meal| C{All lines measured and known ambiguities answered?}
     C -->|No| D[Scroll to and focus the first missing detail]
     D -->|Correct in place| B
-    C -->|Yes| V[Open Meal details dialog]
-    V --> E[Search private and published indexes in memory]
+    C -->|Yes| E[Search private and published indexes in memory]
     E -->|Multiple compatible records| F[Ask which product matches]
     F --> B
-    E -->|Hit| R[Editable review]
+    E -->|Hit| R[Meal details with editable totals]
     E -->|All unique misses in one batch| G[Certain API: check Supabase]
     G -->|Known| H[Update the local cache]
     G -->|Unknown and permitted| I[Resolve with configured provider]
@@ -260,23 +639,573 @@ flowchart TD
 
 Branches apply per ingredient after the whole-meal preflight. A
 choice that changes the meaning of a weight reopens that check. Keep the
-review editable while other rows load. Enable Save only when all lines have
+ingredient names and weights intact while other rows load. Enable Save only when all lines have
 valid measurements and usable profiles and the member has accepted any
 estimates. Never reopen a dismissed sheet.
 
+### Generic and named products
+
+1. Treat `processed cheese` and `cheese processed` as the same generic food
+   when no brand was supplied. With a valid weight, use the local USDA
+   reference in `food-products.ts` directly. Show that it is generic. Do not
+   borrow a member's previous brand, substitute cheddar, assume a slice
+   weight, or match a spread or a prepared sandwich.
+2. A brand changes the identity. `25 g Amul processed cheese` and `cheese
+   processed by Amul 40 g` request the same package, with different portions.
+   In a follow-up, adding the brand to a single processed-cheese line must
+   retain grams and invalidate the previous match, permissions and in-flight
+   response. Keep distinct brands and package variants separate.
+3. Prefer an exact private label, then an exact published package. In the
+   signed-in app, check the current account's `certain-food-discoveries`
+   cache, then Certain. Only a definitive miss may offer **Allow once**.
+   Send the normalized product, brand, preparation, unit and market, never
+   the diary text, calories or measured quantity. Incomplete meals, failed
+   preflight, unavailable catalogues and bare calorie entries do not qualify.
+4. Brand lookup requires the [provider settings](#rollout-and-rollback)
+   including the [source permissions](#required-web-search-for-a-new-label). Without approved hosts the
+   server can still return an existing label, but a missing brand returns
+   `not_found` without paid web research. Do not invent a label or remove
+   the brand to get a generic estimate. The server validates source, identity
+   and nutrient basis before saving a discovery. Private jobs last up to
+   30 days for packages and seven days for estimates. The
+   [independent generic cache](#shared-generic-estimates) can answer a
+   later request after a private job expires. Do not promote either
+   automatically to a public food or manual label.
+5. Check with a synthetic bridge: first submit one distinct package at two
+   weights. Verify one database check, no provider call before consent and
+   one consented request. Close and reload, then use the same brand at a
+   different weight. Expect a cache hit, scaled from the original basis,
+   without another lookup. An unsupported browser is not proof of a live
+   manufacturer search.
+
+### Required web search for a new label
+
+1. Look for the exact private or approved product first. A label the user
+   enters, scans or already has is not a reason to call OpenAI. `50 g Moreish
+   Multigrain Bread` and `1 slice multigrain bread by Moreish` request the
+   same label, **not** the pilot's generic bread estimate. The `by` form
+   works for a new maker. The API also splits known brands on older clients.
+   A count never supplies a weight without evidence for that exact unit.
+2. Install section 15 as described below. Check **names only** using
+   `vercel env ls production`. Choose `FOOD_LOOKUP_PROVIDER=openai` and a
+   Responses model with structured output, web search and image input.
+   `FOOD_LOOKUP_SOURCE_DOMAINS` is for manufacturer panels.
+   `FOOD_LOOKUP_RETAILER_DOMAINS` is for approved **photo + product data**
+   sources. Set comma-separated exact hosts only after checking reuse rights.
+   The supported store routes are `blinkit.com/prn/.../prid/...`,
+   `www.bigbasket.com/pd/...` and `www.zepto.com/pn/.../pvid/...`.
+   Configure hostnames, not paths. A supported store entered in the
+   manufacturer list still requires photos. An unknown store needs an
+   adapter and tests first. CDN hosts are not product sources.
+3. Keep `FOOD_LOOKUP_RESERVE_MICRO_USD` for ordinary foods. Set
+   `FOOD_LOOKUP_LABEL_RESERVE_MICRO_USD` to at least `40000` for manufacturer
+   search alone or `60000` when retailers are enabled. If omitted, the
+   general reservation must cover that amount. Do not raise the existing
+   daily or monthly ceilings to make it fit. A `160000` daily ceiling can
+   cover at most two `60000` jobs, leaving `40000` for other work.
+   Photo-enabled jobs conservatively reserve two of the initiating member's
+   daily call slots up front, even if the first call resolves the food.
+   Require a member limit of at least two. One combined reservation covers
+   one search and at most one photo read, never two searches. These are
+   conservative bounds, not invoices. Revisit [pricing](https://developers.openai.com/api/docs/pricing/#built-in-tools)
+   for the selected model and keep the provider-side cap. An insufficient
+   label reservation disables new paid searches, not permitted cache hits.
+4. After **Allow once**, the [worker](../lib/food-provider.js) requires
+   `web_search`, live access, `tool_choice: "required"` and one tool call.
+   For a manufacturer, require the exact HTTPS product URL in the completed
+   tool's sources **and** a matching `url_citation` with the right title.
+   For a retailer, request text and images and include both
+   `web_search_call.action.sources` and `web_search_call.results`. A search
+   can return **zero images** even for a product with a full gallery.
+   Neither a listing title nor an image caption verifies nutrition.
+5. [Select one product page](../lib/food-label-search.js) from those tool
+   results. A text-only miss can nominate a unique product route, not
+   arbitrary model-written URLs. Ambiguity stops the lookup. The
+   [gallery reader](../lib/food-label-gallery.js) uses a credential-free,
+   no-redirect GET (3.5 s, 1.5 MB maximum). It parses data, never runs site
+   scripts. On Blinkit match the route ID to both product IDs and the maker
+   in the selected SKU's metadata; ignore related items and logistics
+   weights. Else require one matching JSON-LD Product with an explicit
+   100 g or 100 ml nutrition basis. Missing metadata or blocked pages are
+   not permission to guess or bypass the site.
+6. Send up to three public gallery images in a **separate, non-search**
+   vision request within the same 24-second deadline. Do not supply the
+   proposed values or expected brand. Require the printed name, variant,
+   brand, unit, market and valid image indexes. Normalize one column to
+   100 units, then independently compare energy, protein, total carbohydrate
+   and fat to that SKU's per-100 data. Any disagreement rejects the result.
+   Keep optional nutrients only when corroborated; unknowns stay absent.
+   Reject conflicting serving sizes. A serving size alone is not a slice.
+   Save `pack.fromPhoto: true` and the product-page link, never public
+   image URLs, downloaded images, HTML, prompts or member details in shared
+   facts. Declining consent, a failed lookup or missing evidence leaves
+   exact saved foods, weighing and the label scanner available.
+7. Test a cold hit, two simultaneous members and a third fresh account.
+   Require one budget reservation, different receipt IDs, the same source
+   and no additional search on the third request. Alter the photo's energy
+   by just 1 kcal: expect **zero** shared rows. The December 2026 Amul
+   trial found nine retailer pages but no image results. A separate read
+   of the correct photos got the 20 g slice right but misread nutrition.
+   That is why both product identity **and numeric agreement** are required.
+   This is not proof that every store or model works. Deploy configuration
+   changes with a fresh production build, never by promoting a preview.
+
+### Shared generic estimates
+
+Section 16 is independent of section 15. It adds a non-public, service-only
+cache for validated **OpenAI estimates**. `estimate` is never `matched`.
+No web citation is implied. Keep **Use this estimate** separate from
+permission to send a lookup and from **Save**. A private report does not
+erase another member's result. A published reference wins on a fresh
+lookup and diary history is never recalculated.
+
+1. Check the complete section 14 schema, its current RPCs and the absence
+   of unexpired queued/running jobs. Drain work before upgrading. Follow
+   the [platform procedure](../.github/skills/deploy-certain-platform/SKILL.md)
+   for an inventory, protected full backup, object/byte comparison and
+   isolated restore. Rehearse on that restore **without** a paid worker.
+   Run only `-- 16. Reusable generic estimates.` through its own `COMMIT;`.
+   Wait for the PostgREST schema reload. Do not replay section 14.
+2. Check RLS and no `anon`/`authenticated` access to
+   `food_generic_estimates`, `app_food_jobs.generic_leader`, and both
+   `tr_reuse_generic_estimates` and `tr_complete_generic_research` triggers.
+   Include the new table ordered by `identity_hash` and the job column
+   in backups. Restore the estimate table independently; restore clients
+   before receipts and jobs, with user triggers disabled during the data
+   import so no historical work is dispatched or reclassified.
+3. The key is a digest of Certain's market, normalized empty brand and
+   product, preparation and unit tuple. Store model, original check time,
+   unit and per-100 energy, protein, carbohydrate and fat only. Do not
+   copy member IDs, portion sizes, job IDs, raw names, prompts, free-form
+   model notes, personal recipes or label photos. There is no bulk promotion
+   of old private jobs. Only a valid leased completion inserts new facts.
+   Concurrent approved work shares one leader; a late grant rechecks the
+   cache before its job can be claimed. Receipts and rejections stay private.
+4. The migration includes two previously paid synthetic OpenAI estimates.
+   Plain `makhana` has **347 kcal, 9.7 g protein, 76.9 g carbs and 0.1 g
+   fat per 100 g**. Plain `sourdough bread` has **289 kcal, 9 g protein,
+   55 g carbs and 3.3 g fat per 100 g**. Both use India, as-sold, grams.
+   With paid work off, check `30 g makhana` and `50 g fox nuts` from
+   different test accounts: 104.1 and 173.5 kcal, different private IDs,
+   no permission prompt or budget increment. A brand, masala, added fat,
+   cooked state or `ml` is a different identity. Bare `makhana` needs
+   grams. Check `50 g sourdough bread` (144.5 kcal, displayed as 145),
+   then 30 g (86.7 kcal). The NIFTEM
+   reference is a separate manual choice. Neither is a manufacturer label.
+5. Generic facts do not expire with a member's seven-day cache or deletion.
+   To correct a bad estimate, publish a separately reviewed reference or
+   remove the affected digest under operator control. Review the seed before
+   reapplying a migration after retirement. For rollback, disable paid work
+   and disable the two new triggers together in a backed-up transaction;
+   keep receipts and existing data. Disabling paid work alone intentionally
+   leaves all database reads available.
+
+### Counted packages and complete labels
+
+This is a narrow exception to the weight gate. `1 slice Amul cheese` is
+enough to identify a **pack** before knowing grams. It is not permission to
+invent nutrition. The count is local, not part of the product identity.
+
+1. Screen the whole submission first. Recognize only slices, pieces, scoops,
+   sachets, biscuits and packets. Search exact names and aliases in the
+   current account's confirmed labels, approved packages and finally the
+   local pilot set. Multiple compatible packs require a choice. Never use
+   the weight for a similarly named product, an unbranded food, a food's
+   default `portion`, a bone allowance or an unrelated serving.
+2. For a missing conversion the authenticated, screened logger may call
+   `/foods/resolve` for a named as-sold package before grams **only after
+   the member continues from Ingredients**. Writing, opening the card and
+   answering a question can use local pack facts, not the resolver. Other missing
+   fields still block dispatch. The request includes the product identity,
+   market, preparation and label basis unit, **not** the count, portion
+   weight, day, meal text, label photograph or member identity. The native
+   bridge and request shape are unchanged. This is not a general-purpose
+   unweighed food lookup. Keep the usual account cache, one-use **Allow
+   once**, provider, domain and budget gates.
+3. For every branded search, request the entire printed nutrient panel
+   for one basis. Retain the original basis, GTIN when printed, net quantity,
+   serving size, named count declarations and additional nutrient units.
+   Keep `nutrients` and `pack.other` per 100 g or 100 ml, even if the printed
+   basis is per serving. Omit unknowns; zero must be printed. Only a real
+   approved source returned by web search may back a branded result.
+4. Calculate `quantity × declared amount / declared count` in code. The
+   [shared validator](../lib/food-package.js) rejects incompatible units,
+   conflicting declarations and invalid counts. `Serving size 40 g` is not
+   enough to weigh a slice; `2 slices (40 g)` is. A net-count average must
+   reference that pack's declared net weight and is marked as an average.
+   No g/ml conversion. Missing evidence leaves total weight editable. A
+   confirmed private label can supply a ratio without changing the master.
+5. **Save** stores the calculated amount and count alongside the selected
+   product snapshot. A manual weight replaces the calculation for that
+   line only. Reopening, editing a quantity or scaling servings must not
+   apply a conversion twice or change a historical label. The separate
+   view-only calorie path never participates in product discovery.
+
+**Isolated checks.** Run `npm run test:nutrition` from `certain.fit`. In
+`npm run dev:food-pilot`, compare the inspected panels behind
+`pilot-packages.ts` (checked 21 December 2026):
+
+| India pack | Evidence on that pack | Energy per 100 g | One slice |
+| --- | --- | --- | --- |
+| [Amul Pure Milk](https://amul.com/product/pure-milk-cheese-slice) | 100 g, 5 × 20 g | 311 kcal | 62.2 kcal |
+| [Amul A+](https://amul.com/product/a-cheese-slices) | 200 g, 10 × 20 g | 316 kcal | 63.2 kcal |
+| [Amul Slice-on-Slice](https://amul.com/product/slice-on-slice) | 75 g, 5 × 15 g | 358 kcal | 53.7 kcal |
+| [Moreish Multigrain Bread](https://blinkit.com/prn/moreish-open-loaf-multigrain-bread/prid/639783) | 400 g, 50 g serving | 278 kcal | No slice mass printed |
+
+`50 g multigrain bread by Moreish` gives 139 kcal and 5 g protein. For
+`1 slice Moreish Multigrain Bread`, keep the label but request grams,
+not a second lookup. The photographed panel is the source for the
+manually checked pilot snapshot, not the retailer's summary. The pilot
+is neither automatic publication nor permission to reuse other products.
+
+`1 slice Amul cheese` must display the alternatives with their weights.
+`2 slices of Amul Pure Milk cheese` fills 40 g; `make it 3 slices` gives
+60 g. An explicit 42 g stays 42 g. For `20 g Amul cheese`, a shared alias
+on multiple checked packs offers choices, not a default. Choosing
+Slice-on-Slice keeps **20 g**, not its 15 g slice weight. A block is not
+a slice; `20 g Amul cheese block` still needs its own label.
+Repeat in **Home → Had something else**.
+Check that a new brand is requested only once using a synthetic lookup
+bridge, and that a second count uses the cached, unscaled profile.
+
+**Section 15 rollout (not a deployment record).** First verify section 14,
+back up all tables and private buckets, compare counts and restore in
+isolation. Apply only `-- 15. Reusable package data.` through its `COMMIT;`
+in `supabase/schema.sql`. Wait for schema reload. Verify the service-only
+`request_package_resolution` RPC, `food_package_facts` with RLS, the
+`package_domains`, `package_leader` and `photo_reserved` job columns,
+the updated `claim_food_job` RPC and the completion trigger. Drain old
+work before upgrading: policy now pins manufacturer and retail hosts
+separately. Include the new table and job columns in the next backup.
+Deploy the API and private-library
+validators before updated clients. Verify the approved source hosts and
+cost reservation for the full response before enabling brand research.
+
+Section 15 keeps owner-specific receipts. Two consented lookups of the same
+as-sold package under the same approved source policy can share one provider
+job and one reservation. Only validated, sourced facts from a currently
+allowed HTTPS host can be reused for up to 30 days. The service cache keeps
+no account, job ID, original prompt, free-form provider note, personal label,
+photo or portion. Reuses get separate IDs; private reports stay private.
+This is not catalogue publication. Permanent publication, correction and
+retirement still use the operator-reviewed, versioned package workflow.
+Keep `FOOD_LOOKUP_PROVIDER=off` for rollback; retain snapshots and receipts.
+
+### View-only calories
+
+`ghee 100kcal`, `100 calories of ghee` and a standalone `100 calories`
+are explicit totals, not per-100 g labels. A bare calorie reply can fill
+one unambiguous missing item. Ask for a name when several are possible.
+Keep the existing **Edit calories** or explicit `set total to 530 kcal`
+operation separate: it changes a measured meal total, not one ingredient.
+
+1. A calorie-only draft row has no food profile or measured weight. Show
+   its calories immediately without asking for variety or weight. Never
+   infer macros, search for it, queue a discovery or treat it as a label.
+   Its contribution can make other nutrient totals partial, not zero.
+2. **View total → Done** closes a preview without writing the diary, foods,
+   recipes, sync outbox, meal events or Home attribution. Editing a saved
+   meal into this preview leaves the original unchanged. Use
+   `ClientTabsTests/testCalorieOnlyIngredientStaysInPreview` with the
+   loopback fixture to exercise the standalone flow.
+3. In a new mixed meal, show the full preview and the **measured subtotal**
+   separately. **Save measured items** builds a new snapshot using only
+   the measured lines, with a name derived from those lines and no preview
+   calorie override. Do not save a reusable recipe for that mixed preview.
+   For `100 g cooked white rice, ghee 100kcal`, verify 230 kcal on screen,
+   130 kcal after reopening, and no ghee or preview value in storage or
+   outgoing events. A label entered per 100 g or 100 ml still requires an
+   actual portion and follows normal private-food rules.
+
+### Five AI meal credits
+
+This is the section 17 contract, not a record of a cloud deployment. A
+meal is one AI-assisted draft, **not** an HTTP request or a food. The
+server allows five per account per calendar day in Asia/Kolkata. The
+selected diary date, device clock, tabs and founder QA controls cannot
+create more credits. The pilot has one isolated demonstration identity
+across browser profiles. The hosted bridge uses the authenticated WorkOS
+subject. Neither caller supplies an owner or an allowance.
+
+1. On **Log meal**, a supported host requests `POST /api/mobile/foods/meal`
+   with `{"action":"balance"}`. The equivalent loopback path is
+   `/__food-pilot/meal`. A `ready` receipt contains `limit`, `remaining`
+   and `resetAt`. An unsupported or disabled host keeps ordinary entry.
+   No text goes to Luna while typing. Apple, if available, returns intent
+   only. Never use an Apple-generated ingredient list or option set here.
+2. **Use Luna · 1 credit** grants `consent: "luna-meal-v1"` for that
+   description, ingredient names and same-meal follow-ups only. An initial
+   `read` sends `text` and a fresh UUID as both `mealId` and `requestId`.
+   The server checks the request independently, locks the account, reserves
+   a slot for 45 seconds and reserves the provider cost before dispatch.
+   No sixth call is sent. The first validated ingredient draft consumes the
+   credit, even if it still needs answers or is subsequently discarded.
+   A rejected, unusable or failed first provider response releases the
+   member slot, not the monetary reservation for a possibly billed call.
+3. Use the same `mealId` and a fresh `requestId` for each `reply` (text
+   plus `context` ingredient names) or `options` (one approved generic
+   family `name`). These use the available meal even at zero remaining.
+   The server stores a fingerprint and receipt, never the original text.
+   Reuse the same request ID and same payload on a lost response. A
+   pending duplicate cannot dispatch; a completed one replays positions
+   or options. A different payload is a conflict. On Save or discard the
+   client sends `close`. A session expires after 30 minutes without activity.
+   A meal spanning midnight keeps its original credit.
+4. Food resolution is a separate permission. Attach `mealId` on **both**
+   resolution batches. Only an active credited meal may authorise a paid
+   miss. Reuse cached matches; never send the sentence for nutrition.
+   The server allows 12 validation/option turns per session to bound
+   runaway work. `FOOD_LOOKUP_MEMBER_LIMIT` is the discovery safety limit
+   per credited meal, counting photo reads; legacy unlinked work keeps
+   its previous UTC-day guard. The shared monetary ledger remains capped
+   per UTC day/month. It reserves 3,000 micro-USD per Luna reading or
+   reply, 500 per options call, plus the configured nutrition reservations.
+   These are budget holds, not measured invoices or extra meal debits.
+5. At zero, offer manual logging, saved recipes and labels. An eligible
+   **Ate as planned**, saved repeat or structured portion edit costs zero.
+   Never switch to an unrelated cloud provider on error. Keep the draft
+   and report capacity errors separately from the member’s balance.
+
+**Run locally first.** `npm run test:nutrition` uses synthetic responses
+and isolated PostgreSQL. Test a failed first response, concurrent starts,
+duplicate receipt, switching accounts, five meals with cold lookups and
+the fifth with extra questions. Refresh after the fifth: no sixth AI start;
+manual logging still works. Test the omelette with 5 g of butter, bread
+at 2 × 30 g and 242 kcal/100 g, plus 5 g Bikaji bhujia. Confirm 145.2 kcal
+for bread, no invented macros, the egg input without extra cooking fat and
+only the branded product eligible for a missing nutrition check after
+confirming the butter reference. A meal-only label must not become the
+default for all future bread entries.
+
+**Conversational entries.** The [planner validator](../lib/meal-planner.js)
+matches whole tokens in order and returns offsets into the **original**
+description. Case, spacing, punctuation and an introductory `I am thinking`
+need not appear verbatim in Luna's quotes. Do not remove arbitrary words
+to force a match. Every explicit count or measurement needs its own source
+range. Missing foods, repeated ranges, invented quantities and unexplained
+words are failures, not permission to calculate a partial total.
+
+1. Separate narration from food facts. `First I had`, `before work` and
+   `after my workout` can sit outside ingredient quotes. `Before cooking`
+   and `after cooking` are weighing facts and cannot disappear. A simple
+   amount and food may swap order in a model quote only when both occur
+   together in the member text. `15 g` and `15 grams` match; `15 ml`,
+   `15 kg` and `115 g` do not. Never borrow an amount across a separator.
+2. An explicit `without ghee` can follow a food without a comma. It must
+   be excluded, not counted. A negation cannot authorize a different
+   removal. A missing food hidden in a larger quote remains a failure.
+3. `A small banana` retains one fruit and asks the member to confirm
+   **Small · 101 g** or enter their own weight. Size alone is not a scale.
+   `Change banana to 65g` is a weight correction, not a deletion followed
+   by a second meal. Reconcile a split reply only with one existing named
+   target and the same stated amount.
+4. A slice entered as a slice takes precedence over a second ingredient
+   reported only in grams. If two items are counted in slices, enter
+   `Make that 2 slices` and check **Which ingredient should be 2 slices?**
+   Select one, then try **Cancel change** on another edit. The other row
+   must stay unchanged. In Meal details also check **Undo**. The selection
+   is local to that exact draft and screened change; no second Luna turn
+   or credit is needed. Changing the text or draft invalidates the choice.
+
+Run `node --test --test-name-pattern 'conversational proposal|opted-in pilot|a Luna meal' scripts/test-nutrition.cjs scripts/test-food-resolution.mjs`
+from `certain.fit/` for the no-provider regression cases. The expected
+proposal has one piece of bread, one slice of Amul cheese, **some** cucumbers
+and one onion. Keep all four cards editable. Do not invent a cucumber count,
+bread weight or package choice. **Just planning** defaults to **Preview meal**;
+**Close preview** changes neither diary nor recipes. **I ate it** enables
+ordinary review; only **Save** records the meal. A validated preview still
+uses one AI meal credit, not one per follow-up. Manual entry uses none.
+On `I am planning on making rotis with 65g whole wheat atta and 4g ghee`,
+confirm whether **Rotis** is the dish name or a separate food. Only the
+member can remove the potential extra row. If a model skips **two rotis**,
+do not treat a counted portion as a title. Preserve explicit values in
+Hinglish and dictation, including amounts that precede the next food
+without a spoken comma.
+
+**Release and rollback.** The local pilot enables this mode for the
+configured `gpt-6-luna` connection unless `FOOD_LOOKUP_MEAL_PLANNER=0`.
+Hosted use requires explicit `FOOD_LOOKUP_MEAL_PLANNER=1` with OpenAI,
+that model and the monetary settings above. Keep it off until sections
+14–16 are installed, a recoverable backup and isolated restore are verified,
+and the complete section 17 transaction in `supabase/schema.sql` is applied.
+Include `app_meal_sessions` and then `app_meal_turns` in restores after
+the owning clients. Verify RLS, service-only RPC access, the food request
+meal link and cascade deletion. Deploy compatible API and disclosure first,
+then the diary and supported native bridge. Older hosts retain local entry
+and cache hits, not unmetered paid lookups. Turn off `FOOD_LOOKUP_PROVIDER`
+as well as the planner flag to stop **all** new paid work. Do not clear the
+usage tables or replay provider calls when rolling back.
+
+**Deployment checks for the planner**
+
+1. A catalogue revision is not proof of sections 15 and 16. Check the
+   package and estimate tables, `app_food_jobs.package_domains`,
+   `package_leader`, `photo_reserved`, `generic_leader` and their triggers.
+   Stop on partial coverage or jobs with `state IN ('queued','running')`.
+   Before each missing section, back up the current database and private
+   objects and restore in isolation. Apply **only** that section through
+   `COMMIT;` with the schema reload. Do not include notification SQL.
+2. After section 17 verify service-only access to `meal_allowance`,
+   `claim_meal_turn`, `finish_meal_turn`, `request_meal_foods` and the
+   revised `claim_food_job`. Confirm `app_food_requests.meal_id` and both
+   cascading ownership links. Check a new backup includes sessions and
+   turns, even with no members using the planner yet.
+3. For write-only Vercel settings use `--build-env CERTAIN_VERIFY_OPENAI=1`
+   and `--build-env CERTAIN_VERIFY_PLANNER=off` on a fresh production build.
+   The second switch **checks**, not sets, the expected planner state.
+   It verifies the actual provider configuration and that each monetary
+   ceiling can accommodate five reads, a reply and an option request
+   before other usage. It does not check remaining funds or raise a limit.
+   Require both the settings and input-token success messages. No model
+   response is generated. After enabling the project flag, repeat with
+   `--build-env CERTAIN_VERIFY_PLANNER=on` and verify the hosted diary,
+   disclosure, API authentication and service balance before TestFlight.
+   Keep local-only manual logging available when AI is off.
+
+### Browser pilot lookup
+
+Use `npm run dev:food-pilot` from `certain.fit` and open **127.0.0.1**,
+not a LAN address. Only Vite's `food-pilot` server installs the
+[loopback middleware](../scripts/food-pilot-lookup.mjs). It injects a
+`certain-food-pilot` marker into the diary page. The ordinary hosted web
+preview remains local-only; it does not hold a WorkOS session. A signed-in
+iPhone always uses its native bridge. Do not point the browser at the member
+API with an operator credential or expose a public paid test route.
+
+#### Private Luna diagnostics
+
+This is an opt-in tool for **synthetic meals on the loopback Mac pilot**,
+not a production logger. Old receipts cannot reconstruct Luna's response.
+Do not resend a member's description to diagnose a previous failure.
+
+1. Stop only the pilot using the intended data directory. From `certain.fit/`
+   run `FOOD_LOOKUP_LUNA_DIAGNOSTICS=1 npm run dev:food-pilot` or prefix the
+   existing loopback `vite preview --mode food-pilot ...` command with the
+   same setting. Preserve the launcher's `HOME`; changing it selects another
+   database, cache and credit ledger. Never start a second writer on that
+   directory. Diagnostics alone do not enable a provider or bypass consent.
+2. Reload `/app/nutrition` at `127.0.0.1`. Check **Pilot diagnostics are on**
+   before **Use Luna**. Only an enabled pilot and a page with that notice
+   can opt a planner request into logging. The Mac classifier, balance checks,
+   typing, manual entries, cache replays and separate nutrition searches
+   do not create response logs. `read`, `reply` and `options` dispatches do.
+3. In a terminal with the same `HOME` run `open "$HOME/.certain/luna-diagnostics"`.
+   Open the newest `<milliseconds>-<requestId>.json` locally. Compare `output`
+   (Luna's structured answer **before** validation) with `validation` and
+   `issue.reason`, `item` (1-based) and `field` when present. A
+   `quantity_not_found_or_reused` points to an amount that cannot be matched
+   once. `unaccounted_text` and `unaccounted_tail` mean the reading skipped
+   source text. Provider errors record an HTTP status or failure category,
+   not provider error bodies. A malformed model answer can appear as a string.
+4. Correlate turns with `mealId` and `requestId`; inspect `durationMs`, available
+   token counts and `responseId`. `result` is the final ledger decision.
+   `creditReserved: true` and `creditCharged: false` on a failed first turn
+   mean the held meal credit was released. Check `remaining`. A successful
+   follow-up spends no additional credit. `unconfirmed` with a null charge
+   means the ledger outcome is unknown: check the balance before retrying.
+   Provider budget holds are separate. Do not clear the database to retry.
+5. Replies can quote meal text. Keep them out of tickets, shared logs,
+   analytics and source control. The private directory is `0700`, files
+   `0600`, outside the web root and database. Records expire after 24 hours
+   (swept every minute while running and at the next pilot startup if stopped).
+   To erase them immediately, run `node scripts/food-pilot-diagnostics.mjs --clear`
+   with the same `HOME`. Restart without the flag and reload to stop future
+   capture. Neither operation resets credits or nutrition records.
+
+**Apple Intelligence on the Mac.** Use the combined checkout, macOS 26+
+with Apple Intelligence enabled and its on-device model downloaded, and
+an Xcode installation selected with `xcrun --find swiftc` working.
+Both Vite development and Vite preview in `food-pilot` mode compile the
+[local Swift entry point](../../CertainApp/scripts/MealPreflightPilot.swift)
+with the iPhone app's `MealInterpreter.swift`. Restart the pilot after
+changing Swift sources or system model availability. Confirm the terminal
+reports availability and the marker contains `data-apple="local"`.
+The `cache` marker controls nutrition discovery, not Apple Intelligence.
+No OpenAI key is needed for this check.
+
+1. The client waits for the existing typing pause or submission. Only a
+   local page advertising `data-apple="local"` can use the Mac transport.
+   The server accepts same-origin JSON POSTs on `127.0.0.1` only. The
+   preflight route passes text, edit labels and `extract: false` over
+   stdin to a disposable local process. It never calls the nutrition RPC,
+   persists the transcript or sends it to an external provider. Cancelling
+   a draft cancels its request. Dictation and photo scanning are not
+   provided by this adapter. A real WebKit handler always takes precedence.
+2. The iPhone and Mac use Apple only for the intent check. A host with
+   `mealPlanner` can request the separate Luna flow described above.
+   The historical Apple extraction benchmark is not a production path.
+3. Try “I had three chicks worth of meat with some sauce which was mild
+   but still had the ginger taste.” Confirm the original text remains
+   editable, the count needs clarification and no grams are invented.
+   Try **Not included** on ginger. In developer tools look for the local
+   `/__food-pilot/preflight` request, not `/resolve`, while details are
+   missing. A model timeout stays local; if the Mac or native source is
+   unavailable at startup, expect the ordinary typed pilot instead.
+
+**Nutrition resolution is separate.**
+
+1. Without a key the marker is `cache`. The server initializes isolated
+   PostgreSQL in `~/.certain/food-pilot` on first lookup with the published
+   snapshot and section 16 estimates. Use synthetic meals and only one
+   server per directory. It never uses the production database, a member's
+   IndexedDB, or their private food library. Receipts, consent and local
+   budget reservations belong to the pilot's own test account.
+2. To enable new lookups, leave this server running. In another terminal
+   in `certain.fit/`, run `npm run pilot:openai`. At the hidden prompt enter
+   a **separately authorized development key** from the
+   [OpenAI dashboard](https://platform.openai.com/api-keys). Do not export
+   a Vercel production secret, put a key in a `VITE_` variable, send it in
+   chat or paste it into the diary. The [setup command](../scripts/setup-food-pilot.mjs)
+   checks `responses/input_tokens` with synthetic text, not a meal. A
+   failure creates no file. Success creates `.env.food-pilot.local` with
+   owner-only permissions, never overwriting existing settings. This check
+   does **not** prove there is credit for generation or permission to search.
+3. Return to **Log meal**. Confirm the balance and select **Use Luna**
+   explicitly. A previously local-only draft is not sent automatically.
+   The pilot rereads settings for each request and retains the database.
+   A new tab's `certain-food-pilot` marker should now say `openai`.
+   The defaults use `gpt-6-luna`, `amul.com` and `blinkit.com` with a
+   maximum of four discovery slots per credited meal. The ledger reserves
+   $0.01 per generic estimate and $0.06 and two slots per retailer-enabled
+   label job, capped at $0.12 daily and $0.50 monthly including planner turns.
+   These are reservations, not invoices. The ledger does not see other
+   installations or production spending. Keep a provider-side budget too.
+   For custom settings use the values in rollout step 5 and the
+   [source and label reservation rules](#required-web-search-for-a-new-label).
+   Shell values take precedence over the file.
+4. Check `50 g white bread`: 133 kcal and macros appear immediately,
+   with zero discovery calls. Check `50 g sourdough bread` for a database
+   hit, then try a different measured food absent from **both** stores.
+   No paid discovery should start until **Allow once**. After the response,
+   **Meal details** opens automatically. Change only the weight, then
+   repeat in a new tab; require the same profile and no second dispatch.
+   A timeout or a failed verification keeps the portions on the card.
+   The API rejects non-loopback, cross-origin or non-JSON requests.
+5. Try `2 boiled eggs, 54 g chicken salami, 32 g whole wheat bread,
+   20 g Amul cheese`. Choose the actual cheese pack. On a cold cache,
+   expect only chicken salami in the **Look up with OpenAI?** prompt.
+   **No thanks** must not create a job. For a separate label miss try
+   `20 g Amul cheese block`: a new branded result requires a completed
+   web search and verifiable label evidence. Never count an estimate,
+   unrelated pack or unsuccessful search as a verified label.
+6. To stop new requests, set `FOOD_LOOKUP_PROVIDER=off` in the private
+   file (remove overriding shell settings and restart if applicable).
+   Open a new tab and confirm `cache`. Previously saved matches remain
+   usable. Keep the database in place; deleting it resets the ledger.
+
 ### Resolving a blocked meal
 
-In **Meal details**, name the ingredient and the problem. A missing food
+On the ingredient card, name the ingredient and the problem. A missing food
 profile is not a weight error. For `20 g chicken sausages, 120 g raw eggs`,
 keep the sausage portion in grams and show the eggs separately. Do not ask
 for a chicken cut or suggest plain raw meat. Keep explicit preparation when
 given; otherwise look for the packaged product as sold.
 
-1. For a missing match, use **Find match**, **Scan label** (on supported
-   iPhones) or **Enter label** on the affected row. **Add nutrition** opens
-   that ingredient when it is offscreen. Manual entry needs calories per
-   100 g or 100 ml; leave unknown nutrients blank. Check the portion and
-   tap **Apply changes**. This replaces the unmatched row, not the meal.
+1. Retry a temporary failure. Only after an unavailable or unsuccessful
+   lookup or an explicit decline, offer **Find match** or **Enter label**.
+   Manual entry needs calories per 100 g or 100 ml; leave unknown nutrients
+   blank. Return to the same ingredient and tap **Log meal**. This replaces
+   the unmatched row, not the meal.
 2. For a [bone-in portion](#bone-in-portions), use the single weight the
    member knows. **Fix weight** is for a missing or invalid portion, not
    for a breakdown of the portion into meat and bones.
@@ -284,6 +1213,53 @@ given; otherwise look for the packaged product as sold.
    `ClientTabsTests/testMealLoggerResolvesMissingSausageNutritionWithoutAddingAnotherIngredient`
    with the local fixture. Its synthetic 200 kcal / 100 g label should give
    one 212 kcal entry with two ingredients. This is not a product reference.
+
+### Diagnosing “Nutrition missing”
+
+This message does **not** mean OpenAI failed. Identify the last step reached
+before changing a credential or asking a member to retype a meal.
+
+1. On a fresh test account, compare `bread`, `2 slices of bread` and
+   `50 g multigrain bread`. The first two need a bread variety and measured
+   weight. Choosing a variety preserves entered grams; a slice count is not
+   a measured weight. Do not ask for a variety on breadfruit or bread pakora.
+   Any unanswered question, even on a different ingredient, stops the whole
+   draft before lookup. The first **Log meal** collects the ingredients;
+   the next resolves the completed ingredients before opening **Meal details**.
+2. Check the active `/foods/v2/catalog.json` and the payload named by its
+   digest, not an unpublished local snapshot. A search suggestion such as
+   Breadfruit is not an exact match for bread. White, whole wheat and
+   multigrain bread have exact generic estimates even without the pilot's
+   question metadata. Test typed names, choosing the variety, and a count
+   with manually supplied grams. For other misses, distinguish the native
+   signed-in `certainFoodResolution` bridge from the local pilot transport.
+3. Check the target deployment, then run this aggregate query in a read-only
+   session on the matching database. Do not export products, request IDs,
+   accounts or provider responses. Counts are for retained records, not
+   unique users. A cached match may need no new job.
+
+   ```sql
+   SELECT count(*) AS requests,
+          count(*) FILTER (WHERE provider IS NULL) AS no_provider,
+          count(*) FILTER (WHERE permission_id IS NOT NULL) AS consented,
+          (SELECT count(*) FROM public.app_food_jobs
+            WHERE started_at >= now() - interval '24 hours') AS jobs_started
+   FROM public.app_food_requests
+   WHERE created_at >= now() - interval '24 hours';
+   ```
+
+4. For an uncached, unbranded miss, `not_found` with a null provider means
+   the server had no enabled service. Check **Production** variable names
+   against [rollout step 5](#rollout-and-rollback). A key alone or a passing
+   input-token check does not enable generation. Branded searches additionally
+   need approved source domains. Configuration changes require a fresh
+   production deployment.
+5. After approved activation, use a synthetic, weighed, uncached food absent
+   from both catalogues. Expect `needs_permission` before **Allow once**, then
+   `pending` and a terminal result. A queued job may still be refused by the
+   budget check. A started job is not proof of a valid answer: check for an
+   accepted profile or an explicit failure. Verify **Use this estimate**
+   appears for estimates, then discard without saving a diary entry.
 
 ### Bone-in portions
 
@@ -352,7 +1328,7 @@ promise that sequential stages add up to the same deadline:
 | Measurement | Target |
 | --- | ---: |
 | Batch sent to Certain until a database-only match is painted | <500 ms |
-| Apple interpretation request to validated extraction | <3 s |
+| Apple preflight request to intent classification | <3 s |
 | Authorized miss submitted to visible AI estimate, including queue time | <5 s |
 | Authorized miss submitted to visible web-sourced result, including queue time | <10 s |
 
@@ -365,26 +1341,112 @@ under 100 ms. Aim for 90% over time; do not count pending rows as resolved.
 the current text, in-memory draft, explicit answers and built-in parsing
 rules. No food index, personal history, database, network tools or Private
 Cloud Compute. On supported devices use `SystemLanguageModel.default` for
-literal extraction, not a model-generated `ready` flag. The app derives
-questions from missing evidence, not from the model's confidence.
+intent only, not a model-generated `ready` flag. The app
+derives questions from missing evidence, not from the model's confidence.
+
+### Checking the handoff from words to a query
+
+In **Nutrition → Log meal**, keep the Network panel open in the loopback
+pilot. On an isolated iPhone, observe the fixture's `foods/resolve` requests
+instead. Do not record a member's description. A local Apple `preflight`
+is **not** a nutrition query.
+
+1. Write `Hmm So I think I ate a few eggs and some slices of bread`.
+   Tap **Log meal**. Verify two rows, **Eggs · a few** and **Bread · some
+   slices**, with an editable original description and empty total weights.
+   Repeat with `a few eggs and some slices of bread` and without Apple.
+   Clear food names do not mean clear quantities. Never resolve, estimate
+   or log a meal just because Apple returned `food` for the description.
+2. Choose **2 eggs** and **2 slices**, then repeat by typing `two eggs
+   and two slices` under **Answer questions** instead. Keep the two
+   original rows. Show **2 eggs** and a standard 50 g each, with no size
+   selection or mandatory weight field. The bread still needs a variety
+   and slice basis or weight. Tap **Log meal** before answering: highlight
+   egg preparation, with **zero** nutrition requests. If two different
+   foods have slices, ask which one rather than updating both.
+3. Reply `boiled eggs, 50 g white bread`. Continue to Meal details.
+   Expect 288 kcal from the two local
+   profiles, no lookup and no diary write. An estimate needs acceptance;
+   only **Save** logs the meal.
+4. Repeat with `a few eggs, some slices of sourdough bread`. Complete
+   the eggs as above and enter 50 g for bread. On a cache miss the only
+   eligible identity is `sourdough bread`, as sold, IN, g. Neither the
+   sentence, `few egg`, `some slices`, a portion nor a model's proposed
+   search string belongs in the request. Stop before **Allow once**.
+   An alternative like `toast or bread` must be clarified, not searched.
+5. Try `some slices of Amul cheese`: the shape distinguishes a slice from
+   a block, but there is no count. Check that the card asks for a portion
+   and does not request a pack. Compare `2 scoops of Amul whey` with no
+   local label: only the next **Log meal** may check that pack. Never infer
+   a conversion from a bare serving size. Add `80 g boiled broccoli` to a
+   counted package with no local conversion: first match the broccoli
+   locally. Check only the package. Another unresolved question on any
+   row must still block dispatch.
+6. Enter `Had a few eggs along with salami. Had a slice of bread with amul cheese`.
+   Expect four rows in order; one slice belongs only to bread. Pick
+   chicken, three pieces and 18 g each: only the salami changes, to 54 g.
+   Compare `1 tbsp olive oil, 1 tbsp mustard oil`. Confirm the offered
+   USDA bases (13.5 g and 14 g); the preview is 243.1 kcal. A unit without
+   a number is still missing a count. Confirm the original household
+   measure stays visible. Never silently use a generic slice for Moreish.
+
+For a repeatable check use `npm run test:nutrition`, the isolated
+`ClientTabsTests/testWholeMealKeepsTheBreadSliceSeparateFromCheeseAndSalami` and
+`ClientTabsTests/testMealLoggerKeepsVaguePortionsUntilAnExplicitCorrection`
+journey above. In WebKit the selectable counts are exposed as switches
+(`aria-pressed`); check **Number of whole eggs** is 2, **Eggs (g)** is
+absent and **Bread (g)** is empty before the reply, not just the wording
+in the original description.
+
+### Screening and matching
+
+The [shared guard](../lib/meal-guard.js) checks the entire message before
+Apple and checks product and brand separately on the server. The API never
+accepts a client-supplied verdict as authority. The [decision policy](../src/client-app/nutrition/meal-preflight.ts)
+applies to typed and dictated descriptions, answers and edits:
+
+| Decision | Behaviour |
+| --- | --- |
+| `BLOCK` | Reject unrelated or unsafe requests, including mixed tasks. No draft or lookup. |
+| `LOCAL_ONLY` | Ask for food-only text when personal or medical details are present. A malformed reply or timeout cannot authorize a lookup. Old lookup results and permissions cannot authorize this revision. |
+| `CLARIFY` | Ask for a food name when intent is unclear, or keep valid rows and ask for the missing detail. A weight-only correction needs an unambiguous existing target. |
+| `ALLOW` | Eligible for review, **not** external consent. Match locally first. Keep the signed-in resolver, single-use permission, per-member limit, global budgets and separate estimate acceptance. |
+
+When the host reports that no on-device model is supported but a resolver
+is connected, the typed path still checks the whole message. After local
+matching, every unresolved row must be a literal supported food name or
+an exact structured choice. A known apple must not prevent checking a
+missing bread. Weight-only, unparsed, personal and calorie-only inputs
+cannot become provider requests. This narrower path is not a fallback for
+a timeout, malformed model output, or a non-food or sensitive verdict.
 
 1. **Extract once, without food data.** Use [`parseMeal` and `editMeal`](../src/client-app/nutrition/meal-input.ts).
    Keep stable line IDs, original text spans, name, optional brand/product,
-   cut, preparation, amount, unit and any volunteered pack context. Apple
-   Intelligence can identify ingredients and missing amounts on a settled
-   draft while the member types. Run it only on-device after a 400 ms pause on complex text, and discard
-   stale replies. Reuse its result for the same draft revision. For simple
-   fully covered clauses, parse locally without waiting for a model. For
-   uncertain clauses, wait for extraction or ask the member to split them.
-   An unsupported phone still gets local parsing and the same editable form.
-2. **Validate the entire draft in code.** Preserve every literal clause even
-   if Apple omits `some oil`; a model-supplied number without an input span or
+   cut, preparation, amount, unit and any volunteered pack context. Prewarm
+   an empty session when the visible logger requests capabilities. Start
+   screening after 350 ms of settled input, or immediately on submit. Reuse
+   only the exact text and edit context. Cancel on change or dismissal;
+   never reuse a session containing another prompt. Allow at most five
+   seconds for the response. Ignore stale results and keep the same editable
+   form on an unsupported phone.
+2. **Validate the entire draft in code.** Reject a reading that omits
+   `some oil`; a model-supplied number without an input span or
    member edit is not a measurement. Reject empty names, ambiguous assignments
    (`rice and curd 100 g`), missing units, invalid amounts and unparsed text.
    Keep the current 1–40 lines and 0.1–5,000 per line, converting explicit kg
    to g. For bone-in cuts, one measured weight is sufficient.
-   Accept explicit ml only on a compatible volume basis; no household measures
-   or assumed density. If a unit conflict is only discovered at match time,
+   Keep counts, spoons and cups independently of the nutrition basis. Use an
+   explicit total, a stated weight per item, a matching printed pack fact, or a
+   member-selected [food-specific reference](../src/client-app/nutrition/portion-references.ts)
+   from [USDA SR Legacy food_portion.csv](https://fdc.nal.usda.gov/fdc-datasets/FoodData_Central_sr_legacy_food_csv_2018-04.zip).
+   Counted whole eggs default to the large edible portion: 50 g raw
+   (171287) or hard-boiled (173424), 46 g fried (173423). Ask for unknown
+   preparation before resolving. Changing it replaces the reference,
+   not a member's total or stated per-egg weight. **Use my measured weight**
+   switches to grams without shells. Do not apply this rule to whites,
+   yolks, pieces of an egg or an unspecified count such as `a few`.
+   Match the exact food, preparation, portion modifier and unit. Accept ml
+   only on a compatible volume basis; never assume density. If a unit conflict is only discovered at match time,
    ask for the correct unit rather than substituting a number or calling AI.
 3. **Clarify known ambiguities locally.** A small set of input rules covers
    common cases without any nutrition records: `rice`, `chawal` and `चावल`
@@ -395,9 +1457,9 @@ questions from missing evidence, not from the model's confidence.
    30 g curd, 8 g oil` to the pending fields by line ID; ask if its target
    is unclear. Recheck the whole draft without a second model call for taps.
    Keep uncertain or omitted phrases visible for correction.
-4. **Resolve only a complete draft.** One function accepts measured lines,
-   not raw prose. It is the first place allowed to access a food index, disk,
-   barcode service, database or cloud provider for this draft. Do not wait
+4. **Resolve only a complete draft.** The sole pre-weight exception is the
+   [counted package check](#counted-packages-and-complete-labels). Ordinary
+   nutrition resolution accepts measured lines, not raw prose. Do not wait
    for catalogue loading to show missing fields. Apply this boundary to
    dictation, follow-ups and the path from typed text to label scanning too.
    An amount-only edit reuses the matched profile; changing identity or
@@ -526,8 +1588,9 @@ the WorkOS token. Older clients keep local review and manual entry.
    declared serving to 100 g or 100 ml once. Do not promote a plausible AI
    answer to a verified label. Store the result and complete its job in one
    transaction **before** reporting success. Reuse a permitted, current
-   discovery on a repeat miss without another paid call. Unreviewed shared
-   candidates stay internal; they do not become another member's match.
+   discovery on a repeat miss without another paid call. Only the explicit
+   reusable projections above may cross accounts. An AI estimate never
+   becomes a verified match or public catalogue entry.
 
 Return results keyed by `key`: `matched` with profile, source and revision,
 `choice` with alternatives, `needs_permission`, `pending` with client backoff,
@@ -593,8 +1656,9 @@ is a last-known-good replica, not guaranteed current while offline. On app
 start, foreground or reconnect, coalesce refreshes across Nutrition and
 the Home sheet. Revalidate when due (start with 15 minutes) or when a
 resolution reports a newer published revision. This is independent of meal
-input. Typing or submitting an incomplete meal triggers **no** sync, local
-food search or remote lookup.
+input. Typing never starts a lookup. On submission, missing measurements
+block ordinary resolution; only the named-package exception above can
+retrieve a printed portion definition.
 
 **Start with a snapshot.** The v2 seed has 437 entries, 215,151 bytes of JSON,
 35,591 bytes with gzip level 6. Keep the [existing manifest and digest check](../src/client-app/nutrition/catalog-cache.ts)
