@@ -81,7 +81,7 @@
 .ml-dialog .ml-credits { color: var(--sun); font-size: 12px; font-weight: 600; margin-bottom: 6px; }
 .ml-start { display: flex; align-items: center; gap: 12px; }
 .ml-start .ca-button { flex: 1; padding-inline: 7px; }
-.ml-dialog[data-mode="Describe"]:has(.ml-credits):not([data-compact]) { min-height: min(594px, var(--available)); }
+.ml-dialog[data-mode="Describe"]:has(.ml-credits + .ml-hint):not([data-compact]) { min-height: min(594px, var(--available)); }
 @media (max-width: 374px) { .ml-start { flex-direction: column; gap: 0; } }
 .ml-guide summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 7px; min-height: 44px; color: var(--bright); font-size: 14px; font-weight: 600; }
 .ml-guide summary::-webkit-details-marker { display: none; }

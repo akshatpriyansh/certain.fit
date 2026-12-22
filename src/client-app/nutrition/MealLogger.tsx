@@ -484,6 +484,10 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
     composing ? undefined : draft.rows);
   const { credits, mealId } = input;
   const offerLuna = composing && credits && !mealId && (credits.remaining > 0 || input.retryFirst);
+  const entryHint = offerLuna ? "" : credits && !mealId ?
+    "Log without AI, use a saved recipe or enter a label. Your AI meal credits renew tomorrow." :
+    "Write what you ate. Include weights, preparation and brands if you know them. We’ll ask for missing details.";
+  const showDiagnostics = (offerLuna || mealId) && pilotLunaDiagnostics();
   const theme = mealCardTheme(document.documentElement.style.getPropertyValue("--certain-ios-accent"));
   const listening = input.state === "listening";
   const busy = input.busy;
@@ -965,15 +969,13 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
             {credits && <p className="ml-credits" role="status">
               {mealId ? "This meal is covered · " : ""}{credits.remaining} of {credits.limit} AI meal credits left · Resets at midnight IST
             </p>}
-            <p className="ml-hint" id="ml-entry-hint">{offerLuna ?
-              "Use Luna to send this description, ingredient names and follow-up replies to OpenAI via Certain. One credit covers this meal, including questions." :
-              credits && !mealId ? "Log without AI, use a saved recipe or enter a label. Your AI meal credits renew tomorrow." :
-              "Write what you ate. Include weights, preparation and brands if you know them. We’ll ask for missing details."}
-              {(offerLuna || mealId) && pilotLunaDiagnostics() &&
-                " Pilot diagnostics are on. Luna’s replies can quote your meal and are kept privately on this Mac for 24 hours."}
-            </p>
+            {(entryHint || showDiagnostics) && <p className="ml-hint" id="ml-entry-hint">
+              {entryHint}
+              {showDiagnostics && " Pilot diagnostics are on. Luna’s replies can quote your meal and are kept privately on this Mac for 24 hours."}
+            </p>}
             <div className="ml-notes">
-              <textarea aria-label="Meal description" aria-describedby="ml-entry-hint" ref={notes} value={description} readOnly={busy} maxLength={1200}
+              <textarea aria-label="Meal description" aria-describedby={entryHint || showDiagnostics ? "ml-entry-hint" : undefined}
+                ref={notes} value={description} readOnly={busy} maxLength={1200}
                 onChange={event => changeDescription(event.target.value)} placeholder="e.g. 60 g raw white rice, 25 g processed cheese, 5 g ghee" />
               {listening && !listed && <Wave />}
               <div className="ml-modes">{voiceButton(false)}
