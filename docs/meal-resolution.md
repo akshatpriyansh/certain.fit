@@ -1050,7 +1050,13 @@ usage tables or replay provider calls when rolling back.
    revised `claim_food_job`. Confirm `app_food_requests.meal_id` and both
    cascading ownership links. Check a new backup includes sessions and
    turns, even with no members using the planner yet.
-3. For write-only Vercel settings use `--build-env CERTAIN_VERIFY_OPENAI=1`
+3. If nutrition discovery uses a different OpenAI model, add
+   `FOOD_LOOKUP_MEAL_MODEL=gpt-6-luna` in Production. Do not overwrite
+   `FOOD_LOOKUP_MODEL`: the worker also uses it to claim existing jobs.
+   If the planner-specific setting is absent, the shared model must be
+   `gpt-6-luna`. No other model is accepted for planner turns. The same
+   provider switch, key and spending ledger apply to both paths.
+4. For write-only Vercel settings use `--build-env CERTAIN_VERIFY_OPENAI=1`
    and `--build-env CERTAIN_VERIFY_PLANNER=off` on a fresh production build.
    The second switch **checks**, not sets, the expected planner state.
    It verifies the actual provider configuration and that each monetary

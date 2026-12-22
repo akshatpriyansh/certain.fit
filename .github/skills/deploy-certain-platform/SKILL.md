@@ -131,7 +131,9 @@ photo read is rejected before allowing any cross-member reuse.
 A populated catalogue does not imply the package and generic caches exist.
 Check each table, job column, trigger and RPC separately. Back up and restore
 before each missing transaction. The backup must cover `app_meal_sessions`
-and `app_meal_turns` as a pair after section 17. Deploy the compatible API
+and `app_meal_turns` as a pair after section 17. Use
+`FOOD_LOOKUP_MEAL_MODEL=gpt-6-luna` when the discovery worker needs a
+different `FOOD_LOOKUP_MODEL`; keep its budgets. Deploy the compatible API
 and disclosure before enabling `FOOD_LOOKUP_MEAL_PLANNER=1`. Check the
 write-only provider settings during the production build, never by copying
 secrets into a local file. Release the native capability last.

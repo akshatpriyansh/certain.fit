@@ -75,6 +75,11 @@ test("planner release check separates configuration readiness from activation wi
   const staged = { ...plannerEnv, FOOD_LOOKUP_MEAL_PLANNER: undefined };
   verifyPlannerSettings(staged, false);
   verifyPlannerSettings(plannerEnv, true);
+  const split = { ...plannerEnv, FOOD_LOOKUP_MODEL: "nutrition-only", FOOD_LOOKUP_MEAL_MODEL: "gpt-6-luna" };
+  assert.equal(verifyPlannerSettings(split, true), "gpt-6-luna");
+  assert.equal(foodService(split).model, "nutrition-only");
+  assert.throws(() => verifyPlannerSettings({ ...split, FOOD_LOOKUP_PROVIDER: "off" }, true), /provider/);
+  assert.throws(() => verifyPlannerSettings({ ...plannerEnv, FOOD_LOOKUP_MEAL_MODEL: "another-model" }, true), /model/);
   assert.throws(() => verifyPlannerSettings(staged, true), /activation/);
   assert.throws(() => verifyPlannerSettings({ ...staged, FOOD_LOOKUP_MODEL: "another-model" }, false), /model/);
   assert.throws(() => verifyPlannerSettings({ ...staged, FOOD_LOOKUP_MONTHLY_MICRO_USD: "15000" }, false), /budget/);
@@ -106,7 +111,9 @@ test("five independent meals per account, not five calls: concurrent starts, cor
     if (body.text.format.name === "choices") return lunaResult({ field: "variety", options: ["Chicken", "Turkey", "Pork"] });
     return lunaResult(lunaEggs);
   };
-  const resolve = await pilotResolver(local, plannerEnv, send);
+  const resolve = await pilotResolver(local, {
+    ...plannerEnv, FOOD_LOOKUP_MODEL: "nutrition-only", FOOD_LOOKUP_MEAL_MODEL: "gpt-6-luna",
+  }, send);
   const plan = entry => resolve("meal", entry);
   const first = newMeal();
   assert.equal((await plan({ action: "balance" })).remaining, 5);

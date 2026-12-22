@@ -1,19 +1,17 @@
 import { fileURLToPath } from "node:url";
-import { foodService } from "../lib/food-provider.js";
-import { mealPlannerEnabled, mealTurnReserve } from "../lib/meal-planner.js";
+import { mealPlannerEnabled, mealPlannerService, mealTurnReserve } from "../lib/meal-planner.js";
 
 export const defaultFoodLookupModel = "gpt-6-luna";
 
 export function verifyPlannerSettings(env, enabled) {
-  const service = foodService(env);
-  if (service?.name !== "openai" || service.model !== defaultFoodLookupModel) {
-    throw new Error("Check the meal planner provider, model and discovery limits.");
-  }
+  const service = mealPlannerService(env);
+  if (!service) throw new Error("Check the meal planner provider, model and discovery limits.");
   const minimum = 5 * mealTurnReserve("read") + mealTurnReserve("reply") + mealTurnReserve("options");
   if (Math.min(service.daily, service.monthly) < minimum) {
     throw new Error("Meal budget cannot cover five starts, a correction and an option request.");
   }
   if (mealPlannerEnabled(env) !== enabled) throw new Error("Unexpected meal planner activation state.");
+  return service.model;
 }
 
 export async function verifyOpenAIAccess(key, model, send = fetch) {
@@ -37,11 +35,12 @@ export async function verifyOpenAIAccess(key, model, send = fetch) {
 if (process.argv[1] === fileURLToPath(import.meta.url) && process.env.CERTAIN_VERIFY_OPENAI === "1") {
   if (process.env.VERCEL_ENV !== "production") throw new Error("Verify food lookup only in the production build environment.");
   const planner = process.env.CERTAIN_VERIFY_PLANNER;
+  let model = process.env.FOOD_LOOKUP_MODEL || defaultFoodLookupModel;
   if (planner !== undefined) {
     if (planner !== "off" && planner !== "on") throw new Error("Choose on or off for the planner check.");
-    verifyPlannerSettings(process.env, planner === "on");
+    model = verifyPlannerSettings(process.env, planner === "on");
     console.log(`Meal planner settings verified (${planner}).`);
   }
-  await verifyOpenAIAccess(process.env.OPENAI_API_KEY, process.env.FOOD_LOOKUP_MODEL || defaultFoodLookupModel);
+  await verifyOpenAIAccess(process.env.OPENAI_API_KEY, model);
   console.log("OpenAI Responses input token check passed. No generation or search requested.");
 }
