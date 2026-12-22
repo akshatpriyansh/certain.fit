@@ -28,7 +28,7 @@ const baseSeoPages: Page[] = [
     path: "/certain-app",
     label: "Certain App",
     title: "Workout & Nutrition Tracker App | Certain Health",
-    description: "Explore Certain's workout, nutrition and habit tracking app, with Indian food logging, guided programmes and music-reactive appearance.",
+    description: "Log meals with AI. Know exactly what to lift next. See which habits are working. Compare Certain Free and Premium for iPhone.",
   },
   {
     path: "/coach",

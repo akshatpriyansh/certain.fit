@@ -52,6 +52,41 @@ test("phone photo sources ship smaller files than their desktop fallbacks", asyn
   }
 });
 
+test("the app page shows its key features and full plan comparison without controls or hydration", async () => {
+  const html = await readFile(new URL("../dist/certain-app.html", import.meta.url), "utf8");
+  const main = html.match(/<main\b[^>]*>([\s\S]*?)<\/main>/)?.[1];
+  assert.ok(main);
+  const title = main.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/)?.[1];
+  assert.ok(title);
+  const text = markup => markup.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
+  assert.equal(text(title), "Serious goals need Smarter tools");
+  assert.ok(text(main).includes("Remove the guesswork with the Certain App."));
+  assert.ok(text(main).includes("Log meals with AI. Know exactly what to lift next. See which habits are working."));
+  assert.doesNotMatch(main, /<button\b|<dialog\b|role="switch"|Give it.*?a whirl|Differences only|href="#playground"/);
+  assert.doesNotMatch(main, /The everyday essentials|Certain on iPad|A look inside/i);
+  const hero = main.split('id="app-plans"')[0];
+  const phone = hero.match(/<div class="app-device-display">([\s\S]*?)<\/div>/)?.[1];
+  assert.ok(phone);
+  assert.equal((phone.match(/<img\b/g) || []).length, 1, "The phone should show a single Home screen");
+  assert.match(phone, /alt="Certain Home[^"]*tulip/i);
+  for (const feature of ["AI meal log", "Drag to select", "Workout builder", "Habit tracker"]) {
+    assert.ok(hero.includes(feature), `Missing highlighted feature: ${feature}`);
+  }
+  for (const [, id] of main.matchAll(/(?:href="#|aria-controls=")([^"]+)"/g)) {
+    assert.ok(main.includes(`id="${id}"`), `Missing app playground target: ${id}`);
+  }
+  const table = main.match(/<table aria-label="Compare Certain Free and Premium">([\s\S]*?)<\/table>/)?.[1];
+  assert.ok(table);
+  assert.match(table, /<thead>.*Free.*Premium.*<\/thead>/s);
+  assert.doesNotMatch(table, /<tbody\b[^>]*\bhidden/);
+  assert.match(table, /Drag to select exercises/);
+  assert.ok(table.includes('href="/start-journey"'));
+  const beta = table.match(/href="(https:\/\/testflight\.apple\.com\/join\/[^"]+)"/)?.[1];
+  assert.ok(beta);
+  assert.ok(hero.includes(`href="${beta}"`) && hero.includes('href="#app-plans"'));
+  assert.ok(main.includes('href="/app"'));
+});
+
 test("client app, unknown pages and 404 HTML do not inherit homepage indexing", async () => {
   for (const path of ["/app", "/app/nutrition", "/missing-page"]) {
     const page = getPageSeo(path);
