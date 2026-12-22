@@ -1,5 +1,8 @@
 import akshatThen from "@/assets/akshat-then.jpg";
 import akshatNow from "@/assets/akshat-transformation-after.webp";
+import mobileThen from "@/assets/mobile/akshat-then.webp";
+import mobileNow from "@/assets/mobile/akshat-transformation-after.webp";
+import SitePhoto from "@/components/SitePhoto";
 import "./TransformationPhotos.css";
 
 interface TransformationPhotosProps {
@@ -13,8 +16,9 @@ const TransformationPhotos = ({
 }: TransformationPhotosProps) => (
   <div className="founder-photo-pair" data-reveal="">
     <figure className="founder-photo">
-      <img
+      <SitePhoto
         src={akshatThen}
+        mobileSrc={mobileThen}
         alt="Akshat on his 27th birthday, before his transformation"
         width="900"
         height="1200"
@@ -36,8 +40,9 @@ const TransformationPhotos = ({
       </svg>
     </aside>
     <figure className="founder-photo">
-      <img
+      <SitePhoto
         src={akshatNow}
+        mobileSrc={mobileNow}
         alt="Akshat in a black vest after his transformation"
         width="1200"
         height="1600"

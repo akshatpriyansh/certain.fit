@@ -86,18 +86,40 @@
 @media (max-width: 600px) {
   .work-areas-grid {
     grid-template-columns: minmax(0, 1fr);
-    gap: 20px;
+    gap: 14px;
+    padding-top: 0;
+  }
+
+  .work-areas-grid .floating-item {
+    animation: none;
   }
 
   .work-area-surface {
-    padding: 24px;
+    display: grid;
+    grid-template-columns: 40px minmax(0, 1fr);
+    align-items: center;
+    gap: 10px 12px;
+    padding: 18px;
   }
 
   .work-area-icon {
-    margin-bottom: 18px;
+    width: 40px;
+    height: 40px;
+    margin: 0;
+  }
+
+  .work-area h3 {
+    margin: 0;
+    font-size: 18px;
+  }
+
+  .work-area p {
+    grid-column: 1 / -1;
+    line-height: 1.55;
   }
 
   .work-areas .programme-learning {
-    padding: 24px;
+    margin-top: 20px;
+    padding: 18px;
   }
 }

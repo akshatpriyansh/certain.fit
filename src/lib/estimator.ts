@@ -10,7 +10,7 @@ export function initializeEstimator(
   root: HTMLElement,
   onStartConversation: (summary: string) => void,
 ) {
-  const { $, listen, cleanup } = createWebsiteScope(root);
+  const { $, listen, bringIntoView, cleanup } = createWebsiteScope(root);
   const S = CONFIG.settings;
   const TEXT = CONFIG.text;
   const MSG = CONFIG.messages;
@@ -824,12 +824,6 @@ export function initializeEstimator(
       return index === -1 ? 1 : index + 1;
     }
 
-    function bringIntoView(el) {
-      if (el.getBoundingClientRect().top < 0) {
-        el.scrollIntoView({ behavior: "smooth", block: "start" });
-      }
-    }
-
     function hideError() {
       errorEl.textContent = "";
       errorEl.classList.add("hidden");
@@ -909,7 +903,7 @@ export function initializeEstimator(
       resultEl.classList.remove("hidden");
       resultEl.focus({ preventScroll: true });
       if (result.status === "ok") {
-        shell.scrollIntoView({ behavior: "smooth", block: "start" });
+        shell.scrollIntoView({ block: "start" });
       } else {
         bringIntoView(panel);
       }

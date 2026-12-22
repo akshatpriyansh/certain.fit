@@ -317,11 +317,32 @@
   to { opacity: 1; transform: translateY(0); }
 }
 
-@media (prefers-reduced-motion: reduce) {
+@media (max-width: 880px), (max-height: 520px), (prefers-reduced-motion: reduce) {
   .music-mood-stage { height: auto; }
-  .music-mood-sticky { position: relative; top: auto; height: auto; padding-block: 24px; }
-  .app-music-preview.music-mood-demo { max-width: 100%; transform: none; will-change: auto; }
+  .music-mood-sticky { position: relative; top: auto; height: auto; padding-block: 20px; }
+  .app-music-preview.music-mood-demo { width: min(100%, 328px); padding: 0; transform: none; will-change: auto; }
+  .music-mood-sequence { gap: 8px; margin-bottom: 18px; }
+  .music-mood-sequence button {
+    flex: 1;
+    min-height: 44px;
+    border: 1px solid var(--show-stroke);
+    border-radius: 4px;
+    font-size: 14px;
+    color: var(--show-text);
+    background: var(--show-card);
+    cursor: pointer;
+  }
+  .music-mood-sequence button[aria-pressed="true"] {
+    color: var(--show-ink);
+    background: var(--mood-accent);
+    border-color: var(--mood-accent);
+    font-weight: 700;
+  }
+  .music-mood-caption { font-size: 13px; }
   .music-mood-screen .music-mood-background img { transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
   .music-mood-demo *,
   .music-mood-screen .music-mood-background img,
   .app-music-preview.music-mood-demo {

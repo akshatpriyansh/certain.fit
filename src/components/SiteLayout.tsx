@@ -2,7 +2,6 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import Navigation from "@/components/Navigation";
 import Footer from "@/components/Footer";
-import MobileCTA from "@/components/MobileCTA";
 import { initializeWebsite } from "@/lib/website";
 import { initializeEstimator } from "@/lib/estimator";
 import { certainAppPath, legacySectionRoutes } from "@/lib/site-pages";
@@ -15,8 +14,8 @@ const useScrollLayoutEffect = typeof window === "undefined" ? useEffect : useLay
 const SiteLayout = () => {
   const root = useRef<HTMLDivElement>(null);
   const main = useRef<HTMLElement>(null);
-  const previousPath = useRef<string>();
   const location = useLocation();
+  const previousLocation = useRef<typeof location>();
   const navigate = useNavigate();
   const pathname = location.pathname.replace(/\/$/, "") || "/";
   const isHome = location.pathname === "/";
@@ -29,15 +28,19 @@ const SiteLayout = () => {
   }, [isHome, location.hash, navigate]);
 
   useScrollLayoutEffect(() => {
+    const previous = previousLocation.current;
+    previousLocation.current = location;
+    if (previous?.pathname === location.pathname && previous.hash === location.hash && previous.search !== location.search) {
+      return;
+    }
     const target =
       location.hash && document.getElementById(location.hash.slice(1));
     if (target) target.scrollIntoView({ block: "start" });
     else window.scrollTo({ top: 0, behavior: "instant" });
-    if (previousPath.current && previousPath.current !== location.pathname) {
+    if (previous && previous.pathname !== location.pathname) {
       main.current?.focus({ preventScroll: true });
     }
-    previousPath.current = location.pathname;
-  }, [location.pathname, location.hash, location.key]);
+  }, [location]);
 
   useEffect(() => {
     if (!root.current) return;
@@ -58,6 +61,9 @@ const SiteLayout = () => {
       <a className="skip-link" href="#main">
         Skip to content
       </a>
+      <div className="site-announcement">
+        Our Remote Coaching positions are filling up fast.
+      </div>
       <Navigation />
       <main
         ref={main}
@@ -68,7 +74,6 @@ const SiteLayout = () => {
         <Outlet />
       </main>
       <Footer />
-      {!isShowcase && <MobileCTA />}
     </div>
   );
 };

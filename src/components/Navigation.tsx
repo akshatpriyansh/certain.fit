@@ -1,6 +1,7 @@
 import { Link, NavLink } from "react-router-dom";
 import { sitePages } from "@/lib/site-pages";
 import ConversationLink from "@/components/ConversationLink";
+import MobileCTA from "@/components/MobileCTA";
 import { ChevronDown } from "lucide-react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 
@@ -8,9 +9,6 @@ const navigationPages = sitePages.filter((page) => page.inHeader !== false);
 
 const Navigation = () => (
   <header className="site-header" id="site-header">
-    <div className="site-announcement">
-      Our Remote Coaching positions are filling up fast.
-    </div>
     <div className="container header-inner">
       <Link className="brand" to="/" aria-label="CERTAIN Health, home">
         <span className="brand-script">Certain</span>
@@ -40,6 +38,7 @@ const Navigation = () => (
       </nav>
       <NavLink className="header-help" to="/faq">FAQs</NavLink>
       <ConversationLink className="header-cta" />
+      <MobileCTA />
       <button
         className="menu-toggle"
         type="button"
@@ -52,17 +51,24 @@ const Navigation = () => (
       </button>
     </div>
     <nav className="mobile-menu" id="mobile-menu" aria-label="Mobile" hidden>
-      <NavLink to="/our-process">Our process</NavLink>
-      <Link to="/#certain-nutrition">Certain Nutrition</Link>
-      <Link to="/#certain-360">Certain 360</Link>
-      <NavLink to="/programme">Programme overview</NavLink>
-      <NavLink to="/how-it-works">How coaching works</NavLink>
-      {navigationPages.map((page) => (
-        <NavLink key={page.path} to={page.path}>
-          {page.label}
-        </NavLink>
-      ))}
-      <NavLink to="/start-journey">Start your story</NavLink>
+      <div>
+        <p>Explore</p>
+        {navigationPages.map((page) => (
+          <NavLink key={page.path} to={page.path}>
+            {page.label}
+          </NavLink>
+        ))}
+        <NavLink to="/journal">Growth Journal</NavLink>
+      </div>
+      <div>
+        <p>Coaching</p>
+        <NavLink to="/our-process">Our process</NavLink>
+        <Link to="/#certain-nutrition">Certain Nutrition</Link>
+        <Link to="/#certain-360">Certain 360</Link>
+        <NavLink to="/programme">Programme overview</NavLink>
+        <NavLink to="/how-it-works">How coaching works</NavLink>
+        <NavLink to="/start-journey">Start your story</NavLink>
+      </div>
       <ConversationLink className="btn-ocean-lg" />
     </nav>
   </header>

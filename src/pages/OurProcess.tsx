@@ -2,7 +2,9 @@ import { useState } from "react";
 import { ArrowDown, ArrowRight, ArrowUpRight, Check, Compass } from "lucide-react";
 import { Link } from "react-router-dom";
 import ConversationLink from "@/components/ConversationLink";
+import SitePhoto from "@/components/SitePhoto";
 import forest from "@/assets/process-forest.webp";
+import mobileForest from "@/assets/mobile/process-forest.webp";
 import "./OurProcess.css";
 
 const stages = [
@@ -150,7 +152,7 @@ export default function OurProcess() {
             </div>
           </div>
           <figure className="process-hero-image">
-            <img src={forest} alt="Sunlight through trees beside a quiet riverside path" width="1100" height="1956" />
+            <SitePhoto src={forest} mobileSrc={mobileForest} alt="Sunlight through trees beside a quiet riverside path" width="1100" height="1956" />
             <div className="process-image-mark" aria-hidden="true"><Compass size={28} strokeWidth={1} /></div>
             <figcaption>
               <span>The journey begins here</span>

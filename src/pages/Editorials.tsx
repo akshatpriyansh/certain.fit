@@ -1,3 +1,4 @@
+import { SlidersHorizontal } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { editorialTags, formatEditorialDate, publishedEditorials } from "@/lib/editorials";
@@ -12,6 +13,7 @@ const Editorials = () => {
   const [query, setQuery] = useState("");
   const [viewMode, setViewMode] = useState<ViewMode>("index");
   const [lengthFilter, setLengthFilter] = useState<LengthFilter>("all");
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -121,11 +123,20 @@ const Editorials = () => {
                 By Topic
               </button>
             </div>
+            <button
+              type="button"
+              className="editorials-filter-toggle"
+              aria-expanded={filtersOpen}
+              aria-controls="editorial-filters"
+              onClick={() => setFiltersOpen(open => !open)}
+            >
+              <SlidersHorizontal aria-hidden="true" size={16} /> Filters
+            </button>
           </div>
         </header>
 
         <div className="editorials-directory-shell">
-          <aside className="editorials-rail" aria-label="Filter editorials">
+          <aside id="editorial-filters" className="editorials-rail" data-open={filtersOpen} aria-label="Filter editorials">
             <div className="editorials-rail-block">
               <p className="editorials-rail-heading">Topics</p>
               <div className="editorials-rail-list" role="group" aria-label="Filter by topic">

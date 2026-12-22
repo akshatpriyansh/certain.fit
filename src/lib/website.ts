@@ -3,12 +3,8 @@ import { conversationUrl } from "./site-pages";
 import { createWebsiteScope } from "./website-scope";
 
 export function initializeWebsite(root: HTMLElement) {
-  const { $, $$, listen, observe, cleanup } = createWebsiteScope(root);
+  const { $, $$, listen, bringIntoView, cleanup } = createWebsiteScope(root);
   document.documentElement.classList.add("js");
-  const reduceMotion = window.matchMedia(
-    "(prefers-reduced-motion: reduce)",
-  ).matches;
-  const scrollBehavior = reduceMotion ? "auto" : "smooth";
 
   // ------------------------------------------------------------------ header
 
@@ -28,19 +24,22 @@ export function initializeWebsite(root: HTMLElement) {
     if (!toggle || !menu) {
       return;
     }
-    const setOpen = (open) => {
+    const setOpen = (open: boolean) => {
       toggle.setAttribute("aria-expanded", String(open));
       toggle.setAttribute("aria-label", open ? "Close menu" : "Open menu");
       menu.hidden = !open;
+      if (open) menu.scrollTop = 0;
     };
     setOpen(false);
     listen(toggle, "click", () => setOpen(menu.hidden));
-    listen(menu, "click", (event) => {
-      if (!(event.target instanceof HTMLElement)) return;
-      if (event.target.closest("a")) {
-        setOpen(false);
-      }
+    listen(header, "click", (event) => {
+      if (!menu.hidden && event.target instanceof Element && event.target.closest("a")) setOpen(false);
     });
+    const closeOutside = (event: Event) => {
+      if (!menu.hidden && event.target instanceof Node && !header.contains(event.target)) setOpen(false);
+    };
+    listen(document, "pointerdown", closeOutside);
+    listen(document, "focusin", closeOutside);
     listen(document, "keydown", (event) => {
       if (!(event.target instanceof HTMLElement)) return;
       if (event.key === "Escape" && !menu.hidden) {
@@ -82,15 +81,8 @@ export function initializeWebsite(root: HTMLElement) {
         tab.tabIndex = selected ? 0 : -1;
         panels[i].hidden = !selected;
       });
-      const tab = tabs[index];
       if (focus) {
-        tab.focus({ preventScroll: true });
-      }
-      // On phones the tabs scroll sideways: keep the chosen one in view.
-      const strip = tab.parentElement;
-      if (strip.scrollWidth > strip.clientWidth + 1) {
-        const left = tab.offsetLeft - (strip.clientWidth - tab.offsetWidth) / 2;
-        strip.scrollTo({ left: Math.max(0, left), behavior: scrollBehavior });
+        tabs[index].focus();
       }
     }
 
@@ -144,16 +136,6 @@ export function initializeWebsite(root: HTMLElement) {
         ? field.value.trim()
         : "";
     };
-
-    function bringIntoView(element) {
-      const top = element.getBoundingClientRect().top;
-      if (top < 80 || top > window.innerHeight * 0.6) {
-        window.scrollTo({
-          top: window.scrollY + top - 96,
-          behavior: scrollBehavior,
-        });
-      }
-    }
 
     function showError(step, message) {
       const box = $(".jf-error", step);
@@ -410,59 +392,11 @@ export function initializeWebsite(root: HTMLElement) {
     }
   }
 
-  // ------------------------------------------------- mobile call to action
-
-  // Appears once the hero is scrolled past; steps aside near the quiz, the form, the closing band and the footer.
-  function initStickyCta() {
-    const bar = $("#sticky-cta");
-    const hero = $(".hero, .founder-hero, .coaching-system, .programme, .journal, .faq");
-    if (!bar || !("IntersectionObserver" in window)) {
-      return;
-    }
-    let pastHero = !hero;
-    const nearby = new Set<Element>();
-    const update = () =>
-      bar.classList.toggle("is-visible", pastHero && nearby.size === 0);
-
-    if (hero) {
-      observe(([entry]) => {
-        pastHero = !entry.isIntersecting && entry.boundingClientRect.top < 0;
-        update();
-      }).observe(hero);
-    }
-
-    const observer = observe((entries) => {
-      entries.forEach((entry) => {
-        if (entry.isIntersecting) {
-          nearby.add(entry.target);
-        } else {
-          nearby.delete(entry.target);
-        }
-      });
-      update();
-    });
-    [
-      "#timeline-estimator",
-      "#start-journey",
-      ".not-found-section",
-      ".closing",
-      ".founder-mission",
-      ".site-footer",
-    ].forEach((selector) => {
-      const element = $(selector);
-      if (element) {
-        observer.observe(element);
-      }
-    });
-    update();
-  }
-
   function start() {
     initHeader();
     initContentVisibility();
     $$("[data-tabs]").forEach(initTabs);
     initJourneyForm();
-    initStickyCta();
     $$("[data-year]").forEach((element) => {
       element.textContent = String(new Date().getFullYear());
     });

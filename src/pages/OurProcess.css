@@ -111,7 +111,7 @@
   content: "";
 }
 
-.editorial-site .process-hero-image > img {
+.editorial-site .process-hero-image img {
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -579,7 +579,7 @@
 
 @media (max-width: 760px) {
   .editorial-site .process-hero {
-    padding-block: 40px 56px;
+    padding-block: 28px 44px;
   }
 
   .editorial-site .process-hero-grid,
@@ -591,14 +591,25 @@
   }
 
   .editorial-site .process-hero-copy h1 {
-    font-size: clamp(54px, 10vw, 72px);
+    font-size: clamp(40px, 12.5vw, 64px);
+    margin-bottom: 18px;
+  }
+
+  .editorial-site .process-hero-body {
+    margin-bottom: 20px;
+    line-height: 1.6;
+  }
+
+  .editorial-site .process-hero-note {
+    margin-top: 14px;
+    font-size: 13px;
   }
 
   .editorial-site .process-hero-image {
     height: 360px;
   }
 
-  .editorial-site .process-hero-image > img {
+  .editorial-site .process-hero-image img {
     object-position: center 64%;
   }
 
@@ -611,6 +622,19 @@
 
   .editorial-site .process-recognition-detail {
     min-height: 0;
+    gap: 20px;
+    padding-top: 24px;
+  }
+
+  .editorial-site .process-choice-meta,
+  .editorial-site .process-choice-name {
+    font-size: 12px;
+  }
+
+  .editorial-site .process-text-link,
+  .editorial-site .process-cadence-foot > a {
+    min-height: 44px;
+    font-size: 14px;
   }
 
   .editorial-site .process-journey-aside {
@@ -649,11 +673,12 @@
 
 @media (max-width: 480px) {
   .editorial-site .process-hero .process-kicker {
-    max-width: 260px;
+    margin-bottom: 14px;
   }
 
   .editorial-site .process-hero-lead {
     font-size: 18px;
+    line-height: 1.5;
   }
 
   .editorial-site .process-primary {

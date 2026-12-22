@@ -107,7 +107,7 @@ export default function CertainApp() {
         </div>
         <div className="app-screenshot-stack">
           <figure className="app-hero-screen app-hero-screen-secondary">
-            <AppDeviceFrame src={nutritionScreen} alt="Certain's iPhone nutrition diary with example meals and populated calorie and macro totals" width={1206} height={2622} />
+            <AppDeviceFrame src={nutritionScreen} alt="Certain's iPhone nutrition diary with example meals and populated calorie and macro totals" width={1206} height={2622} loading="lazy" />
             <figcaption><span>iPhone</span>Your food, understood.</figcaption>
           </figure>
           <figure className="app-hero-screen">
@@ -128,7 +128,7 @@ export default function CertainApp() {
           <ul className="app-music-points">
             <li>
               <h3>Disco. Metal. Hindi.</h3>
-              <p>Different soundtracks, different energy. Scroll to bring the phone into focus, move through each music mood, and carry on exploring.</p>
+              <p>Explore three music moods and see how each one changes your workout or food diary.</p>
             </li>
             <li>
               <h3>More than a background.</h3>
@@ -139,7 +139,7 @@ export default function CertainApp() {
               <p>Use Adaptive Appearance, or stick with your preferred colour theme.</p>
             </li>
           </ul>
-          <p className="app-music-note">Scroll-driven appearance preview with free-use stock photography and example data, not actual album artwork. Actual iOS screenshots are shown below.</p>
+          <p className="app-music-note">Appearance preview with free-use stock photography and example data, not actual album artwork. Actual iOS screenshots are shown below.</p>
           <p className="app-music-stock-credit">
             Photos: <a href="https://www.pexels.com/photo/a-disco-mirror-ball-8132441/" target="_blank" rel="noreferrer">Anna Pou</a>,{" "}
             <a href="https://www.pexels.com/photo/musician-with-an-electric-guitar-standing-on-stage-in-red-lighting-14665870/" target="_blank" rel="noreferrer">Caique Nascimento</a>,{" "}
@@ -192,6 +192,7 @@ export default function CertainApp() {
           <p className="showcase-eyebrow">A look inside</p>
           <h2 id="app-features-title">Made for your <em>real life.</em></h2>
           <p className="app-screen-intro">Four iPhone screens. One place to keep moving forward.</p>
+          <p className="app-screen-hint">Swipe to browse the screens <ArrowRight aria-hidden="true" size={16} /></p>
           <div className="app-screen-grid">
             {screens.map(({ to, title, detail, note, icon: Icon, image, imageWidth, imageHeight, alt }) => (
               <Link className="app-screen-card" to={to} key={to}>

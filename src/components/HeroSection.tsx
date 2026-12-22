@@ -1,8 +1,11 @@
 import type { ReactNode } from "react";
 import { Check } from "lucide-react";
 import ConversationLink from "@/components/ConversationLink";
+import SitePhoto from "@/components/SitePhoto";
 import nutritionBackground from "@/assets/certain-nutrition-background.webp";
 import certain360Background from "@/assets/certain-360-background.webp";
+import mobileNutrition from "@/assets/mobile/certain-nutrition-background.webp";
+import mobile360 from "@/assets/mobile/certain-360-background.webp";
 
 type ProgrammeFeature = { id: string; content: ReactNode };
 
@@ -10,6 +13,7 @@ const programmes: {
   name: string;
   id: string;
   background: string;
+  mobileBackground: string;
   eyebrow: string;
   focus: string;
   description: string;
@@ -19,6 +23,7 @@ const programmes: {
     name: "Nutrition",
     id: "certain-nutrition",
     background: nutritionBackground,
+    mobileBackground: mobileNutrition,
     eyebrow: "Our flagship Personal Nutrition Programme",
     focus: "What you eat literally changes your body and mind",
     description: "'One size fits all' simply doesn't work in nutrition. We will design the right fuel for your body around your limitations and life.",
@@ -35,6 +40,7 @@ const programmes: {
     name: "360",
     id: "certain-360",
     background: certain360Background,
+    mobileBackground: mobile360,
     eyebrow: "Holistic Nutrition, Movement & Recovering",
     focus: "Bring your whole lifestyle together",
     description: "Nutrition, movement, sleep and stress management, connected in one personalised plan.",
@@ -58,10 +64,10 @@ const programmes: {
 
 const HeroSection = () => (
   <section className="showcase-programmes" id="programme-introduction" aria-label="Coaching programmes">
-    {programmes.map(({ name, id, background, eyebrow, focus, description, features }) => (
+    {programmes.map(({ name, id, background, mobileBackground, eyebrow, focus, description, features }) => (
       <section className={`showcase-programme-panel showcase-programme-panel-${name.toLowerCase()}`} id={id} key={id} aria-labelledby={`${id}-title`}>
         {name === "360" && <span className="showcase-programme-legacy-anchor" id="certain-transform" aria-hidden="true" />}
-        <img className="showcase-programme-background" src={background} alt="" aria-hidden="true" loading="lazy" decoding="async" width="1600" height={name === "360" ? "2400" : "2133"} />
+        <SitePhoto className="showcase-programme-background" src={background} mobileSrc={mobileBackground} alt="" aria-hidden="true" loading="lazy" decoding="async" width="1600" height={name === "360" ? "2400" : "2133"} />
         <div className="container showcase-programme-container">
           <div className="showcase-programme-content">
             <p className="showcase-eyebrow">{eyebrow}</p>

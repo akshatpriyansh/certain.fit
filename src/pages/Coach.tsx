@@ -2,10 +2,13 @@ import { Link } from "react-router-dom";
 import ConversationLink from "@/components/ConversationLink";
 import { coachCredentials } from "@/lib/coach-credentials";
 import TransformationPhotos from "@/components/TransformationPhotos";
+import SitePhoto from "@/components/SitePhoto";
 import akshatEarlierStanding from "@/assets/akshat-earlier-standing.webp";
 import akshatEarlierSeated from "@/assets/akshat-earlier-seated.webp";
 import akshatPortrait from "@/assets/akshat-coach-portrait.webp";
 import akshatMusic from "@/assets/akshat-now-music.webp";
+import mobilePortrait from "@/assets/mobile/akshat-coach-portrait.webp";
+import mobileMusic from "@/assets/mobile/akshat-now-music.webp";
 import "./Coach.css";
 
 const Coach = () => (
@@ -115,8 +118,9 @@ const Coach = () => (
           </p>
           <div className="founder-later-photos">
             <figure className="founder-memory founder-memory--portrait">
-              <img
+              <SitePhoto
                 src={akshatPortrait}
+                mobileSrc={mobilePortrait}
                 alt="Akshat in a black vest, photographed indoors"
                 width="1050"
                 height="1400"
@@ -126,8 +130,9 @@ const Coach = () => (
               <figcaption>A little further along. Still learning.</figcaption>
             </figure>
             <figure className="founder-memory founder-memory--life">
-              <img
+              <SitePhoto
                 src={akshatMusic}
+                mobileSrc={mobileMusic}
                 alt="Akshat singing and playing an acoustic guitar after his transformation"
                 width="788"
                 height="1400"

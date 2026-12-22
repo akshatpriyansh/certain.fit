@@ -337,23 +337,23 @@
   }
 
   .founder-hero {
-    padding: 24px 22px 0;
+    padding: 18px 16px 0;
   }
 
   .founder-letter-header {
     align-items: flex-start;
     flex-direction: column;
-    gap: 10px;
-    padding-bottom: 18px;
+    gap: 6px;
+    padding-bottom: 12px;
   }
 
   .founder-hero-content {
-    padding-top: 32px;
+    padding-top: 22px;
   }
 
-  .founder-title {
-    font-size: clamp(37px, 10vw, 48px);
-    line-height: 1.08;
+  .founder-byline {
+    margin-top: 16px;
+    font-size: 20px;
   }
 
   .founder-lead {
@@ -365,18 +365,11 @@
   }
 
   .founder-reading-column {
-    padding-right: 24px;
-    padding-left: 24px;
+    padding-inline: 16px;
   }
 
   .founder-story {
     padding-top: 44px;
-  }
-
-  .founder-chapter p,
-  .founder-mission p {
-    font-size: 22px;
-    line-height: 1.6;
   }
 
   .founder-pullquote {
@@ -403,4 +396,7 @@
   .founder-actions {
     flex-direction: column;
   }
+
+  .founder-credential h3 { font-size: 14px; }
+  .founder-credential p { font-size: 13px; }
 }

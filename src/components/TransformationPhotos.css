@@ -1,6 +1,6 @@
 .founder-photo-pair {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 64px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) max-content minmax(0, 1fr);
   align-items: center;
   gap: 12px;
   width: min(100%, 500px);
@@ -68,9 +68,8 @@
 
 @media (max-width: 520px) {
   .founder-photo-pair {
-    grid-template-columns: minmax(0, 1fr) 48px minmax(0, 1fr);
     gap: 6px;
-    margin-top: 38px;
+    margin-top: 24px;
   }
 
   .founder-photo {

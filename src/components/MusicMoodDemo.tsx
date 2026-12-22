@@ -72,7 +72,7 @@ function NutritionExample() {
 
 export default function MusicMoodDemo() {
   const [moodIndex, setMoodIndex] = useState(0);
-  const [reducedMotion, setReducedMotion] = useState(false);
+  const [manual, setManual] = useState(false);
   const stageRef = useRef<HTMLDivElement>(null);
   const stickyRef = useRef<HTMLDivElement>(null);
   const previewRef = useRef<HTMLDivElement>(null);
@@ -80,11 +80,19 @@ export default function MusicMoodDemo() {
   const palette: Palette = { "--mood-accent": mood.accent, "--mood-glow": mood.glow };
 
   useEffect(() => {
+    const media = window.matchMedia("(max-width: 880px), (max-height: 520px), (prefers-reduced-motion: reduce)");
+    const onChange = () => setManual(media.matches);
+    onChange();
+    media.addEventListener("change", onChange);
+    return () => media.removeEventListener("change", onChange);
+  }, []);
+
+  useEffect(() => {
+    if (manual) return;
     const stage = stageRef.current;
     const sticky = stickyRef.current;
     const preview = previewRef.current;
     if (!stage || !sticky || !preview) return;
-    const media = window.matchMedia("(prefers-reduced-motion: reduce)");
     let frame = 0;
     let active = true;
 
@@ -92,11 +100,10 @@ export default function MusicMoodDemo() {
       frame = 0;
       const distance = stage.offsetHeight - sticky.offsetHeight;
       const top = Number.parseFloat(getComputedStyle(sticky).top) || 0;
-      const progress = media.matches ? 0 : Math.min(1, Math.max(0, (top - stage.getBoundingClientRect().top) / Math.max(1, distance)));
-      const entrance = Math.min(1, progress / 0.18);
-      const focus = media.matches ? 1 : entrance;
+      const progress = Math.min(1, Math.max(0, (top - stage.getBoundingClientRect().top) / Math.max(1, distance)));
+      const focus = Math.min(1, progress / 0.18);
       const easedFocus = focus * focus * (3 - 2 * focus);
-      const fit = media.matches ? 1 : Math.min(1.18, (sticky.clientHeight - 48) / preview.offsetHeight, (sticky.clientWidth - 24) / preview.offsetWidth);
+      const fit = Math.min(1.18, (sticky.clientHeight - 48) / preview.offsetHeight, (sticky.clientWidth - 24) / preview.offsetWidth);
 
       stage.style.setProperty("--music-scale", String(fit * (0.6 + 0.4 * easedFocus)));
       stage.style.setProperty("--music-lift", `${(1 - easedFocus) * 40}px`);
@@ -111,19 +118,14 @@ export default function MusicMoodDemo() {
     const schedule = () => {
       if (active && !frame) frame = window.requestAnimationFrame(update);
     };
-    const onPreferenceChange = () => {
-      setReducedMotion(media.matches);
-      schedule();
-    };
     const observer = new ResizeObserver(schedule);
     observer.observe(stage);
     observer.observe(sticky);
     observer.observe(preview);
     window.addEventListener("scroll", schedule, { passive: true });
     window.addEventListener("resize", schedule);
-    media.addEventListener("change", onPreferenceChange);
     document.fonts.ready.then(schedule);
-    onPreferenceChange();
+    schedule();
 
     return () => {
       active = false;
@@ -131,16 +133,21 @@ export default function MusicMoodDemo() {
       observer.disconnect();
       window.removeEventListener("scroll", schedule);
       window.removeEventListener("resize", schedule);
-      media.removeEventListener("change", onPreferenceChange);
     };
-  }, []);
+  }, [manual]);
 
   return (
-    <div ref={stageRef} className="music-mood-stage" style={palette} data-reduced-motion={reducedMotion} data-mood={mood.id} data-view={mood.view}>
+    <div ref={stageRef} className="music-mood-stage" style={palette} data-mood={mood.id} data-view={mood.view}>
       <div ref={stickyRef} className="music-mood-sticky">
         <div ref={previewRef} className="app-music-preview music-mood-demo">
-          <div className="music-mood-sequence" aria-label="Scroll-driven music mood sequence">
-            {moods.map(option => <span key={option.id} data-active={mood.id === option.id}>{option.label}</span>)}
+          <div className="music-mood-sequence" role="group" aria-label="Music mood">
+            {moods.map((option, index) => manual ? (
+              <button key={option.id} type="button" aria-pressed={index === moodIndex} onClick={() => setMoodIndex(index)}>
+                {option.label}
+              </button>
+            ) : (
+              <span key={option.id} data-active={mood.id === option.id}>{option.label}</span>
+            ))}
           </div>
           <div className="music-mood-phone">
             <AppDeviceFrame>
@@ -148,7 +155,7 @@ export default function MusicMoodDemo() {
                 <div className="music-mood-backgrounds" aria-hidden="true">
                   {moods.map(option => (
                     <div key={option.id} className="music-mood-background" data-active={mood.id === option.id}>
-                      <img src={option.photo} alt="" style={{ objectPosition: option.photoPosition }} decoding="async" />
+                      <img src={option.photo} alt="" style={{ objectPosition: option.photoPosition }} decoding="async" loading="lazy" />
                     </div>
                   ))}
                 </div>
@@ -158,7 +165,7 @@ export default function MusicMoodDemo() {
                   {mood.view === "workout" ? <WorkoutExample /> : <NutritionExample />}
                 </div>
                 <div className="music-mood-glass music-mood-now-playing">
-                  <div className="music-mood-cover"><img src={mood.photo} alt="" decoding="async" /></div>
+                  <div className="music-mood-cover"><img src={mood.photo} alt="" decoding="async" loading="lazy" /></div>
                   <div><strong>{mood.mix}</strong><span>Stock music artwork</span></div>
                   <Music2 size={14} aria-hidden="true" />
                 </div>
@@ -170,8 +177,8 @@ export default function MusicMoodDemo() {
             </AppDeviceFrame>
           </div>
           <div className="music-mood-footer">
-            <p className="music-mood-caption">{reducedMotion ? "Appearance preview" : "Scroll to explore"} &middot; {mood.label} &middot; {mood.view === "workout" ? "Workouts" : "Nutrition"}</p>
-            {!reducedMotion && <ArrowDown size={14} aria-hidden="true" />}
+            <p className="music-mood-caption" aria-live={manual ? "polite" : "off"}>{manual ? "Appearance preview" : "Scroll to explore"} &middot; {mood.label} &middot; {mood.view === "workout" ? "Workouts" : "Nutrition"}</p>
+            {!manual && <ArrowDown size={14} aria-hidden="true" />}
           </div>
         </div>
       </div>

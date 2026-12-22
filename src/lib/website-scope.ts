@@ -1,6 +1,5 @@
 export function createWebsiteScope(root: HTMLElement) {
   const controller = new AbortController();
-  const observers: IntersectionObserver[] = [];
 
   function $<T extends HTMLElement = HTMLElement>(
     selector: string,
@@ -28,23 +27,21 @@ export function createWebsiteScope(root: HTMLElement) {
     });
   }
 
-  function observe(
-    callback: IntersectionObserverCallback,
-    options?: IntersectionObserverInit,
-  ) {
-    const observer = new IntersectionObserver(callback, options);
-    observers.push(observer);
-    return observer;
+  function bringIntoView(element: Element) {
+    const top = element.getBoundingClientRect().top;
+    const headerBottom = $("#site-header")?.getBoundingClientRect().bottom ?? 0;
+    if (top < headerBottom || top > window.innerHeight * 0.6) {
+      element.scrollIntoView({ block: "start" });
+    }
   }
 
   return {
     $,
     $$,
     listen,
-    observe,
+    bringIntoView,
     cleanup() {
       controller.abort();
-      observers.forEach((observer) => observer.disconnect());
     },
   };
 }

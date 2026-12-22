@@ -538,13 +538,12 @@
   .discovery-intro,
   .discovery-agenda,
   .journal-bridge {
-    padding: 24px;
+    padding: 20px;
   }
 
   .discovery-intro .btn-ocean-lg {
-    max-width: 100%;
-    padding-right: 18px;
-    padding-left: 18px;
+    width: 100%;
+    padding-inline: 12px;
   }
 
   .discovery-agenda li {
@@ -584,8 +583,9 @@
   }
 
   .loop-diagram {
-    gap: 8px;
-    min-height: 470px;
+    grid-template-columns: minmax(0, 1fr) minmax(58px, 23%) minmax(0, 1fr);
+    gap: 12px 8px;
+    min-height: 400px;
   }
 
   .transformation-figure {
@@ -593,12 +593,12 @@
   }
 
   .loop-node {
-    padding: 14px 5px;
+    padding: 12px 4px;
     border-radius: 12px;
   }
 
   .loop-node strong {
-    font-size: 12px;
+    font-size: 13px;
   }
 
   .loop-node span {
@@ -610,6 +610,10 @@
   }
 
   .loop-caption {
+    font-size: 14px;
+  }
+
+  .philosophy-context .philosophy-sources {
     font-size: 14px;
   }
 }

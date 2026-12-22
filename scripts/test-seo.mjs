@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { getPageSeo, renderSeoHead, seoPages, siteOrigin } from "../dist-ssr/entry-server.js";
 
 test("public pages have distinct crawlable HTML and self-canonical metadata", async () => {
@@ -25,6 +25,31 @@ test("public pages have distinct crawlable HTML and self-canonical metadata", as
   }
   assert.equal(titles.size, seoPages.length);
   assert.equal(descriptions.size, seoPages.length);
+});
+
+test("the mobile menu reaches every top-level public page and both home programme sections", async () => {
+  const home = await readFile(new URL("../dist/index.html", import.meta.url), "utf8");
+  const menu = home.match(/<nav\b[^>]*id="mobile-menu"[^>]*>([\s\S]*?)<\/nav>/)?.[1];
+  assert.ok(menu);
+  const links = new Set([...menu.matchAll(/href="([^"]+)"/g)].map(match => match[1]));
+  for (const { path } of seoPages) {
+    if (/^\/[^/]+$/.test(path)) assert.ok(links.has(path), `Missing mobile link: ${path}`);
+  }
+  for (const id of ["certain-nutrition", "certain-360"]) {
+    assert.ok(links.has(`/#${id}`) && home.includes(`id="${id}"`), `Broken programme link: ${id}`);
+  }
+});
+
+test("phone photo sources ship smaller files than their desktop fallbacks", async () => {
+  for (const page of ["index", "coach", "our-process"]) {
+    const html = await readFile(new URL(`../dist/${page}.html`, import.meta.url), "utf8");
+    const photos = [...html.matchAll(/<picture><source\b[^>]*srcset="([^"]+)"[^>]*><img\b[^>]*src="([^"]+)"/gi)];
+    assert.ok(photos.length > 0, `Missing mobile photos on ${page}`);
+    for (const [, mobile, desktop] of photos) {
+      const [small, full] = await Promise.all([mobile, desktop].map(file => stat(new URL(`../dist${file}`, import.meta.url))));
+      assert.ok(small.size > 0 && small.size < full.size, `${mobile} must be smaller than ${desktop}`);
+    }
+  }
 });
 
 test("client app, unknown pages and 404 HTML do not inherit homepage indexing", async () => {
