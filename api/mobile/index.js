@@ -6,6 +6,7 @@ import { confirmsHabitBatch, habitBatch } from "../../lib/habits.js";
 import { confirmsFoodLibrary, foodLibraryBatch } from "../../lib/food-library.js";
 import { resolutionRequest } from "../../lib/food-resolution.js";
 import { foodService, runFoodJobs } from "../../lib/food-provider.js";
+import { authorizedWorker, deliverProgrammePushes, registerProgrammeDevice } from "../../lib/programme-push.js";
 
 const MAX_REPORT_BYTES = 25 * 1024 * 1024;
 const ALLOWED_MIME_TYPES = new Set(["application/pdf", "image/png", "image/jpeg"]);
@@ -523,6 +524,10 @@ export default async function handler(req, res) {
     if (!sb) return res.status(200).json({ ok: true, supabase: "not_configured" });
     try {
       await sbRest(sb, "app_clients?select=id&limit=1");
+      if (authorizedWorker(req.headers.authorization, process.env.CRON_SECRET)) {
+        await deliverProgrammePushes((path, options) => sbRest(sb, path, options))
+          .catch(() => console.error("Could not run the programme push retry queue."));
+      }
       return res.status(200).json({ ok: true, supabase: "awake" });
     } catch {
       return res.status(200).json({ ok: false, supabase: "unreachable" });
@@ -537,6 +542,20 @@ export default async function handler(req, res) {
   }
 
   try {
+    if (route === "programme-push/dispatch") {
+      if (req.method !== "POST" || !authorizedWorker(req.headers.authorization, process.env.CERTAIN_PUSH_DISPATCH_SECRET)) {
+        return res.status(403).json({ error: "Worker authorization required." });
+      }
+      const { revision } = parseJsonBody(req);
+      if (!Number.isSafeInteger(revision) || revision < 1) return res.status(400).json({ error: "Invalid release." });
+      try {
+        const status = await deliverProgrammePushes((path, options) => sbRest(sb, path, options), revision);
+        return res.status(status.configured ? 200 : 503).json(status);
+      } catch {
+        console.error("Could not dispatch the programme push queue.");
+        return res.status(503).json({ error: "Notification delivery is unavailable." });
+      }
+    }
     if (route === "foods/worker") {
       if (req.method !== "GET" || !process.env.CRON_SECRET || req.headers.authorization !== `Bearer ${process.env.CRON_SECRET}`) {
         return res.status(403).json({ error: "Worker authorization required." });
@@ -545,6 +564,18 @@ export default async function handler(req, res) {
       return res.status(200).json({ ok: true });
     }
     const identity = await verifyWorkOSAccessToken(req);
+
+    if (route === "programme-push/device") {
+      if (!["PUT", "DELETE"].includes(req.method)) return res.status(405).json({ error: "Use PUT or DELETE." });
+      try {
+        const registered = await registerProgrammeDevice((path, options) => sbRest(sb, path, options),
+          identity.workosUserId, req.method, parseJsonBody(req));
+        if (!registered) return res.status(400).json({ error: "Invalid notification registration." });
+        return res.status(200).json({ ok: true });
+      } catch {
+        return res.status(503).json({ error: "Notification registration is unavailable." });
+      }
+    }
 
     if (route === "foods/resolve" || route === "foods/report" || route.startsWith("foods/resolutions/")) {
       const rest = (path, options) => sbRest(sb, path, options);
@@ -608,7 +639,13 @@ export default async function handler(req, res) {
     // 2. GET /api/mobile/onboarding
     if (route === "onboarding" && req.method === "GET") {
       const clientRow = await ensureClientRow(sb, identity);
-      return res.status(200).json(await buildOnboardingState(sb, clientRow));
+      const state = await buildOnboardingState(sb, clientRow);
+      if (req.headers["x-certain-programme-updates"] === "1" && process.env.CERTAIN_PROGRAMME_ALERTS === "1") {
+        const uid = encodeURIComponent(identity.workosUserId);
+        state.programme_updates = await sbRest(sb, `programme_alerts?workos_user_id=eq.${uid}` +
+          "&select=revision,sections,created_at&order=revision.desc&limit=40");
+      }
+      return res.status(200).json(state);
     }
 
     // 2b. POST /api/mobile/onboarding/initial-profile (2-screen initial onboarding for Free & Premium)

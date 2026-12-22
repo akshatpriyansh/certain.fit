@@ -1098,3 +1098,5 @@ GRANT EXECUTE ON FUNCTION public.publish_food_changes(JSONB), public.food_catalo
   public.finish_food_job(UUID,UUID,JSONB), public.reject_food_discovery(TEXT,UUID) TO service_role;
 NOTIFY pgrst, 'reload schema';
 COMMIT;
+
+-- 18. Programme notifications. Apply programme-notifications.sql separately after section 12.

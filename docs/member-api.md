@@ -349,3 +349,66 @@ Source: [mobile router](../api/mobile/index.js), [coaching](../lib/coaching.js),
 [database schema](../supabase/schema.sql). Update the corresponding contract
 and fixture together. Run `node --test scripts/test-coaching.mjs` and
 `npm run test:nutrition` before releasing a member sync change.
+
+## Coach programme notifications
+
+The CRM optionally uses `publish_coach_programme_alert` instead of the
+existing publication RPC. It writes one alert and the linked member's
+eligible device jobs in the same transaction as the release. Failed
+publishes, no-op or version-only publishes, and draft edits generate no
+alerts. Only the sections that actually changed are shown, even if the
+coach published several sections at once. Private coach notes do not enter
+this path. There is no historical notification backfill.
+
+An authenticated onboarding GET with `X-Certain-Programme-Updates: 1`
+gets the latest 40 receipt summaries when `CERTAIN_PROGRAMME_ALERTS=1` is
+enabled on the API. Only revision, sections and the publication time are
+returned. The app preserves read state per account and uses the release
+revision to merge a receipt once. The authenticated device endpoint
+registers or revokes the current iOS token and binding. A different account
+registering the same device cannot inherit pending alerts for the old
+binding. Member account deletion cascades to associated alerts and devices.
+
+### Rollout and QA
+
+1. Enable Push Notifications for `fit.certain.app` in Apple Developer and
+   provision an APNs token-signing key allowed to send for that app.
+   An App Store Connect API key is not a substitute. Start with a synthetic
+   test account and a signed physical device. In Production Vercel, set
+   `CERTAIN_APNS_TEAM_ID`, `CERTAIN_APNS_KEY_ID`, `CERTAIN_APNS_PRIVATE_KEY`,
+   `CRON_SECRET`, `CERTAIN_PUSH_DISPATCH_SECRET` and
+   `CERTAIN_PROGRAMME_ALERTS=1`. Keep key material out of sources, logs,
+   payloads and shared backup locations. Put only the same dedicated
+   dispatch secret and `CERTAIN_PROGRAMME_ALERTS=1` in the local CRM
+   environment after the API and new app are ready; preserve
+   `CERTAIN_COACH_SCHEMA=12`.
+2. Verify a recoverable cloud backup and isolated restore before running
+   `supabase/programme-notifications.sql` after section 12. Run
+   `scripts/test-programme-notifications.sql` only in isolation; it
+   checks account scope, retries, no-ops, removals and cascading deletion.
+   Later backups must contain all three notification tables together.
+   Keep device tokens local and protected. Never replay a restored push
+   queue: clear the outbox before connecting a restored database to any
+   delivery worker and re-register test devices.
+3. Use a clean, reviewed API revision and deploy to Vercel Production, then
+   release a new TestFlight build with a signed production
+   `aps-environment` entitlement. A simulated notification or unsigned
+   simulator build does not verify APNs access. Use **Settings →
+   Notifications → Coach programme updates**, allow the OS permission and
+   sign into the synthetic account.
+4. Save a draft habit, then publish. Only the publish should create one
+   Updates bell item and an OS push. The generic lock-screen alert
+   opens Updates; a habit-only card opens Habits. Test a combined publish,
+   a missed push, an opt-out, a sign-out/device account switch, and a
+   second account that must never receive the first account's release.
+   Simulate a transient APNs failure to verify the leased job is retried
+   without rewriting the publication. APNs acceptance is not a device
+   read receipt. Offline devices retain the in-app item.
+
+To pause new alerts, remove the CRM flag and restart the CRM; this returns
+new publishes to the original RPC. To also pause queued pushes, remove
+`CERTAIN_APNS_PRIVATE_KEY` from Vercel Production and redeploy; removing only
+the CRM dispatch secret does not stop the cron worker. Leave the API flag
+on to preserve access to existing bell items. Leave the additive database
+objects in place. Before resuming delivery, review any still-pending jobs
+so paused notifications are not sent unexpectedly.

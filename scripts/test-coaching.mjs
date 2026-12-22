@@ -29,7 +29,7 @@ function fixture(t, database) {
       Buffer.isBuffer(init.body) ? init.body : init.body && JSON.parse(init.body), init.headers);
     return result instanceof Response ? result : Response.json(result);
   });
-  return async (route, body, method = body ? "POST" : "GET") => {
+  return async (route, body, method = body ? "POST" : "GET", headers = {}) => {
     const res = {
       setHeader() {},
       status(code) { this.code = code; return this; },
@@ -38,7 +38,7 @@ function fixture(t, database) {
     };
     const handler = route === "delete" ? deleteAccount : mobile;
     return handler({ url: `/api/mobile/${route}`, method, body,
-      headers: { authorization, "x-user-tier": "paid" } }, res);
+      headers: { authorization, "x-user-tier": "paid", ...headers } }, res);
   };
 }
 
@@ -438,6 +438,38 @@ test("the hosted router checks the account tier and keeps setup, targets and lab
   assert.equal((await call("onboarding/macro-targets", { calorie_target: 1700, protein_target: 90 })).status, 403);
   client.plan_json.habits = [{ id: 1, name: "Walk" }];
   assert.equal((await call("onboarding")).data.checklist.plan_ready, true);
+});
+
+test("programme alerts are only returned to the opted-in, signed-in member", async t => {
+  const previous = process.env.CERTAIN_PROGRAMME_ALERTS;
+  process.env.CERTAIN_PROGRAMME_ALERTS = "1";
+  t.after(() => {
+    if (previous === undefined) delete process.env.CERTAIN_PROGRAMME_ALERTS;
+    else process.env.CERTAIN_PROGRAMME_ALERTS = previous;
+  });
+  let alertReads = 0;
+  const change = { revision: 45, sections: ["habits"], created_at: "2026-12-22T11:30:01Z" };
+  const call = fixture(t, (url, method, body) => {
+    if (url.pathname.endsWith("/app_clients")) return [{ workos_user_id: owner, tier: "paid" }];
+    if (url.pathname.endsWith("/programme_alerts")) {
+      alertReads++;
+      assert.equal(url.searchParams.get("workos_user_id"), `eq.${owner}`);
+      assert.equal(url.searchParams.get("select"), "revision,sections,created_at");
+      return [change];
+    }
+    if (url.pathname.endsWith("/programme_push_devices")) {
+      assert.equal(method, "POST");
+      assert.equal(body.workos_user_id, owner);
+    }
+    return [];
+  });
+  assert.equal((await call("onboarding")).data.programme_updates, undefined);
+  assert.deepEqual((await call("onboarding?workos_user_id=other", undefined, "GET",
+    { "x-certain-programme-updates": "1" })).data.programme_updates, [change]);
+  assert.equal(alertReads, 1);
+  const body = { token: "ab".repeat(32), environment: "sandbox", binding: randomUUID(), workos_user_id: "other" };
+  assert.equal((await call("programme-push/device", body, "PUT")).status, 200);
+  assert.equal((await call("programme-push/device", body, "PUT", { authorization: "" })).status, 401);
 });
 
 test("weekly text and photo-only edits cannot erase each other or claim an unconfirmed save", async t => {
