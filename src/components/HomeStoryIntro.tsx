@@ -1,4 +1,5 @@
-import { ArrowRight } from "lucide-react";
+import { useState } from "react";
+import { ArrowRight, ArrowUpRight } from "lucide-react";
 import { Link } from "react-router-dom";
 import ExpertiseSummary from "@/components/ExpertiseSummary";
 import ConversationLink from "@/components/ConversationLink";
@@ -9,15 +10,42 @@ import runningBackdrop from "@/assets/hero-running-background.webp";
 import mobileBackdrop from "@/assets/mobile/hero-running-background.webp";
 import mobileBefore from "@/assets/mobile/akshat-then.webp";
 
+function HomePortrait() {
+  const [showEarlier, setShowEarlier] = useState(false);
+  const earlier = (
+    <SitePhoto src={akshatBefore} mobileSrc={mobileBefore} alt="Akshat on his 27th birthday, before his transformation" width="900" height="1200" />
+  );
+  const today = (
+    <img src={akshatPortrait} alt="Akshat, founder of Certain Health, after his transformation" width="1086" height="1448" />
+  );
+
+  return (
+    <figure className="editorial-hero-portrait">
+      <div className="home-photographs">
+        {showEarlier ? earlier : today}
+        <button
+          type="button"
+          aria-label={showEarlier ? "Show Akshat today" : "Show Akshat on his 27th birthday"}
+          onClick={() => setShowEarlier(earlier => !earlier)}
+        >
+          {showEarlier ? today : earlier}
+          <span>{showEarlier ? "Now" : "Then"} <ArrowUpRight size={17} aria-hidden="true" /></span>
+        </button>
+      </div>
+      <figcaption aria-live="polite">
+        {showEarlier ? "Akshat on his 27th birthday." : "Akshat, founder - Certain Health."}
+      </figcaption>
+    </figure>
+  );
+}
+
 const HomeStoryIntro = () => (
   <section className="editorial-home-hero" id="top" aria-labelledby="home-story-title">
     <div className="editorial-hero-scene">
       <SitePhoto className="editorial-hero-nature" src={runningBackdrop} mobileSrc={mobileBackdrop} alt="" aria-hidden="true" />
       <div className="container editorial-hero-grid">
         <div className="showcase-copy">
-          <h1 id="home-story-title">
-            Become the Best Version of Yourself
-          </h1>
+          <h1 id="home-story-title">Let’s rewrite your story.</h1>
           <div className="showcase-body">
             <p>
               I help people in stressful jobs like tech transform into their best
@@ -30,18 +58,7 @@ const HomeStoryIntro = () => (
             <Link className="showcase-secondary" to="/coach">Read my story <ArrowRight aria-hidden="true" size={16} /></Link>
           </div>
         </div>
-        <div className="editorial-hero-transition" role="group" aria-label="Akshat's before and now transformation">
-          <figure className="editorial-hero-portrait editorial-hero-portrait-before">
-            <SitePhoto src={akshatBefore} mobileSrc={mobileBefore} alt="Akshat on his 27th birthday, before his transformation" width="900" height="1200" />
-          </figure>
-          <svg className="editorial-hero-transition-arrow" viewBox="0 0 180 110" fill="none" aria-hidden="true" focusable="false">
-            <path d="M14 18C82 0 145 36 154 100M142 88l12 12 8-16" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-          <figure className="editorial-hero-portrait editorial-hero-portrait-after">
-            <img src={akshatPortrait} alt="Akshat, founder of Certain Health, after his transformation" width="1086" height="1448" />
-            <figcaption>Akshat, founder - Certain Health.</figcaption>
-          </figure>
-        </div>
+        <HomePortrait />
       </div>
     </div>
     <div className="container editorial-story" id="coaching-credentials" aria-labelledby="lived-experience-title">
