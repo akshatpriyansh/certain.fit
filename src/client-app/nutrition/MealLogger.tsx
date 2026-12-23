@@ -318,7 +318,7 @@ function IngredientChecks({ rows, attempted, disabled, answer, editText, submit,
     </div>
     {guided && <div className="ml-overview" role="group" aria-label="Parsed ingredients">
       {rows.map((row, i) => <button key={row.id} type="button" disabled={disabled}
-        aria-pressed={row === active} onClick={() => select(row.id)}>
+        aria-label={`${row.label} ${reportedAmount(row)}`} aria-pressed={row === active} onClick={() => select(row.id)}>
         <IngredientIcon item={row} /><span>{row.label}</span>
         <strong data-ready={!issues[i].length || undefined}>{reportedAmount(row)}</strong>
         <ChevronDown aria-hidden="true" />

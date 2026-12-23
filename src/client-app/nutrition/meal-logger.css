@@ -328,7 +328,11 @@ html .nt-dialog.nt-food-picker.ml-dialog[data-mode="Review"][data-compact] { max
 .ml-progress, .ml-missing, .ml-weight[data-missing], .ml-weight[data-missing] input::placeholder { color: var(--sun); }
 .ml-progress[data-ready] { color: var(--spark); }
 .ml-overview { display: grid; gap: 4px; margin-bottom: 12px; }
-.ml-dialog .ml-overview button { border: 1px solid transparent; border-radius: 12px; min-height: 50px; padding: 6px 9px; text-align: left; }
+.ml-dialog .ml-overview button {
+  border: 1px solid transparent; border-radius: 12px; min-height: 50px; padding: 6px 9px; text-align: left;
+  /* Keep WebKit's accessibility bounds on this row when the ingredient panel scrolls. */
+  contain: paint; overflow: hidden;
+}
 .ml-overview button[aria-pressed="true"] { background: var(--wash); border-color: var(--bright); }
 .ml-overview button > span:not(.ml-glyph) { min-width: 0; flex: 1; overflow-wrap: anywhere; }
 .ml-overview button strong { color: var(--sun); text-align: right; font-size: 13px; max-width: 45%; }
