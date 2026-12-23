@@ -672,6 +672,66 @@ test("the private identity shadow denies app access and follows only the removed
   assert.deepEqual(await remaining("user_coach"), [{ client_uid: "b" }]);
 });
 
+test("the roster and direct record both recheck the coach, transfer, archive and dated account link", async t => {
+  const pg = await PGlite.create();
+  t.after(() => pg.close());
+  const sql = name => readFileSync(new URL(`../supabase/${name}.sql`, import.meta.url), "utf8");
+  await pg.exec(`create role anon; create role authenticated; create role service_role bypassrls;
+    create schema storage;
+    create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);`);
+  for (const name of ["schema", "coach-identity", "coach-roster-read"]) await pg.exec(sql(name));
+  const a = "a".repeat(32), b = "b".repeat(32), c = "c".repeat(32);
+  await pg.exec(`insert into app_clients(workos_user_id,name,medical_notes)
+      values ('user_First','First','not part of the roster'), ('user_Member','Second','private');
+    insert into certain_private.coaches(workos_user_id,active) values ('user_First',true),('user_Second',true);
+    insert into certain_private.clients(client_uid,client_code,workos_user_id,status,revision)
+      values ('${a}','A','user_First','active',1), ('${b}','B','user_Member','active',1),
+             ('${c}','C',null,'active',1), (repeat('d',32),'D',null,'active',1);
+    insert into certain_private.user_coach(client_uid,coach_id)
+      select client_uid,coach_id from certain_private.clients cross join certain_private.coaches k
+      where client_code<>'D' and k.workos_user_id='user_First';
+    insert into certain_private.changes(scope,client_uid,actor,operation_id,item_key,fingerprint,
+      entity,entity_key,revision,effective_on,source,format_version,delta,cursor)
+      select 'case','${b}','test','op'||n,'binding',repeat('a',64),'client_binding','${b}',n,
+        date '2026-01-01'+n,'fixture',1,jsonb_build_object('status',case when n=2 then 'paused' else 'active' end,
+          'workos_user_id','user_Member'),n from generate_series(1,3) n;
+    insert into checkins(workos_user_id,checkin_date,weight_kg,display_weight)
+      select 'user_Member',date '2026-01-01'+n,70+n,70+n from generate_series(0,5) n;
+    insert into checkins(workos_user_id,checkin_date,weight_kg,display_weight) values ('user_First','2026-01-04',90,90);`);
+  const read = async (subject, uid = null, after = null) => (await pg.query(
+    "select public.read_coach_roster($1,$2,$3) as result", [subject, uid, after])).rows[0].result;
+  for (const role of ["anon", "authenticated"]) {
+    await pg.exec(`set role ${role}`);
+    await assert.rejects(read("user_First", b), { code: "42501" });
+    await pg.exec("reset role");
+  }
+  await pg.exec("set role service_role");
+  await assert.rejects(pg.query("select * from certain_private.clients"), { code: "42501" });
+  const list = async subject => (await read(subject)).items.map(row => row.uid);
+  const none = { state: "ok", items: [], more: false };
+  for (const uid of [null, b]) assert.deepEqual(await read("user_Member", uid), { state: "denied" });
+  assert.deepEqual(await list("user_First"), [a, b, c]);
+  assert.deepEqual(await read("user_Second", b), none);
+  assert.deepEqual(await read("user_First", "d".repeat(32)), none);
+  assert.deepEqual(await read("user_First", "e".repeat(32)), none);
+  const record = (await read("user_First", b)).items[0];
+  assert.deepEqual(Object.keys(record).sort(), ["binding", "checkins", "code", "name", "uid"]);
+  assert.deepEqual(record.checkins.map(r => r.kg), [75, 74, 73, 71]);
+  assert.deepEqual((await read("user_First", c)).items[0].checkins, []);
+  await pg.exec(`reset role; update certain_private.user_coach set coach_id=
+    (select coach_id from certain_private.coaches where workos_user_id='user_Second') where client_uid='${b}';
+    set role service_role`);
+  assert.deepEqual(await list("user_First"), [a, c]);
+  assert.deepEqual(await read("user_First", b), none);
+  assert.deepEqual(await list("user_Second"), [b]);
+  assert.deepEqual((await read("user_Second", b)).items, [record]);
+  await pg.exec(`reset role; update certain_private.clients set status='archived' where client_uid='${b}';
+    update certain_private.coaches set active=false where workos_user_id='user_First'; set role service_role`);
+  assert.deepEqual(await list("user_Second"), []);
+  assert.deepEqual(await read("user_Second", b), none);
+  for (const uid of [null, a]) assert.deepEqual(await read("user_First", uid), { state: "denied" });
+});
+
 test("member update retries have one identity and return only the client projection", async () => {
   let stored;
   const rest = async (path, options) => {
