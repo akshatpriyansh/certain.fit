@@ -10,7 +10,8 @@ test("Coach sees assigned app facts, commits private changes separately and foll
   await pg.exec(`CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;
     CREATE SCHEMA storage;
     CREATE TABLE storage.buckets(id text PRIMARY KEY,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);`);
-  for (const name of ["schema", "programme-notifications", "coach-identity", "coach-roster-read", "coach-daily-read", "weight-pilot", "coach-store"]) {
+  for (const name of ["schema", "programme-notifications", "coach-identity", "coach-roster-read", "coach-daily-read",
+    "weight-pilot", "coach-store", "coach-transcript-retention"]) {
     await pg.exec(readFileSync(new URL(`../supabase/${name}.sql`, import.meta.url), "utf8"));
   }
   await pg.exec(`
@@ -44,6 +45,13 @@ test("Coach sees assigned app facts, commits private changes separately and foll
   await pg.exec("SET ROLE certain_coach");
   assert.equal(await value("SELECT send_settings(1,'user_One')"), true);
   assert.equal(await value("SELECT send_settings(1,'user_One')"), false);
+  await pg.exec(`INSERT INTO client_transcripts(client_id,title,call_date,storage_name,size_bytes,sha256,created_at,updated_at)
+      VALUES(1,'Example','2026-01-03',repeat('b',32)||'.txt',4,encode(sha256('call'::bytea),'hex'),'2026-01-03','2026-01-03');
+    INSERT INTO originals(storage_name,client_id,kind,size_bytes,sha256,body)
+      SELECT storage_name,client_id,'transcripts',size_bytes,sha256,'call'::bytea FROM client_transcripts;
+    UPDATE client_transcripts SET deleted_at='2026-01-04' WHERE client_id=1;`);
+  assert.equal(await value("SELECT count(*)::int FROM client_transcripts WHERE deleted_at IS NULL"), 0);
+  assert.equal(await value("SELECT convert_from(body,'UTF8') FROM originals WHERE kind='transcripts'"), "call");
   await pg.exec(`INSERT INTO coach_notes(client_id,note_date,text,created_at,updated_at)
       VALUES(1,'2026-01-02','Private note','2026-01-02','2026-01-02');
     INSERT INTO originals(storage_name,client_id,kind,size_bytes,sha256,body)
