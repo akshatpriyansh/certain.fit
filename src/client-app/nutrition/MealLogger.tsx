@@ -19,7 +19,7 @@ import { mealCardTheme } from "./meal-card";
 import { catalogLabels, macros, mealLabelCategory, nutrientInfo, nutrientLabel, number, portionLabel, recipeNutrients, type Diary, type Food, type MealSlot, type Recipe } from "./model";
 import { packageIdentity, packPortionLabel, resolvePortions } from "./pack-portions";
 import { portionBases } from "./portion-references";
-import { productThumbnail } from "./product-thumbnail";
+import { barcodePhotos, productThumbnail } from "./product-thumbnail";
 import { useMealInput } from "./use-meal-input";
 import { lookupItems, markLookup, mergeResolution, reportMatch, resolveMisses, type Consent, type LookupItem } from "./food-resolution";
 import "./meal-logger.css";
@@ -53,23 +53,35 @@ export function MealActions({ open, hidden }: { open: (mode: LoggerMode) => void
 
 function IngredientIcon({ item, onPhotoError }: { item: MealLine; onPhotoError?: () => void }) {
   const { food, imageUrl } = item;
-  const [photo, setPhoto] = useState<{ food: Food; imageUrl?: string; url: string; loaded: boolean }>();
+  const [photo, setPhoto] = useState<{ food: Food; imageUrl?: string; url: string; alternate?: string; loaded: boolean }>();
   useEffect(() => {
     if (!food) return;
     let current = true;
-    void productThumbnail(food, imageUrl).then(url => {
-      if (current && url) setPhoto({ food, imageUrl, url, loaded: false });
+    const pictures = food.source === "barcode" && food.sourceId ? barcodePhotos(food.sourceId) :
+      productThumbnail(food, imageUrl).then(url => url && { url });
+    void pictures.then(result => {
+      if (current && result) setPhoto({ food, imageUrl, ...result, loaded: false });
     });
     return () => { current = false; };
   }, [food, imageUrl]);
   const thumbnail = photo?.food === food && photo?.imageUrl === imageUrl ? photo : undefined;
+  const nextPhoto = useCallback(() => {
+    if (!thumbnail) return;
+    setPhoto(value => value !== thumbnail ? value : thumbnail.alternate ?
+      { ...thumbnail, url: thumbnail.alternate, alternate: undefined } : undefined);
+  }, [thumbnail]);
+  useEffect(() => {
+    if (thumbnail?.food.source !== "barcode" || thumbnail.loaded) return;
+    const timeout = window.setTimeout(nextPhoto, 4500);
+    return () => window.clearTimeout(timeout);
+  }, [thumbnail, nextPhoto]);
   const name = food?.name ?? item.label;
   const plate = [/\b(goat|mutton|lamb|meat|chicken)\b/i, /\b(curd|dahi|yogh?urt)\b/i, /\boil\b/i, /\bonion\b/i, /\btomato\b/i]
     .findIndex(pattern => pattern.test(name));
-  const linked = onPhotoError && thumbnail;
+  const linked = onPhotoError && thumbnail && (food.source !== "barcode" || thumbnail.loaded);
   function failed() {
-    setPhoto(value => value === thumbnail ? undefined : value);
-    onPhotoError?.();
+    nextPhoto();
+    if (!thumbnail?.alternate) onPhotoError?.();
   }
   return <span className="ml-glyph" aria-hidden={linked ? undefined : true} data-pack={thumbnail?.loaded || undefined}>
     {!thumbnail?.loaded && (/\b(rice|chawal)\b|चावल/i.test(name) ? <i className="ml-rice" /> :

@@ -10,14 +10,15 @@ const other = "10100010110100111001100100110110000101001001101010111001011011001
 const code = "3017620422003";
 const origin = "https://www.certain.fit";
 const image = "https://images.openfoodfacts.org/images/products/301/762/042/2003/front_en.879.200.jpg";
+const thumb = image.replace(".200.jpg", ".100.jpg");
 const product = { code, brands: "Example", product_name: "Hazelnut spread", product_quantity: 400,
-  product_quantity_unit: "g", serving_quantity: 15, serving_quantity_unit: "g", image_front_small_url: image,
+  product_quantity_unit: "g", serving_quantity: 15, serving_quantity_unit: "g", image_front_small_url: image, image_front_thumb_url: thumb,
   nutriments: { "energy-kcal_100g": 539, proteins_100g: 6, carbohydrates_100g: 58, fat_100g: 31, sodium_100g: 0.1 } };
 let browser;
 before(async () => { browser = await chromium.launch({ channel: "chrome" }); });
 after(async () => browser?.close());
 
-async function scanner(t, { portrait = false, denied = false, fromMeal = false, delayed = false, lookup } = {}) {
+async function scanner(t, { portrait = false, denied = false, fromMeal = false, delayed = false, lookup, photoMode } = {}) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, serviceWorkers: "block" });
   t.after(() => page.close());
   page.setDefaultTimeout(8000);
@@ -36,7 +37,11 @@ async function scanner(t, { portrait = false, denied = false, fromMeal = false, 
       if (lookup) return lookup(route);
       return route.fulfill({ json: { status: "success", product }, headers: { "Access-Control-Allow-Origin": "*" } });
     }
-    if (url.href === image) return route.fulfill({ path: fileURLToPath(new URL("../public/foods/meal-default.png", import.meta.url)) });
+    if (url.href === image && photoMode === "stall") return;
+    if (url.href === image || url.href === thumb) {
+      if (photoMode === "broken") return route.abort();
+      return route.fulfill({ path: fileURLToPath(new URL("../public/foods/meal-default.png", import.meta.url)) });
+    }
     errors.push(`Unexpected request: ${url.hostname}`);
     return route.abort();
   });
@@ -155,6 +160,37 @@ test("a missing product keeps the scanned number and lets the member scan again"
   assert.equal(await page.evaluate(() => window.cameras[0].readyState), "ended");
   await page.getByRole("button", { name: "Scan again" }).click();
   await page.waitForFunction(() => window.cameras.length === 2);
+  assert.deepEqual(requests, [`/api/v3/product/${code}`]);
+  assert.deepEqual(errors, []);
+});
+
+test("a stalled pack photo does not delay nutrition or cause a second barcode lookup", async t => {
+  const { page, requests, errors } = await scanner(t, { photoMode: "stall" });
+  await page.waitForFunction(() => window.framesRead > 0);
+  await page.evaluate(pattern => { window.bars = pattern; }, valid);
+  const review = page.locator('.ml-dialog[data-mode="Review"]');
+  await review.getByText("539 kcal", { exact: true }).waitFor();
+  assert.equal(await review.locator(".ml-photo-link").count(), 0);
+  await review.locator(".ml-market-options button").filter({ hasText: "15 g" }).click();
+  assert.ok(await review.getByRole("button", { name: "Save", exact: true }).isEnabled());
+  await review.locator(".ml-glyph[data-pack] img").waitFor();
+  assert.equal(await review.locator(".ml-photo-link").getAttribute("href"), thumb);
+  assert.deepEqual(requests, [`/api/v3/product/${code}`]);
+  assert.deepEqual(errors, []);
+});
+
+test("unavailable front images leave the product, manual portion and default icon intact", async t => {
+  const { page, requests, errors } = await scanner(t, { photoMode: "broken" });
+  await page.waitForFunction(() => window.framesRead > 0);
+  const fallback = page.waitForRequest(thumb);
+  await page.evaluate(pattern => { window.bars = pattern; }, valid);
+  await fallback;
+  const review = page.locator('.ml-dialog[data-mode="Review"]');
+  await review.locator(".ml-glyph img").waitFor({ state: "detached" });
+  assert.ok(await review.locator(".ml-glyph svg").isVisible());
+  assert.equal(await review.locator(".ml-photo-link").count(), 0);
+  await review.getByRole("spinbutton").fill("25");
+  assert.ok(await review.getByRole("button", { name: "Edit calories, 135 kcal" }).isVisible());
   assert.deepEqual(requests, [`/api/v3/product/${code}`]);
   assert.deepEqual(errors, []);
 });

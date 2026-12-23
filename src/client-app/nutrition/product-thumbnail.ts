@@ -21,9 +21,10 @@ const pageSize = 400;
 const brandPage = z.object({ count: z.number(), hits: z.array(listing).max(pageSize) });
 export const photoFields = "code,image_front_small_url,image_front_thumb_url";
 
-function frontImage(product: Listing, code: string) {
+function frontImage(product: Listing, code: string, skip?: string) {
   if (product.code !== code || !validBarcode(code)) return;
   for (const src of [product.image_front_small_url, product.image_front_thumb_url]) {
+    if (src === skip) continue;
     const match = src?.match(/^https:\/\/images\.openfoodfacts\.org\/images\/products\/((?:\d{3}\/){3}\d{3,5}|\d{8})\/front(?:_[a-z]{2})?\.\d+\.(?:100|200)\.jpg$/);
     if (match && match[1].replace(/\//g, "").replace(/^0+/, "") === code.replace(/^0+/, "")) return src;
   }
@@ -90,12 +91,18 @@ function listings(key: string, url: string, barcode: boolean) {
   return entry.request;
 }
 
+export async function barcodePhotos(code: string) {
+  if (!validBarcode(code)) return;
+  const [row] = await listings(code, `https://world.openfoodfacts.org/api/v3/product/${code}?fields=${photoFields}`, true);
+  const url = row && frontImage(row, code);
+  if (url) return { url, alternate: frontImage(row, code, url) };
+}
+
 export async function productThumbnail(food: Food, imageUrl?: string): Promise<string | undefined> {
   if (food.category === lunaCategory) return publicPackImage(imageUrl);
   const code = food.source === "barcode" ? food.sourceId : food.pack?.gtin ?? food.catalog?.gtin;
   if (code && validBarcode(code)) {
-    const [row] = await listings(code, `https://world.openfoodfacts.org/api/v3/product/${code}?fields=${photoFields}`, true);
-    return row && frontImage(row, code);
+    return (await barcodePhotos(code))?.url;
   }
   if (food.catalog?.method !== "label_only" && food.discovery?.method !== "sourced") return;
   const name = labelWords(food.name);

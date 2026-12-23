@@ -266,7 +266,9 @@ per 100 **g or ml**, not the calories scaled to today's portion. For example:
 3. Expect the camera indicator to turn off on recognition, then one
    Open Food Facts product request for the valid code. Use the returned
    front image, pack/serving sizes and nutrients directly in **Meal details**.
-   A missing photo must not block nutrition. No Luna call, credit debit
+   A missing photo must not block nutrition. A failed or stalled image
+   can retry the smaller front image from the same product response once.
+   Never refetch a label or change products for a photo. No Luna call, credit debit
    or diary entry is expected. Choose a portion and tap **Save** to log.
 4. Check denied access, backgrounding, closing during camera startup and
    leaving during a slow lookup. No stale preview or late result should
