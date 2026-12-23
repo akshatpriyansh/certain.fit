@@ -60,7 +60,47 @@ test("Coach sees assigned app facts, commits private changes separately and foll
   assert.equal(await value("SELECT tier FROM public.app_clients WHERE workos_user_id='user_One'"), "paid");
   assert.equal(await value("SELECT count(*)::int FROM public.app_programme_releases"), 0);
   assert.equal(await value("SELECT count(*)::int FROM public.programme_alerts"), 0);
+  await pg.exec(readFileSync(new URL("../supabase/coach-automatic.sql", import.meta.url), "utf8"));
+  await pg.exec(`INSERT INTO public.app_events(event_uuid,workos_user_id,event_name)
+      VALUES(gen_random_uuid(),'user_Unassigned','test'),(gen_random_uuid(),'user_One','test');
+    INSERT INTO certain_private.weight_pilots(subject_hash,state)
+      VALUES(sha256(convert_to('user_Unassigned','UTF8')),'active');
+    INSERT INTO public.app_consultation_leads(workos_user_id,name,email)
+      VALUES ('user_Unassigned','Pilot','pilot@example.test'), (NULL,'Enquiry','enquiry@example.test');
+    INSERT INTO public.app_blood_reports(workos_user_id,filename,storage_path,content_type,size_bytes,upload_status)
+      VALUES('user_One','review.pdf','user_One/review.pdf','application/pdf',3,'uploaded')`);
+  for (const role of ["anon", "authenticated", "service_role"]) {
+    await pg.exec(`SET ROLE ${role}`);
+    await assert.rejects(pg.query("SELECT certain_crm.automatic_updates(0)"), { code: "42501" });
+    await pg.exec("RESET ROLE");
+  }
+  await pg.exec("SET ROLE certain_coach");
+  const pending = await value("SELECT automatic_updates(0)");
+  assert.deepEqual(pending.members.map(m => m.workos_user_id), ["user_One"]);
+  assert.deepEqual(pending.events.map(e => e.workos_user_id), ["user_One"]);
+  assert.deepEqual(pending.leads.map(l => l.name), ["Enquiry"]);
+  await pg.exec(`UPDATE clients SET coach_directive='Walk',weekly_review_weekday=3,setup_completed_at='2026-01-03',
+      calorie_target=2300,medical_notes='Never shared' WHERE id=1;
+    INSERT INTO blood_reports(client_id,filename,storage_name,content_type,size_bytes,sha256,created_at,updated_at)
+      VALUES(1,'review.pdf',repeat('a',32)||'.pdf','application/pdf',3,encode(sha256('pdf'::bytea),'hex'),'now','now');
+    INSERT INTO report_links VALUES('user_One',1,1);
+    RESET ROLE;`);
+  assert.equal(await value(`SELECT coach_directive='Walk' AND review_weekday=3 AND initial_onboarding_completed
+    AND calorie_target IS NULL AND medical_notes IS NULL FROM public.app_clients WHERE workos_user_id='user_One'`), true);
+  assert.equal(await value("SELECT count(*)::int FROM setting_edits"), 0);
+  assert.equal(await value("SELECT synced_to_crm_at IS NOT NULL AND NOT confirmed_by_coach FROM public.app_blood_reports"), true);
+  await pg.exec(`SET ROLE certain_coach;
+    UPDATE blood_reports SET confirmed_at='2026-01-04',parse_status='confirmed',results_json='[{"test":"Example"}]' WHERE id=1;
+    RESET ROLE;`);
+  assert.equal(await value("SELECT confirmed_by_coach FROM public.app_blood_reports"), true);
+  assert.equal(await value("SELECT count(*)::int FROM public.programme_alerts"), 0);
+  await pg.exec(`UPDATE public.app_clients SET coach_directive='Changed elsewhere' WHERE workos_user_id='user_One';
+    SET ROLE certain_coach`);
+  await assert.rejects(pg.query("UPDATE clients SET coach_directive='Stale' WHERE id=1"), { code: "23514" });
+  assert.equal(await value("SELECT coach_directive FROM clients WHERE id=1"), "Walk");
+  await pg.exec("RESET ROLE");
   await pg.exec("UPDATE certain_private.coaches SET active=false; SET ROLE certain_coach");
+  await assert.rejects(pg.query("SELECT automatic_updates(0)"), { code: "42501" });
   assert.equal(await value("SELECT count(*)::int FROM originals"), 0);
   assert.equal(await value("SELECT count(*)::int FROM app_daily_checkins"), 0);
   await pg.exec(`RESET ROLE; UPDATE certain_private.coaches SET active=true;
