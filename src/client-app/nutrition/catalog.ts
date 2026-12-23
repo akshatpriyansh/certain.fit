@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { printedServings, validBarcode, type OtherNutrient } from "../../../lib/food-package.js";
 import { foodSchema, type Food, type Nutrients } from "./model";
+import { photoFields, rememberBarcodePhoto } from "./product-thumbnail";
 
 export { validBarcode };
 
@@ -152,12 +153,16 @@ export function productFood(code: string, payload: unknown): Food {
 
 export async function lookupBarcode(code: string, signal: AbortSignal) {
   if (!validBarcode(code)) throw new Error("Enter a valid EAN or UPC number from the package.");
-  const fields = "product_name,product_name_en,brands,product_quantity_unit,serving_quantity_unit,serving_quantity,serving_size,nutriments";
+  const fields = `product_name,product_name_en,brands,product_quantity_unit,serving_quantity_unit,serving_quantity,serving_size,nutriments,${photoFields}`;
   const response = await fetch(`https://world.openfoodfacts.org/api/v3/product/${code}?fields=${fields}`, {
+    credentials: "omit", referrerPolicy: "no-referrer",
     headers: { "X-User-Agent": "CertainNutrition/1.0 (https://www.certain.fit/)" },
     signal,
   });
   if (response.status === 404) throw new Error("This barcode wasn't found. You can add the item from its package label instead.");
   if (!response.ok) throw new Error("Barcode lookup is temporarily unavailable. Try again or enter the label manually.");
-  return productFood(code, await response.json());
+  const data = await response.json();
+  const food = productFood(code, data);
+  rememberBarcodePhoto(code, data.product);
+  return food;
 }

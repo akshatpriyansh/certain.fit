@@ -15,6 +15,31 @@ See the proposed [intelligent food clarification plan](food-clarifications.md)
 for the 25 → 100 → 500 family seed, top-three choices and consented
 question discovery. It is separate from the nutrition resolver below.
 
+## Product thumbnails
+
+Meal review starts with the existing ingredient icon. The [thumbnail resolver](../src/client-app/nutrition/product-thumbnail.ts)
+uses only display metadata, never another Luna turn, a paid lookup, a
+member ID, a portion, or the submitted text. Keep image URLs out of meal
+receipts, nutrient profiles, saved recipes, sync payloads and events.
+
+1. Prefer a valid barcode. A fresh scan reuses the front photo metadata
+   from its label request. Only accept small Open Food Facts front images
+   whose product path matches the GTIN. Never substitute a name match for
+   a missing barcode picture.
+2. For named foods, use reviewed manufacturer links or retrieve a supported
+   public brand's Indian listings from `search.openfoodfacts.org`. Match the
+   brand and full product name locally, and accept only one distinct barcode
+   on a complete page. Keep spelling corrections in Luna, not image search.
+   Verify new manufacturer links on the exact product page; never trust a
+   model-generated URL. Preserve variants such as whole wheat and tricolor.
+3. In-flight requests and public records are shared in memory. A match is
+   cached for 24 hours, empty results for one hour and a temporary failure
+   for five minutes. The browser caches image bytes with the source's HTTP
+   policy. Test the icon with slow, blocked and broken images. Replacing a
+   food while a request is pending must not attach the old picture. Save
+   must work even if there is no image. The portion and **Approximate**
+   label must not change when a photo arrives.
+
 ## Interactive mockups
 
 Open [the meal logging prototype](mockups/meal-resolution.html) locally

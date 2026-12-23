@@ -51,6 +51,7 @@ function FoodSources() {
   return (
     <details className="nt-disclosure">
       <summary>Food data &amp; estimates <ChevronRight size={16} aria-hidden="true" /></summary>
+      <p className="nt-muted">Pack photos: <a href="https://world.openfoodfacts.org/" target="_blank" rel="noreferrer">Open Food Facts contributors</a> (<a href="https://creativecommons.org/licenses/by-sa/3.0/" target="_blank" rel="noreferrer">CC BY-SA</a>) and <a href="https://borges1896.com/in-en/products/pasta-india/" target="_blank" rel="noreferrer">Borges India</a>. A photo does not verify nutrition.</p>
       <p className="nt-muted">Figures are per 100 g of edible ingredient. AI upper estimates are not guaranteed maximums. Provisional estimates need further confirmation.</p>
       <p className="nt-muted">Selected and adapted from <a href="https://fdc.nal.usda.gov/" target="_blank" rel="noreferrer">USDA FoodData Central</a>,{" "}
         <a href="https://www.gov.uk/government/publications/composition-of-foods-integrated-dataset-cofid" target="_blank" rel="noreferrer">UK CoFID</a> © Crown copyright 2021

@@ -168,6 +168,11 @@ async function connect(page, files, interpreter, handle, result) {
     const request = route.request();
     const url = new URL(request.url());
     try {
+      if (url.origin === "https://search.openfoodfacts.org" && url.pathname === "/search" && request.method() === "GET") {
+        assert.deepEqual([...url.searchParams.keys()].sort(), ["fields", "page_size", "q"]);
+        assert.match(url.searchParams.get("q"), /^brands:"xx:[a-zA-Z ]+" AND countries:"en:india"$/);
+        return await route.fulfill({ json: { count: 0, hits: [] }, headers: { "Access-Control-Allow-Origin": "*" } });
+      }
       assert.equal(url.origin, origin, "Benchmark attempted external access");
       const path = url.pathname;
       if (path.startsWith("/__food-pilot/")) {

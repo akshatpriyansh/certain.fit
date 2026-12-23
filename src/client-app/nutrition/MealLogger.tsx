@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { ArrowRight, ArrowUp, AudioLines, Barcode, BookOpen, Camera, Check, CheckCircle2, ChevronDown, ChevronLeft, CircleHelp, Leaf, Mic, Pencil, Plus, Search, Sparkles, Square, Undo2 } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { planningPrefix } from "../../../lib/meal-guard.js";
@@ -18,6 +18,7 @@ import { mealCardTheme } from "./meal-card";
 import { catalogLabels, macros, mealLabelCategory, nutrientInfo, nutrientLabel, number, portionLabel, recipeNutrients, type Diary, type Food, type MealSlot, type Recipe } from "./model";
 import { packageIdentity, packPortionLabel, resolvePortions } from "./pack-portions";
 import { portionBases } from "./portion-references";
+import { productThumbnail } from "./product-thumbnail";
 import { useMealInput } from "./use-meal-input";
 import { lookupItems, markLookup, mergeResolution, reportMatch, resolveMisses, type Consent, type LookupItem } from "./food-resolution";
 import "./meal-logger.css";
@@ -50,12 +51,27 @@ export function MealActions({ open, hidden }: { open: (mode: LoggerMode) => void
 }
 
 function IngredientIcon({ item }: { item: MealLine }) {
-  const name = item.food?.name ?? item.label;
+  const { food } = item;
+  const [photo, setPhoto] = useState<{ food: Food; url: string; loaded: boolean }>();
+  useEffect(() => {
+    if (!food) return;
+    let current = true;
+    void productThumbnail(food).then(url => {
+      if (current && url) setPhoto({ food, url, loaded: false });
+    });
+    return () => { current = false; };
+  }, [food]);
+  const thumbnail = photo?.food === food ? photo : undefined;
+  const name = food?.name ?? item.label;
   const plate = [/\b(goat|mutton|lamb|meat|chicken)\b/i, /\b(curd|dahi|yogh?urt)\b/i, /\boil\b/i, /\bonion\b/i, /\btomato\b/i]
     .findIndex(pattern => pattern.test(name));
-  if (/\b(rice|chawal)\b|चावल/i.test(name)) return <span className="ml-glyph" aria-hidden="true"><i className="ml-rice" /></span>;
-  return <span className="ml-glyph" aria-hidden="true">{plate === -1 ? <Leaf /> :
-    <i style={{ backgroundPositionX: `${plate * 25}%` }} />}</span>;
+  return <span className="ml-glyph" aria-hidden="true" data-pack={thumbnail?.loaded || undefined}>
+    {!thumbnail?.loaded && (/\b(rice|chawal)\b|चावल/i.test(name) ? <i className="ml-rice" /> :
+      plate === -1 ? <Leaf /> : <i style={{ backgroundPositionX: `${plate * 25}%` }} />)}
+    {thumbnail && <img key={thumbnail.url} src={thumbnail.url} alt="" referrerPolicy="no-referrer" decoding="async"
+      onLoad={() => setPhoto(value => value === thumbnail ? { ...value, loaded: true } : value)}
+      onError={() => setPhoto(value => value === thumbnail ? undefined : value)} />}
+  </span>;
 }
 
 function needsNutrition(row: MealLine) {

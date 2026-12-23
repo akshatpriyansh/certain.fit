@@ -155,7 +155,11 @@
 .ml-identity strong, .ml-identity small { display: block; overflow-wrap: anywhere; }
 .ml-identity strong { font-size: 15px; font-weight: 600; text-wrap: balance; }
 .ml-identity small { color: var(--nt-muted); font-size: 12px; font-weight: 400; margin-top: 3px; }
-.ml-glyph { flex: 0 0 39px; height: 39px; display: grid; place-items: center; background: var(--surface-raised); border-radius: 13px; color: var(--sun); }
+.ml-identity small:has(.nt-approximate) { display: flex; flex-wrap: wrap; align-items: center; row-gap: 2px; }
+.ml-glyph { flex: 0 0 39px; height: 39px; display: grid; place-items: center; background: var(--surface-raised); border-radius: 13px; color: var(--sun); position: relative; }
+.ml-glyph img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; border-radius: inherit; opacity: 0; }
+.ml-glyph[data-pack] img { opacity: 1; }
+.ml-identity .ml-glyph[data-pack] { flex-basis: 52px; height: 60px; }
 .ml-glyph i { width: 34px; height: 34px; background: url("./assets/ingredient-icons.webp") no-repeat center / 500% 100%; }
 .ml-glyph .ml-rice { background: url("./assets/meal-bowl.webp") no-repeat center / contain; }
 .ml-weight { display: flex; align-items: center; gap: 4px; width: 82px; min-height: 44px; flex: none; padding: 0 9px 0 3px; border-radius: 12px; border: 1px solid var(--nt-line); background: var(--surface-raised); font-size: 14px; color: var(--nt-muted); }
@@ -217,6 +221,7 @@
   .ml-identity strong { font-size: 14px; }
   .ml-lines { padding-inline: 9px; }
   .ml-glyph { flex-basis: 31px; height: 31px; }
+  .ml-identity .ml-glyph[data-pack] { flex-basis: 38px; height: 46px; }
   .ml-glyph i { width: 28px; height: 28px; }
   .ml-between { gap: 6px; }
   .nt-page:has(.ml-actions) .nt-summary h2 { font-size: 17px; }

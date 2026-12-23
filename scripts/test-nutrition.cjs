@@ -2476,6 +2476,65 @@ test("barcode lookup validates GTIN digits and uses label units, not estimated n
   assert.throws(() => productFood("3017620422003", { product: { product_name: "No label" } }), /No usable nutrition label/);
 });
 
+test("product pictures distinguish the Borges variant and never submit a meal or private label", async t => {
+  const { productThumbnail } = load("product-thumbnail");
+  const { nutritionDraft } = load("meal-planner");
+  const preview = name => nutritionDraft({ intent: "eaten", items: [{ name, unit: "g", amount: 100, preparation: "raw",
+    per100: { calories: 357, protein: 12.5, carbs: 72, fat: 1.5, fiber: 3 } }] }).rows[0].food;
+  const network = t.mock.method(globalThis, "fetch", async () => { throw new Error("Unexpected lookup"); });
+  const regular = preview("Borges Fusilli Durum Wheat Pasta");
+  const before = structuredClone(regular);
+  const front = await productThumbnail(regular);
+  assert.match(front, /borges1896\.com\/app\/uploads\/DW-Fusilli-Front-/);
+  assert.deepEqual(regular, before);
+  assert.equal(await productThumbnail(preview("BORGES Italian Durum Wheat Fusilli")), front);
+  assert.match(await productThumbnail(preview("Borges Whole-Wheat Fusilli")), /WW-Fusilli-Front-/);
+  for (const name of ["Borges pasta", "Borges Spicy Fusilli", "Fusilli", "pasta by someone", "Borges Fusilli and Ghee"]) {
+    assert.equal(await productThumbnail(preview(name)), undefined);
+  }
+  assert.equal(await productThumbnail({ source: "manual", name: "Amul Butter" }), undefined);
+  assert.equal(network.mock.calls.length, 0);
+});
+
+test("one public brand query serves concurrent rows, but duplicate or mismatched packs keep their icons", async t => {
+  const { productThumbnail } = load("product-thumbnail");
+  const url = "https://images.openfoodfacts.org/images/products/890/126/215/2242/front_en.28.200.jpg";
+  const milk = { brands: ["xx:Amul"], product_name: "Kool Badam Flavour", code: "8901262152242", image_front_small_url: url };
+  const products = [milk, { ...milk, product_name: "Cheese Slices" },
+    { ...milk, product_name: "Cheese Slices", code: "8901262260954" },
+    { ...milk, brands: "Another", product_name: "Butter" }];
+  const request = t.mock.method(globalThis, "fetch", async () => Response.json({ count: products.length, hits: products }));
+  const lookup = name => productThumbnail({ name, catalog: { method: "label_only" } });
+  assert.deepEqual(await Promise.all([lookup("Amul Kool Badam Flavour"), lookup("Amul Cheese Slices")]), [url, undefined]);
+  assert.equal(await lookup("Amul Butter"), undefined);
+  assert.equal(await lookup("Amul Kool"), undefined);
+  assert.equal(request.mock.calls.length, 1);
+  const [query, options] = request.mock.calls[0].arguments;
+  assert.equal(new URL(query).searchParams.get("q"), 'brands:"xx:Amul" AND countries:"en:india"');
+  assert.doesNotMatch(query, /butter|kool|cheese/i);
+  assert.equal(options.credentials, "omit");
+  assert.equal(options.referrerPolicy, "no-referrer");
+});
+
+test("a barcode scan reuses only its own front image and never saves the URL with nutrition", async t => {
+  const { productThumbnail, rememberBarcodePhoto } = load("product-thumbnail");
+  const { lookupBarcode } = load("catalog");
+  const code = "3017620422003";
+  const url = "https://images.openfoodfacts.org/images/products/301/762/042/2003/front_en.879.200.jpg";
+  const product = { code, product_name: "Nutella", image_front_small_url: url, nutriments: { "energy-kcal_100g": 539 } };
+  const request = t.mock.method(globalThis, "fetch", async () => Response.json({ product }));
+  const food = await lookupBarcode(code, new AbortController().signal);
+  assert.equal(await productThumbnail(food), url);
+  assert.equal(request.mock.calls.length, 1);
+  assert.ok(!JSON.stringify(food).includes(url));
+  for (const unsafe of [url.replace("2003/", "2010/"), url.replace("front", "ingredients"),
+    url.replace(".org/", ".org.example/"), `${url}?tracking=1`]) {
+    rememberBarcodePhoto(code, { ...product, image_front_small_url: unsafe });
+    assert.equal(await productThumbnail(food), undefined);
+  }
+  assert.equal(request.mock.calls.length, 1);
+});
+
 test("recipe references only accept real YouTube URL shapes and IDs", () => {
   assert.equal(youtubeVideoId("https://youtu.be/aqz-KE-bpKQ?t=1"), "aqz-KE-bpKQ");
   assert.equal(youtubeVideoId("https://www.youtube.com/shorts/aqz-KE-bpKQ"), "aqz-KE-bpKQ");
