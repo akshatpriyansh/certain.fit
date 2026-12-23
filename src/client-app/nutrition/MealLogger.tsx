@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
-import { ArrowRight, ArrowUp, AudioLines, Barcode, BookOpen, Camera, Check, CheckCircle2, ChevronDown, ChevronLeft, CircleHelp, Leaf, Mic, Pencil, Plus, Search, Sparkles, Square, Undo2 } from "lucide-react";
+import { ArrowRight, ArrowUp, ArrowUpRight, AudioLines, Barcode, BookOpen, Camera, Check, CheckCircle2, ChevronDown, ChevronLeft, CircleHelp, Leaf, Mic, Pencil, Plus, Search, Sparkles, Square, Undo2 } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { planningPrefix } from "../../../lib/meal-guard.js";
 import { lunaCategory } from "../../../lib/luna-nutrition.js";
@@ -8,8 +8,8 @@ import BarcodeLookup from "./BarcodeLookup";
 import LabelScanner from "./LabelScanner";
 import { CatalogDetails, FoodSearch, ManualFood, RecipeBuilder, RecipeIcon, RecipeVideo, type Catalog } from "./FoodPicker";
 import { ApproximateTag, IngredientNutrition } from "./IngredientNutrition";
-import { answerLine, choices, draftFromRecipe, genericAlternative, mealPortion, missingPackWeight, previewMeal, questions, recipeForMeal, replaceLineFood, resolveMeal,
-  reviewIssue, suggestedName, PortionTargetQuestion, type MealDraft, type MealLine, type QuestionField } from "./meal-input";
+import { answerLine, choices, draftFromRecipe, genericAlternative, mealPortion, missingPackWeight, previewMeal, questions, replaceLineFood, resolveMeal,
+  reviewIssue, suggestedName, PortionTargetQuestion, type MealDraft, type MealEntry, type MealLine, type QuestionField } from "./meal-input";
 import { screenMeal, type Screen } from "./meal-preflight";
 import { createFoodGuide, createFoodPilot, isGenericEstimate, needsAcceptance, portionInput } from "./food-clarifications";
 import { processedCheese, processedCheeseIdentity } from "./food-products";
@@ -38,7 +38,7 @@ type Props = {
   date: string;
   existing?: Recipe;
   close: () => void;
-  save: (meal: Recipe, slot: MealSlot, keep: boolean) => string | null;
+  save: (entry: MealEntry, keep: boolean, stayInReview: boolean) => string | null;
   saveRecipe: (recipe: Recipe) => string | null;
 };
 
@@ -50,7 +50,7 @@ export function MealActions({ open, hidden }: { open: (mode: LoggerMode) => void
   </nav>;
 }
 
-function IngredientIcon({ item }: { item: MealLine }) {
+function IngredientIcon({ item, onPhotoError }: { item: MealLine; onPhotoError?: () => void }) {
   const { food, imageUrl } = item;
   const [photo, setPhoto] = useState<{ food: Food; imageUrl?: string; url: string; loaded: boolean }>();
   useEffect(() => {
@@ -65,15 +65,23 @@ function IngredientIcon({ item }: { item: MealLine }) {
   const name = food?.name ?? item.label;
   const plate = [/\b(goat|mutton|lamb|meat|chicken)\b/i, /\b(curd|dahi|yogh?urt)\b/i, /\boil\b/i, /\bonion\b/i, /\btomato\b/i]
     .findIndex(pattern => pattern.test(name));
-  return <span className="ml-glyph" aria-hidden="true" data-pack={thumbnail?.loaded || undefined}>
+  const linked = onPhotoError && thumbnail;
+  function failed() {
+    setPhoto(value => value === thumbnail ? undefined : value);
+    onPhotoError?.();
+  }
+  return <span className="ml-glyph" aria-hidden={linked ? undefined : true} data-pack={thumbnail?.loaded || undefined}>
     {!thumbnail?.loaded && (/\b(rice|chawal)\b|चावल/i.test(name) ? <i className="ml-rice" /> :
       plate === -1 ? <Leaf /> : <i style={{ backgroundPositionX: `${plate * 25}%` }} />)}
     {thumbnail && <img key={thumbnail.url} src={thumbnail.url} alt="" referrerPolicy="no-referrer" decoding="async"
       onLoad={event => {
         const { naturalWidth, naturalHeight } = event.currentTarget;
         if (naturalWidth >= 32 && naturalHeight >= 32) setPhoto(value => value === thumbnail ? { ...value, loaded: true } : value);
+        else failed();
       }}
-      onError={() => setPhoto(value => value === thumbnail ? undefined : value)} />}
+      onError={failed} />}
+    {linked && <a className="ml-photo-link" href={thumbnail.url} target="_blank" rel="noopener noreferrer"
+      aria-label={`View pack photo for ${name}`}><span>Photo <ArrowUpRight aria-hidden="true" /></span></a>}
   </span>;
 }
 
@@ -492,6 +500,7 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
   const clarification = useRef<HTMLTextAreaElement>(null);
   const originalWeight = useRef<MealDraft>();
   const submitted = useRef(false);
+  const [saved, setSaved] = useState(false);
   const lookupBusy = useRef(false);
   const canDispatch = useRef(false);
   const [resolving, setResolving] = useState(false);
@@ -511,7 +520,7 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
   const showDiagnostics = (offerLuna || mealId) && pilotLunaDiagnostics();
   const theme = mealCardTheme(document.documentElement.style.getPropertyValue("--certain-ios-accent"));
   const listening = input.state === "listening";
-  const busy = input.busy;
+  const busy = input.busy || saved;
   const missing = draft.rows.filter(reviewIssue);
   const invalid = missing.find(row => questions(row).length);
   const blocker = invalid ?? missing.find(row => row.lookup?.status !== "pending") ?? missing[0];
@@ -519,7 +528,9 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
   const hasPortions = !invalid && draft.rows.length > 0 && (!template || (Number(servings) >= .1 && Number(servings) <= 50));
   const ready = hasPortions && !missing.length;
   const hasPreviewCalories = draft.rows.some(row => row.previewCalories !== undefined);
-  const preview = inReview && hasPortions && missing.every(needsAcceptance) ? previewMeal(draft) : undefined;
+  const canPreview = inReview && hasPortions && missing.every(needsAcceptance);
+  const preview = useMemo(() => canPreview ? previewMeal(draft, ready ? { name: name ?? "", slot } : undefined) : undefined,
+    [canPreview, draft, ready, name, slot]);
   const totals = preview?.totals;
   const incomplete = !!invalid;
   const permission = draft.rows.find(row => row.lookup?.status === "needs_permission")?.lookup;
@@ -642,6 +653,7 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
     setPath(current => [...current, panel]);
   }
   function back() {
+    if (saved) { close(); return; }
     setError("");
     input.setNotice("");
     if (inReview) setEdit("");
@@ -740,6 +752,11 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
     setChange("Weight updated");
     setTemplate(undefined);
     setError("");
+  }
+  function clearFailedPhoto(row: MealLine) {
+    if (submitted.current) return;
+    setDraft(current => ({ ...current, rows: current.rows.map(item =>
+      item.id === row.id && item.imageUrl === row.imageUrl ? { ...item, imageUrl: undefined } : item) }));
   }
   function changeDescription(text: string) {
     setDescription(text);
@@ -919,12 +936,14 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
   const action = reviewAction();
 
   function confirm() {
-    if (previewOnly || !ready || !preview?.measured || (existing && hasPreviewCalories) || submitted.current || busy || edit.trim()) return;
+    if (previewOnly || !ready || !preview?.entry || (existing && hasPreviewCalories) || submitted.current || busy || edit.trim()) return;
     submitted.current = true;
-    const recipe = recipeForMeal(draft, crypto.randomUUID(), name ?? "");
-    const problem = save(recipe, slot, keep && !needsLabel && !hasPreviewCalories);
+    const problem = save(preview.entry, keep && !needsLabel && !hasPreviewCalories, !!draft.lunaIntent);
     if (problem) { submitted.current = false; setError(problem); }
-    else close();
+    else if (draft.lunaIntent) {
+      input.finishMeal();
+      setSaved(true);
+    } else close();
   }
 
   const voiceButton = (reply: boolean) => <button type="button" className="ml-mic" onClick={() => dictate(reply)} disabled={busy && !listening}
@@ -1069,7 +1088,7 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
       </DialogContent>
     </Dialog>}
     {!describing && <Dialog open onOpenChange={visible => { if (!visible) back(); }}>
-    <DialogContent ref={setDialog} className="nt-dialog nt-food-picker ml-dialog" data-theme={theme} data-mode={mode}
+    <DialogContent ref={setDialog} className="nt-dialog nt-food-picker ml-dialog" data-theme={theme} data-mode={mode} data-saved={saved || undefined}
       data-listening={listening || undefined} onOpenAutoFocus={event => event.preventDefault()}
       onCloseAutoFocus={event => {
         if (sheet) {
@@ -1119,7 +1138,7 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
       {inReview && <>
         <div className="ml-scroll">
           {hasPreviewCalories ? <h2>Calorie preview</h2> : <label className="ml-name">
-            <span><input aria-label="Meal name (optional)" maxLength={100} value={name ?? draft.title}
+            <span><input aria-label="Meal name (optional)" maxLength={100} value={name ?? draft.title} readOnly={saved}
               placeholder={draft.title} onFocus={event => event.target.select()} onChange={event => setName(event.target.value)} /><Pencil /></span>
           </label>}
           {template && <label className="nt-field ml-servings">Servings today<input aria-label="Servings today" inputMode="decimal" type="number"
@@ -1167,6 +1186,7 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
               const generic = !incomplete && !pending && !permission && !catalog.loading && !row.lookup?.choices &&
                 genericAlternative(row, catalog.foods);
               const unit = row.unit;
+              const linkPhoto = row.food?.category === lunaCategory && !!row.imageUrl;
               const weightIssue = issues.find(issue => issue.field === "amount");
               const portion = mealPortion(row);
               const serving = row.fromPack && row.counted && row.food ? packPortionLabel(row.counted, row.food) :
@@ -1175,10 +1195,11 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
               return <li key={row.id} data-profile={row.food?.catalog || row.food?.source === "usda" ? row.food.id : undefined}
                 data-blocker={blocker === row || undefined} data-changed={history.length && history[history.length - 1].rows[i] !== row || undefined}>
                 <div className="ml-between">
+                  {linkPhoto && <IngredientIcon item={row} onPhotoError={() => clearFailedPhoto(row)} />}
                   <button className="ml-identity" disabled={busy} onClick={() => editLine(i)}
                     aria-describedby={row.food ? `source-${row.id}` : undefined}
                     aria-label={serving ? `Edit ${row.label}, ${serving}` : `Edit ${row.label}`}>
-                    <IngredientIcon item={row} /><span><strong>{row.label}</strong>
+                    {!linkPhoto && <IngredientIcon item={row} />}<span><strong>{row.label}</strong>
                       <small id={`source-${row.id}`} className={unmatched ? "ml-missing" : undefined}>
                         {row.food && <ApproximateTag food={row.food} />}
                         {!row.food && catalog.loading ? "Checking nutrition…" : matchLabel(row)}
@@ -1236,7 +1257,10 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
         <div className="ml-footer" onPointerDown={keepKeyboard}>
           {alerts}
           {!permission && !target && composer(true)}
-          {!target && <div className="ml-between ml-confirm">
+          {saved ? <div className="ml-between ml-confirm">
+            <span role="status"><Check aria-hidden="true" /> Saved</span>
+            <button className="ca-button ml-save" onClick={close}>Done</button>
+          </div> : !target && <div className="ml-between ml-confirm">
             {action.run !== close && <button disabled={busy} onClick={() => open("Discard")}>Discard</button>}
             <button key={action.label} className="ca-button ml-save" disabled={busy || !action.run} onClick={action.run}>
               {action.label} {action.save ? <Check /> : action.run && <ArrowRight />}</button>

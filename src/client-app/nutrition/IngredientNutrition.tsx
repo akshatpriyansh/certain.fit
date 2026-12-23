@@ -24,7 +24,7 @@ export function IngredientNutrition({ food, amount, detailed = false, boneInGram
 }) {
   const { nutrients, reportedCarbs } = portionNutrition(food, amount ?? 100);
   const sourceUrl = food.discovery?.url ?? (!detailed && food.pack?.fromPhoto ? food.catalog?.sourceUrl : undefined);
-  const extras = detailed ? nutrientKeys.filter(key => key !== "calories" && !macros.some(macro => macro === key) &&
+  const extras = detailed || food.category === lunaCategory ? nutrientKeys.filter(key => key !== "calories" && !macros.some(macro => macro === key) &&
     nutrients[key] !== undefined) : [];
   return (
     <div className="nt-ingredient-nutrition">

@@ -159,7 +159,16 @@
 .ml-glyph { flex: 0 0 39px; height: 39px; display: grid; place-items: center; background: var(--surface-raised); border-radius: 13px; color: var(--sun); position: relative; }
 .ml-glyph img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; border-radius: inherit; opacity: 0; }
 .ml-glyph[data-pack] img { opacity: 1; }
-.ml-identity .ml-glyph[data-pack] { flex-basis: 52px; height: 60px; }
+.ml-lines .ml-glyph:is([data-pack], :has(.ml-photo-link)) { flex-basis: 52px; height: 60px; }
+.ml-glyph:has(.ml-photo-link):not([data-pack]) { padding-bottom: 17px; }
+.ml-glyph:has(.ml-photo-link) img { height: calc(100% - 17px); }
+.ml-dialog .ml-photo-link { position: absolute; inset: 0; display: flex; align-items: end; justify-content: center; border-radius: inherit; color: var(--bright); }
+.ml-photo-link span, .ml-confirm [role="status"] { display: inline-flex; align-items: center; color: var(--bright); font-weight: 600; }
+.ml-photo-link span { font-size: 11px; line-height: 17px; }
+.ml-photo-link svg { width: 12px; height: 12px; }
+.ml-confirm [role="status"] { color: var(--spark); gap: 4px; font-size: 14px; }
+.ml-confirm [role="status"] svg { width: 16px; height: 16px; }
+.ml-dialog[data-saved] :is(.ml-identity, .ml-summary button, .ml-weight input):disabled { opacity: 1; -webkit-text-fill-color: currentColor; }
 .ml-glyph i { width: 34px; height: 34px; background: url("./assets/ingredient-icons.webp") no-repeat center / 500% 100%; }
 .ml-glyph .ml-rice { background: url("./assets/meal-bowl.webp") no-repeat center / contain; }
 .ml-weight { display: flex; align-items: center; gap: 4px; width: 82px; min-height: 44px; flex: none; padding: 0 9px 0 3px; border-radius: 12px; border: 1px solid var(--nt-line); background: var(--surface-raised); font-size: 14px; color: var(--nt-muted); }
@@ -221,7 +230,7 @@
   .ml-identity strong { font-size: 14px; }
   .ml-lines { padding-inline: 9px; }
   .ml-glyph { flex-basis: 31px; height: 31px; }
-  .ml-identity .ml-glyph[data-pack] { flex-basis: 38px; height: 46px; }
+  .ml-lines .ml-glyph:is([data-pack], :has(.ml-photo-link)) { flex-basis: 44px; height: 54px; }
   .ml-glyph i { width: 28px; height: 28px; }
   .ml-between { gap: 6px; }
   .nt-page:has(.ml-actions) .nt-summary h2 { font-size: 17px; }

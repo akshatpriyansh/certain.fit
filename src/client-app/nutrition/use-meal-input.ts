@@ -67,15 +67,21 @@ export function useMealInput(description: string, editing?: MealLine[]) {
     };
   }, []);
 
+  const finishMeal = useCallback(() => {
+    const mealId = flow.current ?? retry.current?.requestId;
+    flow.current = undefined;
+    retry.current = undefined;
+    if (mealId) void plannerRequest({ action: "close", mealId })
+      .catch(() => console.warn("Meal session could not close; it will expire automatically."));
+  }, []);
+
   useEffect(() => {
     alive.current = true;
     return () => {
       alive.current = false;
-      const mealId = flow.current ?? retry.current?.requestId;
-      if (mealId) void plannerRequest({ action: "close", mealId })
-        .catch(() => console.warn("Meal session could not close; it will expire automatically."));
+      finishMeal();
     };
-  }, []);
+  }, [finishMeal]);
 
   useEffect(() => {
     if (!planner) return;
@@ -257,7 +263,7 @@ export function useMealInput(description: string, editing?: MealLine[]) {
       if (active.current === id) { active.current = undefined; setState("idle"); }
     }
   }
-  return { state, busy: state !== "idle", notice, setNotice, support, screen, dictate, cancelPrepared,
+  return { state, busy: state !== "idle", notice, setNotice, support, screen, dictate, cancelPrepared, finishMeal,
     credits, mealId, checkingCredits,
     retryFirst: !mealId && retry.current?.key === JSON.stringify([undefined, description, undefined, false]) };
 }

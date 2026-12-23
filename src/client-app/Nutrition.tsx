@@ -16,7 +16,7 @@ import {
 import { RecipeIcon, RecipeVideo, SavedPackPhotos } from "./nutrition/FoodPicker";
 import { ApproximateTag, IngredientNutrition, NutritionLine } from "./nutrition/IngredientNutrition";
 import MealLogger, { MealActions, type LoggerMode } from "./nutrition/MealLogger";
-import { mealEntry } from "./nutrition/meal-input";
+import type { MealEntry } from "./nutrition/meal-input";
 import { MealSheet } from "./nutrition/MealSheet";
 import { mealCardLook, mealCardTheme } from "./nutrition/meal-card";
 import {
@@ -980,11 +980,11 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
     setStatus("");
   }
 
-  function saveMeal(recipe: Recipe, slot: MealSlot, keep: boolean) {
+  function saveMeal(entry: MealEntry, keep: boolean, stayInReview: boolean) {
     const { offplanTag, entry: editing } = picker;
     const replacing = coachDay?.meals.find(meal => `offplan:${meal.meal_id}` === offplanTag);
     if (offplanTag && (!replacing || !modalMeal)) return "Your plan changed. Reopen the meal before adding a swap.";
-    const entry = mealEntry(recipe, slot);
+    const { meal: recipe } = entry;
     const taggedEntry: DiaryEntry = offplanTag
       ? { ...entry, plannedMeal: offplanTag.slice(0, 70), ...mealAttribution(coachPlan) }
       : entry;
@@ -1009,7 +1009,7 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
       return withEntry(base, day, taggedEntry);
     });
     if (!result) {
-      setView("Diary");
+      if (!stayInReview) setView("Diary");
       setStatus(`${taggedEntry.slot} ${editing ? "updated" : "saved"} · ${number(taggedEntry.nutrients.calories, 0)} kcal${keep ? " · Saved to Recipes" : ""}`);
       if (keep) publishNativeEvent("nutrition.recipe_saved", { servings: recipe.servings }, "recipe", recipe.id);
       publishNativeEvent(
@@ -1028,7 +1028,7 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
         offplanTag ? "coach_meal" : "diary_entry",
         editing?.id ?? taggedEntry.id,
       );
-      if (offplanTag || editing) closeMeal();
+      if (!stayInReview && (offplanTag || editing)) closeMeal();
     }
     return result;
   }

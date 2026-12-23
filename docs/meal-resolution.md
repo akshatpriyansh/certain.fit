@@ -19,21 +19,22 @@ question discovery. It is separate from the nutrition resolver below.
 
 Meal review starts with the existing ingredient icon. The [thumbnail resolver](../src/client-app/nutrition/product-thumbnail.ts)
 uses only display metadata, never another Luna turn, a paid lookup, a
-member ID, a portion, or the submitted text. Keep image URLs out of credit
-receipts, follow-up context, nutrient profiles, telemetry and events.
+member ID, a portion, or the submitted text. Keep image URLs out of plaintext
+credit receipts, follow-up context, nutrient profiles, telemetry and events.
 
-1. **Use Luna:** `includeImageUrl: true` asks for an optional `imageUrl`
-   on each measured item in the original nutrition response. Ask for an
-   existing, direct public front-of-pack image for that exact variant or
-   `null`, not a product page. The prompt may include reviewed public
-   photo references. Only Luna can select one. Never substitute another
-   URL, perform a second lookup, enable paid search or let an image failure
-   block nutrition. Older pages omit the capability and keep their original
-   response shape.
-2. The API returns approved direct HTTPS links as a display-only `imageUrls`
-   array in ingredient order, separate from `nutrition`. Missing or rejected
-   images, HTTP failures, inaccessible content and retries without a link
-   keep the standard icon. On **Save** keep an approved link on that Luna
+1. **Use Luna:** After the Apple intent check, one structured response must
+   supply `imageUrl` as a non-null HTTPS image link on **every** item, including
+   corrections. Use an existing public front-pack asset for that exact variant,
+   not a product page. For generic foods, calorie-only rows and unknown packs,
+   Luna returns `https://www.certain.fit/foods/meal-default.png` explicitly.
+   The prompt may supply verified references, but only Luna selects a product.
+   Do not do a second lookup, substitute a different pack or start paid search.
+2. For `includeImageUrl: true`, `imageUrls` follows ingredient order, separate
+   from `nutrition`. The direct link is available as **Photo** before Save.
+   Opening it must not edit a portion, dismiss Review or record the meal.
+   Default, rejected, broken and sub-32-pixel images use the food icon, not
+   a misleading product link. Older pages that omit the capability keep their
+   original response shape. On **Save** keep an approved link on that Luna
    ingredient snapshot, not the food. **Save to Recipes** also syncs the link
    with that private recipe. Never backfill old meals with a new model call.
    Check the diary row, details, Home swap, reload and recipe reuse. A portion
@@ -1006,8 +1007,9 @@ subject. Neither caller supplies an owner or an allowance.
    Each read or reply carries its own random 32-byte hex `retryKey`. Keep
    it only in memory with the pending payload. Retry a lost response with
    that **same** payload. A pending duplicate cannot dispatch; a completed
-   one returns the same meal. The section 17 JSON receipt holds the status
-   and sealed result, never the key, plaintext meal, raw answer or prompt.
+   one returns the same nutrition and photo links. The section 17 JSON
+   receipt holds the status and sealed result, never the key, plaintext
+   meal, raw answer or prompt. Older sealed meals without links still open.
    The key is not part of the model input or diagnostics. A different
    payload is a conflict. On Save or discard the
    client sends `close`. A session expires after 30 minutes without activity.
@@ -1025,6 +1027,27 @@ subject. Neither caller supplies an owner or an allowance.
    **Ate as planned**, saved repeat or structured portion edit costs zero.
    Never switch to an unrelated cloud provider on error. Keep the draft
    and report capacity errors separately from the member’s balance.
+
+**Final preview.** The current diary sends `fullNutrition: true` and
+`includeImageUrl: true` on reads and corrections. Require all 21 per-100
+nutrient fields for each measured item in the provider schema, in the units
+in [luna-nutrition.js](../lib/luna-nutrition.js). Unknown values are null,
+not zero. Earlier clients still receive the original five nutrient fields.
+The measured portion, **More nutrients** and [Photo](#product-thumbnails)
+belong to Review, not to a second step after Save.
+
+To check the flow, enter `1 slice of Moreish bread and 1 Amul cheese slice`.
+Check Apple classification precedes the single Luna read. Open **Photo**,
+change the bread grams, expand **More nutrients** and check there is no diary
+entry yet. **Save** commits the reviewed snapshot once, sends only the session
+close for Luna and keeps the same review open read-only. Confirm both amounts,
+links, marked estimates and total are unchanged, with no new model request,
+before using **Done** or the close button. Reopen the entry from the diary.
+Planning-only and calorie-only lines remain preview-only; a mixed meal
+explicitly offers **Save measured items**. If a local write fails, keep the
+editable preview and retry Save without asking Luna again. Check manual
+logging, recipe reuse and a Home swap separately. No native release or new
+database transaction is needed for this hosted change.
 
 **Direct regression.** Try `bores fusilli durum wheat pasta 100g raw`
 with a simulated `Borges Fusilli Durum Wheat Pasta` response. Verify one
@@ -1157,7 +1180,8 @@ reconstruct a reply. There is no client or dashboard endpoint for the log.
    `truncated` marks the 18,000-character cap. HTTP errors retain the status,
    not the provider error body. Check `issue.reason`, `validation`, `result`,
    `creditCharged`, `remaining`, `usage` and `responseId` when present.
-3. Match `images` to `output.items` by index. `missing` means null or omitted;
+3. Match `images` to `output.items` by index. `default` means Luna explicitly
+   selected the generic Certain image. `missing` means null or omitted;
    `rejected` means an unsupported link; `not_applicable` is a kcal-only item.
    For `accepted`, check that an anonymous GET of **that exact approved asset**
    returns an image, decodes to at least 32 by 32 pixels and still renders

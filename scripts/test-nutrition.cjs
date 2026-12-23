@@ -2481,7 +2481,7 @@ test("approved Luna photos survive Save, reopening, portion edits and recipe syn
   const { nutritionDraft, nutritionContext } = load("meal-planner");
   const { foodLibraryBatch } = await import("../lib/food-library.js");
   const item = { name: "Amul Cheese Slice", unit: "g", amount: 20, preparation: "as-sold",
-    per100: { calories: 311, protein: 20, carbs: 1.5, fat: 25, fiber: null } };
+    per100: { calories: 311, protein: 20, carbs: 1.5, fat: 25, fiber: null, sugar: 0, calcium: 510, sodium: 1200, vitaminB12: 0.5 } };
   const url = "https://images.openfoodfacts.org/images/products/890/126/202/0015/front_en.17.200.jpg";
   const network = t.mock.method(globalThis, "fetch", async () => { throw new Error("Unexpected lookup"); });
   const meal = { intent: "eaten", items: [item] };
@@ -2489,10 +2489,18 @@ test("approved Luna photos survive Save, reopening, portion edits and recipe syn
   const [row] = draft.rows;
   assert.equal(await productThumbnail(row.food, row.imageUrl), url);
   assert.deepEqual(nutritionContext(draft), meal);
-  const recipe = recipeForMeal(draft, "slice", "");
+  const preview = previewMeal(draft, { slot: "Lunch", name: "My slice" });
+  const recipe = preview.entry.meal;
+  assert.equal(recipe.ingredients[0].imageUrl, url);
+  assert.equal(preview.totals.calcium, 102);
+  assert.equal(preview.totals.vitaminB12, 0.1);
+  assert.equal(preview.totals.sugar, 0);
+  assert.equal(preview.totals.fiber, undefined);
   const day = "2026-12-23";
-  const journal = withEntry(savePersonalRecipe(emptyDiary, recipe), day, mealEntry(recipe, "Lunch"));
+  const journal = withEntry(savePersonalRecipe(emptyDiary, recipe), day, preview.entry);
   const restored = diarySchema.parse(JSON.parse(JSON.stringify(journal)));
+  assert.equal(restored.days[day].entries[0].name, "My slice");
+  assert.deepEqual(restored.days[day].entries[0].nutrients, preview.totals);
   const saved = restored.days[day].entries[0].meal;
   assert.equal(saved.ingredients[0].imageUrl, url);
   const replay = draftFromRecipe(saved);
@@ -2501,6 +2509,7 @@ test("approved Luna photos survive Save, reopening, portion edits and recipe syn
   const updated = recipeForMeal({ ...replay, rows: [changed] }, "edit", "");
   assert.equal(updated.ingredients[0].imageUrl, url);
   assert.equal(mealEntry(updated, "Lunch").nutrients.calories, 124.4);
+  assert.equal(mealEntry(updated, "Lunch").nutrients.sodium, 480);
   assert.equal(replaceLineFood(changed, catalog[0]).imageUrl, undefined);
   const batch = foodLibraryBatch(libraryBatch(restored));
   assert.equal(batch.changes[0].value.ingredients[0].imageUrl, url);

@@ -10,6 +10,7 @@ import { foodBatch, foodIdentity, publication, publicProjection, resolutionReque
 import { foodService, lookupFood, runFoodJobs } from "../lib/food-provider.js";
 import { mealPlannerRequest } from "../lib/meal-planner.js";
 import { hostedLunaDiagnostics } from "../lib/luna-diagnostics.js";
+import { defaultMealImage, extraNutrientUnits } from "../lib/luna-nutrition.js";
 import { pilotDiagnostics, pruneLunaDiagnostics } from "./food-pilot-diagnostics.mjs";
 import { pilotResolver } from "./food-pilot-lookup.mjs";
 import { configurePilot } from "./setup-food-pilot.mjs";
@@ -116,7 +117,7 @@ test("direct nutrition accepts corrected spellings, replays privately and sends 
     assert.equal(request.model, "gpt-6-luna");
     assert.equal(request.text.format.name, "meal_nutrition");
     assert.equal(request.text.format.strict, true);
-    assert.equal(request.text.format.schema.properties.items.items.anyOf[0].properties.imageUrl, undefined);
+    assert.equal(request.text.format.schema.properties.items.items.anyOf[0].properties.imageUrl.type, "string");
     assert.equal(request.tools, undefined);
     assert.ok(!init.body.includes(input.retryKey));
     requests.push(JSON.parse(request.input));
@@ -141,37 +142,46 @@ test("direct nutrition accepts corrected spellings, replays privately and sends 
   assert.equal((await resolve("meal", { ...reply, retryKey: input.retryKey })).status, "conflict");
 });
 
-test("one Luna turn can return public pack photos without adding URLs to nutrition, retries or edit context", async t => {
+test("one Luna turn requires nutrition and photo links together and replays the same encrypted preview", async t => {
   const local = new PGlite();
   t.after(() => local.close());
   const url = "https://images.openfoodfacts.org/images/products/890/126/202/0015/front_en.17.200.jpg";
   const food = { name: "Amul Cheese Slice", unit: "g", amount: 20, preparation: "as-sold",
-    per100: { calories: 311, protein: 20, carbs: 1.5, fat: 25, fiber: null } };
-  const input = { ...newMeal("1 Amul cheese slice"), consent: "luna-meal-v2", includeImageUrl: true,
+    per100: { calories: 311, protein: 20, carbs: 1.5, fat: 25, fiber: null,
+      ...Object.fromEntries(Object.keys(extraNutrientUnits).map(key => [key, null])), sodium: 1200, calcium: 510 } };
+  const input = { ...newMeal("1 Amul cheese slice"), consent: "luna-meal-v2", includeImageUrl: true, fullNutrition: true,
     retryKey: randomBytes(32).toString("hex") };
   let calls = 0;
   const resolve = await pilotResolver(local, plannerEnv, async (_url, init) => {
     calls++;
     const request = JSON.parse(init.body);
     assert.equal(request.tools, undefined);
-    assert.ok(request.text.format.schema.properties.items.items.anyOf[0].required.includes("imageUrl"));
+    const [measured, energy] = request.text.format.schema.properties.items.items.anyOf;
+    for (const item of [measured, energy]) {
+      assert.ok(item.required.includes("imageUrl"));
+      assert.equal(item.properties.imageUrl.type, "string");
+    }
+    const direct = new RegExp(measured.properties.imageUrl.pattern);
+    assert.ok(direct.test(url) && direct.test(defaultMealImage));
+    assert.ok(!direct.test("https://amul.com/product/cheese") && !direct.test(""));
+    assert.deepEqual(measured.properties.per100.required.sort(), Object.keys(food.per100).sort());
     assert.match(request.instructions, /direct .*\.jpg/);
     assert.ok(!request.input.includes(url));
     return lunaResult({ intent: "eaten", items: calls === 1 ? [
-      { name: "Tea", unit: "kcal", amount: 50 }, { ...food, imageUrl: url },
+      { name: "Tea", unit: "kcal", amount: 50, imageUrl: defaultMealImage }, { ...food, imageUrl: url },
     ] : [{ ...food, imageUrl: "https://amul.com/product/pure-milk-cheese-slice" }] });
   });
   const result = await resolve("meal", input);
-  assert.deepEqual(result.imageUrls, [null, url]);
+  assert.deepEqual(result.imageUrls, [defaultMealImage, url]);
   assert.deepEqual(result.nutrition.items[1], food);
   assert.equal(result.remaining, 4);
   const replay = await resolve("meal", input);
-  assert.deepEqual(replay.nutrition, result.nutrition);
-  assert.equal(replay.imageUrls, undefined);
+  assert.deepEqual(replay, result);
+  assert.doesNotMatch(JSON.stringify((await local.query("select receipt from app_meal_turns")).rows), /https:|Amul|imageUrl/i);
   assert.equal(calls, 1);
   const edit = await resolve("meal", { ...input, action: "reply", requestId: randomUUID(), text: "Remove tea",
     context: result.nutrition, retryKey: randomBytes(32).toString("hex"), replace: false });
-  assert.equal(edit.imageUrls, undefined);
+  assert.deepEqual(edit.imageUrls, [defaultMealImage]);
   assert.deepEqual(edit.nutrition.items, [food]);
   assert.equal(edit.remaining, 4);
   assert.equal(calls, 2);

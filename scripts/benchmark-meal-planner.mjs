@@ -9,6 +9,7 @@ import { chromium } from "playwright-core";
 import { build } from "vite";
 import { mealTurnReserve } from "../lib/meal-planner.js";
 import { publicPackImage } from "../lib/food-label-search.js";
+import { extraNutrientUnits } from "../lib/luna-nutrition.js";
 import { macMealInterpreter } from "./food-pilot-intelligence.mjs";
 import { pilotResolver } from "./food-pilot-lookup.mjs";
 import { hiddenKey } from "./setup-food-pilot.mjs";
@@ -127,6 +128,7 @@ async function cohort(db) {
       if (payload.requestId) {
         assert.equal(payload.consent, "luna-meal-v2");
         assert.equal(payload.includeImageUrl, true);
+        assert.equal(payload.fullNutrition, true);
         current.requests.push(payload);
       }
       const receipt = await resolve(action, payload, event => {
@@ -134,7 +136,14 @@ async function cohort(db) {
         if (live) current.billing.push({ action: event.action, durationMs: event.durationMs,
           usage: event.usage, costNanoUSD: lunaTurnCost(event), issue: event.issue, boundary: event.boundary });
       });
-      if (receipt.nutrition) current.nutrition = receipt.nutrition;
+      if (receipt.nutrition) {
+        current.nutrition = structuredClone(receipt.nutrition);
+        // Correction context carries known nutrient values, not the provider's optional null fields.
+        for (const item of current.nutrition.items) {
+          if (!item.per100) continue;
+          for (const key of Object.keys(extraNutrientUnits)) if (item.per100[key] === null) delete item.per100[key];
+        }
+      }
       if (live && receipt.status === "unavailable") throw new Error(`Provider unavailable on ${meal.id}; stopped without retry.`);
       return receipt;
     });

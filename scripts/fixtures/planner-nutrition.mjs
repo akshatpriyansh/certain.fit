@@ -1,7 +1,9 @@
 // Synthetic v2 replies, independent of the runner's expected rows and user actions.
 // The four extra panels exercise rendering for former lookup holds, not label accuracy.
 import { panels } from "./planner-meals.mjs";
+import { defaultMealImage, extraNutrientUnits } from "../../lib/luna-nutrition.js";
 
+const unknowns = Object.fromEntries(Object.keys(extraNutrientUnits).map(key => [key, null]));
 const extra = {
   roti: [260, 8, 52, 2], dal: [112, 7, 18, 1], "label bread": [242, 8, 45, 3],
   "Bikaji bhujia": [550, 12, 40, 38], salami: [180, 18, 3, 10],
@@ -87,7 +89,8 @@ export function nutritionReply(id, mode) {
     const [calories, protein, carbs, fat] = panels[name]?.slice(1) ?? extra[name];
     const preparation = /^(raw|dry) |^(atta|besan|rolled oats)$/.test(name) ? "raw" :
       /^(boiled|cooked) |^(dosa|dal|roti|palak|chana|aloo)$/.test(name) ? "cooked" : "as-sold";
-    return { name, amount, unit: "g", preparation, per100: { calories, protein, carbs, fat, fiber: null } };
+    return { name, amount, unit: "g", preparation, imageUrl: defaultMealImage,
+      per100: { calories, protein, carbs, fat, fiber: null, ...unknowns } };
   });
   return { intent: id.startsWith("plan-") ? "planned" : "eaten", items };
 }

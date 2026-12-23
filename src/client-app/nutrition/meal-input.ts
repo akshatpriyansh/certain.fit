@@ -1054,13 +1054,15 @@ export function recipeForMeal(draft: MealDraft, id: string, name: string): Recip
   return buildMeal(draft, id, name, false);
 }
 
-export function previewMeal(draft: MealDraft) {
+export function previewMeal(draft: MealDraft, ready?: { name: string; slot: MealSlot }) {
   const temporary = draft.rows.filter(row => row.previewCalories !== undefined);
-  const measured = temporary.length < draft.rows.length ? recipeNutrients(buildMeal(draft, "preview", "", true)) : undefined;
+  const hasMeasured = temporary.length < draft.rows.length;
+  const entry = ready && hasMeasured ? mealEntry(recipeForMeal(draft, crypto.randomUUID(), ready.name), ready.slot) : undefined;
+  const measured = entry?.nutrients ?? (hasMeasured ? recipeNutrients(buildMeal(draft, "preview", "", true)) : undefined);
   const totals = temporary.length ? sumNutrients([
     ...(measured ? [measured] : []), ...temporary.map(row => ({ calories: row.previewCalories })),
   ]) : measured;
-  return { totals, measured };
+  return { totals, measured, ...(entry && { entry }) };
 }
 
 export function draftFromRecipe(recipe: Recipe, servings = 1): MealDraft {
@@ -1083,7 +1085,9 @@ export function draftFromRecipe(recipe: Recipe, servings = 1): MealDraft {
   };
 }
 
-export function mealEntry(recipe: Recipe, slot: MealSlot): DiaryEntry {
+export type MealEntry = DiaryEntry & { meal: Recipe };
+
+export function mealEntry(recipe: Recipe, slot: MealSlot): MealEntry {
   const first = recipe.ingredients[0];
   const single = recipe.ingredients.length === 1;
   const entry = single ? makeFoodEntry(first.food, first.amount, slot) : makeRecipeEntry(recipe, 1, slot);

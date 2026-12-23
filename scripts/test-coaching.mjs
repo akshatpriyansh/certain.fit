@@ -6,6 +6,7 @@ import { coachingRequest } from "../lib/coaching.js";
 import mobile from "../api/mobile/index.js";
 import deleteAccount from "../api/account/delete.js";
 import { openDiagnostic } from "./luna-diagnostics.mjs";
+import { defaultMealImage } from "../lib/luna-nutrition.js";
 
 const owner = "user_Fixture";
 const request = (rest, data) => coachingRequest(rest, owner, "POST", { mutation_id: randomUUID(), ...data });
@@ -140,7 +141,7 @@ test("signed-in Luna dispatches write encrypted original answers and image decis
     return new Response(null, { status: 204 });
   });
   const first = await call("foods/meal", input);
-  assert.deepEqual(first.data.imageUrls, [url, null]);
+  assert.deepEqual(first.data.imageUrls, [url, defaultMealImage]);
   const row = await saved.promise;
   assert.equal(row.p_owner, owner);
   assert.equal(row.p_job_id, null);

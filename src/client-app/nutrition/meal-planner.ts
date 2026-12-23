@@ -1,8 +1,9 @@
 import { z } from "zod";
+import { publicPackImage } from "../../../lib/food-label-search.js";
 import { lunaCategory, nutritionConsent, nutritionMeal, type NutritionItem, type NutritionMeal } from "../../../lib/luna-nutrition.js";
 import { foodResolutionBridge } from "../app-host";
 import type { MealDraft, MealLine } from "./meal-input";
-import type { Food } from "./model";
+import { nutrientKeys, type Food } from "./model";
 
 const index = z.number().int().min(0).max(1200);
 const range = z.tuple([index, index]);
@@ -35,7 +36,8 @@ export function newTurn() {
 export async function plannerRequest(body: Request): Promise<Receipt> {
   const bridge = foodResolutionBridge();
   if (!bridge) throw new Error("Meal planning is unavailable.");
-  const payload = JSON.stringify("requestId" in body ? { ...body, consent: nutritionConsent, includeImageUrl: true } : body);
+  const payload = JSON.stringify("requestId" in body ?
+    { ...body, consent: nutritionConsent, includeImageUrl: true, fullNutrition: true } : body);
   return receipt.parse(JSON.parse(await bridge.postMessage({ action: "meal", payload })));
 }
 
@@ -61,15 +63,19 @@ export function nutritionDraft(meal: NutritionMeal, imageUrls?: (string | null)[
   const rows = meal.items.map((item, index): MealLine => {
     const id = crypto.randomUUID();
     if (item.unit === "kcal") return { id, label: item.name, amount: "", unit: "g", previewCalories: item.amount };
-    const { calories, protein, carbs, fat, fiber } = item.per100;
+    const nutrients: Food["nutrients"] = { calories: item.per100.calories };
+    for (const key of nutrientKeys) {
+      const value = item.per100[key];
+      if (value != null) nutrients[key] = value;
+    }
     const food: Food = {
       id, name: item.name, category: lunaCategory, aliases: [], source: "catalog",
       unit: item.unit, portion: 100, portionLabel: `100 ${item.unit}`,
-      nutrients: { calories, protein: protein ?? undefined, carbs: carbs ?? undefined, fat: fat ?? undefined, fiber: fiber ?? undefined },
+      nutrients,
       discovery: { provider: "openai", method: "estimate", preparation: item.preparation, checkedAt: Date.now(), note: "Luna" },
     };
     return { id, label: food.name, amount: item.amount?.toString() ?? "", unit: item.unit, food,
-      imageUrl: imageUrls?.length === meal.items.length ? imageUrls[index] ?? undefined : undefined,
+      imageUrl: imageUrls?.length === meal.items.length ? publicPackImage(imageUrls[index]) : undefined,
       state: item.preparation === "raw" ? "before" : item.preparation === "cooked" ? "after" : undefined };
   });
   return { rows, title: rows.slice(0, 2).map(row => row.label).join(" & ").slice(0, 100),
@@ -83,7 +89,7 @@ export function nutritionContext(draft: MealDraft): NutritionMeal {
     const { calories, protein, carbs, fat, fiber } = row.food.nutrients;
     return { name: row.label, amount: row.amount ? Number(row.amount) : null, unit: row.unit,
       preparation: row.state === "before" ? "raw" : row.state === "after" ? "cooked" : "as-sold",
-      per100: { calories, protein: protein ?? null, carbs: carbs ?? null, fat: fat ?? null, fiber: fiber ?? null } };
+      per100: { ...row.food.nutrients, calories, protein: protein ?? null, carbs: carbs ?? null, fat: fat ?? null, fiber: fiber ?? null } };
   });
   return { intent: draft.lunaIntent ?? "eaten", items };
 }
