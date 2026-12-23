@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { PGlite } from "@electric-sql/pglite";
 import { coachingRequest } from "../lib/coaching.js";
 import mobile from "../api/mobile/index.js";
 import deleteAccount from "../api/account/delete.js";
@@ -27,7 +28,7 @@ function fixture(t, database) {
     if (url.startsWith("https://api.workos.com/sso/jwks/")) {
       return Response.json({ keys: [publicKey.export({ format: "jwk" })] });
     }
-    const result = database(new URL(url), init.method || "GET",
+    const result = await database(new URL(url), init.method || "GET",
       Buffer.isBuffer(init.body) ? init.body : init.body && JSON.parse(init.body), init.headers);
     return result instanceof Response ? result : Response.json(result);
   });
@@ -616,6 +617,59 @@ test("account deletion cleans standalone photos and stops before identity deleti
   assert.equal((await call("delete", {})).data.cloudDeleted, true);
   assert.equal(voice, false);
   assert.deepEqual(calls.slice(-2), [["DELETE", "/rest/v1/app_clients"], ["DELETE", `/user_management/users/${owner}`]]);
+});
+
+test("the private identity shadow denies app access and follows only the removed member", async t => {
+  const pg = await PGlite.create();
+  t.after(() => pg.close());
+  const sql = name => readFileSync(new URL(`../supabase/${name}.sql`, import.meta.url), "utf8");
+  const schema = sql("schema");
+  await pg.exec(`create role anon; create role authenticated; create role service_role bypassrls;
+    create schema certain_private; grant usage on schema certain_private to service_role;
+    ${schema.slice(schema.indexOf("-- 2. Client Profiles"), schema.indexOf("-- 3. Uploaded"))}
+    grant select,delete on app_clients to service_role;
+    insert into app_clients(workos_user_id) values ('${owner}'), ('user_Other');`);
+  await pg.exec(sql("coach-identity"));
+  for (const role of ["anon", "authenticated", "service_role"]) {
+    await pg.exec(`set role ${role}`);
+    for (const table of ["clients", "coaches", "user_coach", "changes"]) {
+      await assert.rejects(pg.query(`select * from certain_private.${table}`), { code: "42501" });
+    }
+    await pg.exec("reset role");
+  }
+  await pg.exec(`set search_path=certain_private,public;
+    insert into clients(client_uid,client_code,workos_user_id,status,revision) values
+      ('a','A','${owner}','active',1), ('b','B','user_Other','active',1), ('c','C',null,'archived',1);
+    insert into coaches(workos_user_id,active) values ('user_Coach1',true), ('user_Coach2',true);
+    insert into user_coach(client_uid,coach_id)
+      select client_uid,coach_id from clients cross join coaches
+      where clients.status='active' and coaches.workos_user_id='user_Coach1';
+    insert into changes(scope,client_uid,actor,operation_id,item_key,fingerprint,entity,entity_key,
+                        revision,source,format_version,delta,cursor)
+      select 'case',client_uid,'operator','import','baseline',repeat('a',64),'binding',client_uid,
+        1,'test',1,'{}',1 from clients;`);
+  await assert.rejects(pg.query(`insert into user_coach(client_uid,coach_id)
+    select 'b',coach_id from coaches where workos_user_id='user_Coach2'`), { code: "23505" });
+  await assert.rejects(pg.query(`insert into changes(scope,client_uid,actor,operation_id,item_key,
+    fingerprint,entity,entity_key,revision,source,format_version,delta,cursor)
+    values ('case','b','operator','import','baseline',repeat('b',64),'binding','b',2,'test',1,'{}',2)`), { code: "23505" });
+  await assert.rejects(pg.query("update changes set scope='practice' where client_uid='b'"), { code: "23514" });
+  const call = fixture(t, async (url, method) => {
+    if (url.pathname === "/rest/v1/app_clients") {
+      assert.equal(method, "DELETE");
+      assert.equal(url.searchParams.get("workos_user_id"), `eq.${owner}`);
+      await pg.exec("set role service_role");
+      await pg.query("delete from public.app_clients where workos_user_id=$1", [owner]);
+      await pg.exec("reset role");
+    }
+    return [];
+  });
+  delete process.env.WORKOS_API_KEY;
+  assert.deepEqual((await call("delete", {})).data, { deleted: true, cloudDeleted: false });
+  const remaining = async table => (await pg.query(`select client_uid from ${table} order by client_uid`)).rows;
+  assert.deepEqual(await remaining("clients"), [{ client_uid: "b" }, { client_uid: "c" }]);
+  assert.deepEqual(await remaining("changes"), await remaining("clients"));
+  assert.deepEqual(await remaining("user_coach"), [{ client_uid: "b" }]);
 });
 
 test("member update retries have one identity and return only the client projection", async () => {

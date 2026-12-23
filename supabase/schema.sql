@@ -1642,3 +1642,4 @@ COMMIT;
 
 -- 18. Programme notifications. Apply programme-notifications.sql separately after section 12.
 -- 19. Private encrypted Luna diagnostics. Apply luna-diagnostics.sql separately after section 17.
+-- 20. Private Coach identity shadow. Apply coach-identity.sql separately after backup and restore.
