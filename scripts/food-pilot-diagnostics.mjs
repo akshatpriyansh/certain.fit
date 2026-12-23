@@ -2,6 +2,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, unlinkSync, writeFileSyn
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { redactLuna } from "../lib/luna-diagnostics.js";
 
 const directory = join(homedir(), ".certain", "luna-diagnostics");
 const lifetime = 24 * 60 * 60 * 1000;
@@ -23,12 +24,6 @@ export function pruneLunaDiagnostics(dir = directory, cutoff = Date.now() - life
   }
 }
 
-function redact(key, value) {
-  if (/^(?:authorization|headers?|api[_-]?key|password|access[_-]?token)$/i.test(key)) return "[redacted]";
-  if (typeof value !== "string") return value;
-  return value.replace(/\b(?:Bearer\s+\S+|sk-[\w-]{12,}|eyJ[\w-]+\.[\w-]+\.[\w-]+)\b/gi, "[redacted]");
-}
-
 export function pilotDiagnostics(enabled, dir = directory) {
   if (process.env.VERCEL) return;
   if (enabled) mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -48,7 +43,7 @@ export function pilotDiagnostics(enabled, dir = directory) {
       try {
         checkDirectory(dir);
         if (!filename.test(name)) throw new Error("Invalid diagnostic ID.");
-        writeFileSync(join(dir, name), JSON.stringify(event, redact, 2) + "\n", { mode: 0o600, flag: "wx" });
+        writeFileSync(join(dir, name), JSON.stringify(event, redactLuna, 2) + "\n", { mode: 0o600, flag: "wx" });
       } catch {
         // A failed debug write must not turn a completed, paid meal into a retry.
         console.warn("Could not save the local Luna diagnostic. Check the private directory.");

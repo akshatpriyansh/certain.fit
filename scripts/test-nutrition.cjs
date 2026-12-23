@@ -78,7 +78,7 @@ test("Mac meal preflight is loopback-only and never replaces an active WebKit ha
   assert.equal(pilotLunaDiagnostics(), true);
   await pilotFoodBridge.postMessage({ action: "meal", payload: "{}" });
   await pilotFoodBridge.postMessage({ action: "resolve", payload: "{}" });
-  assert.deepEqual(markers, [undefined, "1", undefined]);
+  assert.deepEqual(markers, [undefined, "1", "1"]);
   const native = { postMessage() {} };
   host.webkit = { messageHandlers: { certainDiary: {}, certainMealInput: native } };
   assert.equal(pilotLunaDiagnostics(), false);
@@ -2476,9 +2476,10 @@ test("barcode lookup validates GTIN digits and uses label units, not estimated n
   assert.throws(() => productFood("3017620422003", { product: { product_name: "No label" } }), /No usable nutrition label/);
 });
 
-test("Luna uses only its supplied direct image, never a catalogue fallback or saved recipe URL", async t => {
+test("approved Luna photos survive Save, reopening, portion edits and recipe sync without another lookup", async t => {
   const { productThumbnail } = load("product-thumbnail");
   const { nutritionDraft, nutritionContext } = load("meal-planner");
+  const { foodLibraryBatch } = await import("../lib/food-library.js");
   const item = { name: "Amul Cheese Slice", unit: "g", amount: 20, preparation: "as-sold",
     per100: { calories: 311, protein: 20, carbs: 1.5, fat: 25, fiber: null } };
   const url = "https://images.openfoodfacts.org/images/products/890/126/202/0015/front_en.17.200.jpg";
@@ -2488,7 +2489,28 @@ test("Luna uses only its supplied direct image, never a catalogue fallback or sa
   const [row] = draft.rows;
   assert.equal(await productThumbnail(row.food, row.imageUrl), url);
   assert.deepEqual(nutritionContext(draft), meal);
-  assert.ok(!JSON.stringify(recipeForMeal(draft, "slice", "")).includes(url));
+  const recipe = recipeForMeal(draft, "slice", "");
+  const day = "2026-12-23";
+  const journal = withEntry(savePersonalRecipe(emptyDiary, recipe), day, mealEntry(recipe, "Lunch"));
+  const restored = diarySchema.parse(JSON.parse(JSON.stringify(journal)));
+  const saved = restored.days[day].entries[0].meal;
+  assert.equal(saved.ingredients[0].imageUrl, url);
+  const replay = draftFromRecipe(saved);
+  assert.equal(replay.rows[0].imageUrl, url);
+  const changed = answerLine(replay.rows[0], "amount", "40");
+  const updated = recipeForMeal({ ...replay, rows: [changed] }, "edit", "");
+  assert.equal(updated.ingredients[0].imageUrl, url);
+  assert.equal(mealEntry(updated, "Lunch").nutrients.calories, 124.4);
+  assert.equal(replaceLineFood(changed, catalog[0]).imageUrl, undefined);
+  const batch = foodLibraryBatch(libraryBatch(restored));
+  assert.equal(batch.changes[0].value.ingredients[0].imageUrl, url);
+  const synced = mergeLibrary(emptyDiary, libraryBatch(emptyDiary), { items: batch.changes, cursor: 1, more: false });
+  assert.equal(draftFromRecipe(synced.recipes[0]).rows[0].imageUrl, url);
+  assert.ok(!JSON.stringify(nutritionContext(replay)).includes(url));
+  const bad = structuredClone(recipe);
+  bad.ingredients[0].imageUrl = "https://example.test/wrong.jpg";
+  assert.throws(() => foodLibraryBatch(libraryBatch(savePersonalRecipe(emptyDiary, bad))), /Invalid food library/);
+  assert.equal(load("model").recipeSchema.parse(bad).ingredients[0].imageUrl, undefined);
   assert.equal(nutritionDraft(meal, [url, null]).rows[0].imageUrl, undefined);
   for (const value of [null, undefined, "", "https://amul.com/product/pure-milk-cheese-slice",
     "https://127.0.0.1/pack.png", "http://cdn.grofers.com/pack.jpg", "data:image/png;base64,AAAA",

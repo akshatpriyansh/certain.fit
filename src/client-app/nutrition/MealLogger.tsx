@@ -1011,7 +1011,7 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
             </p>}
             {(entryHint || showDiagnostics) && <p className="ml-hint" id="ml-entry-hint">
               {entryHint}
-              {showDiagnostics && " Pilot diagnostics are on. Luna’s replies can quote your meal and are kept privately on this Mac for 24 hours."}
+              {showDiagnostics && " Pilot diagnostics are on. Your submitted text and Luna’s replies are kept privately on this Mac for 24 hours."}
             </p>}
             <div className="ml-notes">
               <textarea aria-label="Meal description" aria-describedby={entryHint || showDiagnostics ? "ml-entry-hint" : undefined}

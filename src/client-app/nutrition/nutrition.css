@@ -335,6 +335,12 @@ html[data-certain-ios-wallpaper-panels] .ca-app-native .nt-summary {
 .nt-recipe-label [data-plate="curd"] { background-position-x: 100%; }
 .nt-recipe-label [data-plate="bowl"] { background: url("./assets/meal-bowl.webp") center / contain no-repeat; }
 .nt-recipe-label [data-plate="dish"] { display: grid; place-items: center; border-radius: 50%; background: var(--certain-ios-raised, #292929); }
+.nt-recipe-label .nt-pack-photos { display: flex; flex: none; align-items: center; }
+.nt-recipe-label .nt-pack-photos:has([data-loaded]) + [data-plate] { display: none; }
+.nt-pack-photos:not(:has([data-loaded])), .nt-pack-photos img:not([data-loaded]) { position: absolute; opacity: 0; pointer-events: none; }
+.nt-pack-photos img { width: 44px; height: 48px; object-fit: contain; background: var(--certain-ios-raised, #292929); border-radius: 11px; }
+.nt-pack-photos:has(img + img) img { width: 36px; height: 42px; }
+.nt-pack-photos img + img { margin-left: -6px; box-shadow: -2px 0 0 var(--nt-surface); }
 .nt-form-heading { overflow-wrap: anywhere; font-size: 1.15rem; font-weight: 800; }
 .nt-video { display: flex; align-items: center; gap: 8px; width: fit-content; max-width: 100%; color: var(--certain-ios-bright, #ffa26b); font-size: 0.75rem; }
 .nt-video img { width: 84px; border-radius: 6px; aspect-ratio: 16 / 9; object-fit: cover; }

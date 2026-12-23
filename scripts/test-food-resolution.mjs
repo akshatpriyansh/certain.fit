@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomBytes, randomUUID } from "node:crypto";
+import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, statSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -9,6 +9,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { foodBatch, foodIdentity, publication, publicProjection, resolutionRequest, reviewPackage } from "../lib/food-resolution.js";
 import { foodService, lookupFood, runFoodJobs } from "../lib/food-provider.js";
 import { mealPlannerRequest } from "../lib/meal-planner.js";
+import { hostedLunaDiagnostics } from "../lib/luna-diagnostics.js";
 import { pilotDiagnostics, pruneLunaDiagnostics } from "./food-pilot-diagnostics.mjs";
 import { pilotResolver } from "./food-pilot-lookup.mjs";
 import { configurePilot } from "./setup-food-pilot.mjs";
@@ -60,6 +61,8 @@ before(async () => {
   const migration = schema.slice(schema.indexOf("-- 14. Food resolution."));
   await db.exec(migration);
   await db.exec(migration);
+  await db.exec(read("supabase/luna-diagnostics.sql"));
+  await db.exec(read("supabase/luna-diagnostics.sql"));
   await db.query("insert into app_clients(workos_user_id) values ($1),($2),($3)", [owner, other, third]);
   await db.exec("set role service_role");
   await publish(foods.map(food => publication(food, manifest.sha256)));
@@ -422,6 +425,59 @@ test("a broken Luna response releases the credit and distinguishes provider erro
     assert.equal(record.output, reason === "invalid_json" ? '{"intent":' : undefined);
     assert.doesNotMatch(JSON.stringify(record), /private provider error|fixture/);
   }
+});
+
+function diagnosticSettings() {
+  const { publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  return { LUNA_DIAGNOSTICS_PUBLIC_KEY: publicKey.export({ type: "spki", format: "der" }).toString("base64") };
+}
+
+test("encrypted diagnostics are write-only, expire independently and follow account deletion", async () => {
+  const writes = [];
+  const account = "user_Diagnostics";
+  await db.exec(`reset role; insert into app_clients(workos_user_id) values ('${account}'); set role service_role`);
+  const diagnose = hostedLunaDiagnostics(rest, account, pending => writes.push(pending), diagnosticSettings());
+  diagnose({ action: "read", input: "1 slice", output: { intent: "unclear" } });
+  await Promise.all(writes);
+  await assert.rejects(db.query("select ciphertext from certain_private.luna_responses"), /permission denied/);
+  await db.exec("reset role");
+  const rows = () => db.query("select ciphertext from certain_private.luna_responses where workos_user_id = $1", [account]);
+  const { rows: [row] } = await rows();
+  assert.doesNotMatch(row.ciphertext, /slice|unclear/);
+  await db.query(`insert into certain_private.luna_responses (workos_user_id, created_at, ciphertext)
+    values ($1, now() - interval '25 hours', $2)`, [account, row.ciphertext]);
+  for (const role of ["anon", "authenticated"]) {
+    await db.exec(`set role ${role}`);
+    await assert.rejects(db.query("select * from certain_private.luna_responses"), /permission denied/);
+    await assert.rejects(rpc("record_luna_response", { p_owner: account, p_job_id: null, p_ciphertext: row.ciphertext }), /permission denied/);
+    await assert.rejects(rpc("expire_luna_responses", {}), /permission denied/);
+    await db.exec("reset role");
+  }
+  await db.exec("set role service_role; select public.expire_luna_responses(); reset role");
+  assert.equal((await rows()).rows.length, 1);
+  await db.query("delete from app_clients where workos_user_id=$1", [account]);
+  assert.deepEqual((await rows()).rows, []);
+  await db.exec("set role service_role");
+});
+
+test("a failed diagnostic write cannot retry Luna or prevent a successful receipt", async t => {
+  const warnings = t.mock.method(console, "warn", () => {});
+  const writes = [];
+  const diagnose = hostedLunaDiagnostics(async () => { throw new Error("private diagnostic failure"); },
+    owner, pending => writes.push(pending), diagnosticSettings());
+  const local = new PGlite();
+  t.after(() => local.close());
+  const send = t.mock.fn(async () => lunaResult(lunaEggs));
+  const resolve = await pilotResolver(local, plannerEnv, send);
+  const entry = newMeal();
+  const answer = await resolve("meal", entry, diagnose);
+  await Promise.all(writes);
+  assert.equal(answer.remaining, 4);
+  assert.deepEqual(await resolve("meal", entry, diagnose), answer);
+  assert.equal(send.mock.callCount(), 1);
+  assert.equal(writes.length, 1);
+  assert.equal(warnings.mock.callCount(), 1);
+  assert.doesNotMatch(JSON.stringify(warnings.mock.calls[0].arguments), /eggs|private diagnostic failure|fixture/);
 });
 
 test("in-flight retries hold exactly one slot and replay only the original grounded reading", async t => {
@@ -836,7 +892,7 @@ test("a full package search coalesces two members, reuses only approved evidence
   assert.ok(!(await rpc("food_catalog_snapshot", {})).profiles.some(p => p.id === first.id));
 });
 
-const retailEnv = { FOOD_LOOKUP_PROVIDER: "openai", FOOD_LOOKUP_MODEL: "fixture", OPENAI_API_KEY: "fixture",
+const retailEnv = { FOOD_LOOKUP_PROVIDER: "openai", FOOD_LOOKUP_MODEL: "gpt-6-luna", OPENAI_API_KEY: "fixture",
   FOOD_LOOKUP_DAILY_MICRO_USD: "160000", FOOD_LOOKUP_MONTHLY_MICRO_USD: "5000000", FOOD_LOOKUP_RESERVE_MICRO_USD: "10000",
   FOOD_LOOKUP_LABEL_RESERVE_MICRO_USD: "60000",
   FOOD_LOOKUP_MEMBER_LIMIT: "2", FOOD_LOOKUP_SOURCE_DOMAINS: "maker.example.test",
@@ -906,8 +962,15 @@ test("one approved retailer lookup reads only this pack's photos and shares the 
     assert.doesNotMatch(init.body, /Moreish|user_PackC|99 g|999|front-end claim/i);
     return syntheticPhoto({ saturatedFat: 1.2, fiber: 0, other: [{ name: "Iodine", unit: "µg", value: 75 }] });
   };
-  await Promise.all([runFoodJobs(rest, third, a, retailEnv, send), runFoodJobs(rest, other, b, retailEnv, send)]);
+  const traces = [];
+  const diagnose = event => traces.push(event);
+  await Promise.all([runFoodJobs(rest, third, a, retailEnv, send, diagnose), runFoodJobs(rest, other, b, retailEnv, send, diagnose)]);
   assert.deepEqual([searches, reads], [1, 1]);
+  assert.deepEqual(traces.map(t => [t.action, t.output.kind, t.result]),
+    [["label_search", "photo", "matched"], ["pack_photo", "sourced", "matched"]]);
+  assert.equal(traces[0].jobId, traces[1].jobId);
+  assert.notEqual(traces[0].requestId, traces[1].requestId);
+  assert.doesNotMatch(JSON.stringify(traces), /input_image|lease|fixture|user_PackC|headers/);
   const first = (await status(a, third)).items[0].food;
   const second = (await status(b, other)).items[0].food;
   const hit = (await submit(request([item]), owner, foodService({ ...retailEnv, FOOD_LOOKUP_LABEL_RESERVE_MICRO_USD: "10000" }))).items[0].food;

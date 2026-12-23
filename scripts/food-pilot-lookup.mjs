@@ -53,7 +53,7 @@ export async function pilotResolver(db, settings, send = fetch) {
     const result = await resolutionRequest(rest, member, action === "status" ? "GET" : "POST", route, payload, service,
       mealPlannerEnabled(env));
     if (action === "resolve" && result.items.some(row => row.status === "pending")) {
-      await runFoodJobs(rest, member, result.requestId, env, send);
+      await runFoodJobs(rest, member, result.requestId, env, send, diagnose);
       return resolutionRequest(rest, member, "GET", `foods/resolutions/${result.requestId}`, undefined, service);
     }
     return result;

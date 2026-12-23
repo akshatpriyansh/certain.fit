@@ -1,4 +1,5 @@
 import { fileURLToPath } from "node:url";
+import { diagnosticPublicKey } from "../lib/luna-diagnostics.js";
 import { mealPlannerEnabled, mealPlannerService, mealTurnReserve, nutritionRequest } from "../lib/meal-planner.js";
 
 export const defaultFoodLookupModel = "gpt-6-luna";
@@ -43,4 +44,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url) && process.env.CERTAIN_VE
   }
   await verifyOpenAIAccess(process.env.OPENAI_API_KEY, model, fetch, planner === "on");
   console.log("OpenAI Responses input token check passed. No generation or search requested.");
+  if (process.env.CERTAIN_VERIFY_LUNA_DIAGNOSTICS === "1") {
+    diagnosticPublicKey(process.env.LUNA_DIAGNOSTICS_PUBLIC_KEY);
+    console.log("Luna response encryption public key verified.");
+  }
 }

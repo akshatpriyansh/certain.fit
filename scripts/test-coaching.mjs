@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
+import { generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { coachingRequest } from "../lib/coaching.js";
 import mobile from "../api/mobile/index.js";
 import deleteAccount from "../api/account/delete.js";
+import { openDiagnostic } from "./luna-diagnostics.mjs";
 
 const owner = "user_Fixture";
 const request = (rest, data) => coachingRequest(rest, owner, "POST", { mutation_id: randomUUID(), ...data });
@@ -74,15 +75,20 @@ test("the food resolver uses a single member-scoped batch and polls without subm
   assert.equal(calls, 2);
 });
 
-test("the meal planner is opt-in and uses server identity for the shared credit balance", async t => {
+function plannerSettings(t, extra = {}) {
   const settings = { FOOD_LOOKUP_MEAL_PLANNER: "1", FOOD_LOOKUP_PROVIDER: "openai",
     OPENAI_API_KEY: "fixture", FOOD_LOOKUP_MODEL: "gpt-6-luna", FOOD_LOOKUP_MEMBER_LIMIT: "4",
-    FOOD_LOOKUP_RESERVE_MICRO_USD: "10000", FOOD_LOOKUP_DAILY_MICRO_USD: "120000", FOOD_LOOKUP_MONTHLY_MICRO_USD: "500000" };
+    FOOD_LOOKUP_RESERVE_MICRO_USD: "10000", FOOD_LOOKUP_DAILY_MICRO_USD: "120000", FOOD_LOOKUP_MONTHLY_MICRO_USD: "500000",
+    ...extra };
   for (const [key, value] of Object.entries(settings)) {
     const old = process.env[key];
     process.env[key] = value;
     t.after(() => { if (old === undefined) delete process.env[key]; else process.env[key] = old; });
   }
+}
+
+test("the meal planner is opt-in and uses server identity for the shared credit balance", async t => {
+  plannerSettings(t);
   let calls = 0;
   const balance = { limit: 5, remaining: 2, resetAt: "2026-12-22T18:30:00+00:00" };
   const call = fixture(t, (url, method, body) => {
@@ -98,6 +104,65 @@ test("the meal planner is opt-in and uses server identity for the shared credit 
   process.env.FOOD_LOOKUP_MEAL_PLANNER = "0";
   assert.deepEqual((await call("foods/meal", { action: "balance" })).data, { status: "disabled" });
   assert.equal(calls, 1);
+});
+
+test("signed-in Luna dispatches write encrypted original answers and image decisions, never the retry key", async t => {
+  const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  plannerSettings(t, { LUNA_DIAGNOSTICS_PUBLIC_KEY: publicKey.export({ type: "spki", format: "der" }).toString("base64") });
+  const id = randomUUID();
+  const input = { action: "read", consent: "luna-meal-v2", text: "Moreish bread and an Amul cheese slice",
+    mealId: id, requestId: id, includeImageUrl: true, retryKey: randomBytes(32).toString("hex") };
+  const food = { unit: "g", preparation: "as-sold", amount: 25,
+    per100: { calories: 260, protein: 8, carbs: 46, fat: 4, fiber: null } };
+  const url = "https://moreishfoods.com/images/bread/classic-sliced-bread.png";
+  const answer = { intent: "eaten", items: [{ ...food, name: "Moreish Bread", imageUrl: url },
+    { ...food, name: "Amul Cheese Slice", imageUrl: null }] };
+  let saved = Promise.withResolvers();
+  const writes = [], receipts = [];
+  const call = fixture(t, (endpoint, method, body) => {
+    if (endpoint.pathname.endsWith("/claim_meal_turn")) return { status: "dispatch" };
+    if (endpoint.pathname === "/v1/responses") {
+      assert.match(body.instructions, /moreishfoods\.com\/images\/bread\//);
+      assert.equal(body.tools, undefined);
+      return { id: "resp_sample", status: "completed", instructions: "private prompt", output: [
+        { type: "message", status: "completed", content: [
+          { type: "output_text", text: receipts.length ? '{"intent":' : JSON.stringify(answer) },
+        ] },
+      ] };
+    }
+    if (endpoint.pathname.endsWith("/finish_meal_turn")) {
+      receipts.push(body);
+      return { ...body.answer, remaining: 4 };
+    }
+    assert.equal(endpoint.pathname, "/rest/v1/rpc/record_luna_response");
+    writes.push(body);
+    saved.resolve(body);
+    return new Response(null, { status: 204 });
+  });
+  const first = await call("foods/meal", input);
+  assert.deepEqual(first.data.imageUrls, [url, null]);
+  const row = await saved.promise;
+  assert.equal(row.p_owner, owner);
+  assert.equal(row.p_job_id, null);
+  const log = await openDiagnostic(row.p_ciphertext, privateKey);
+  assert.deepEqual(log.output, answer);
+  assert.equal(log.input, input.text);
+  assert.deepEqual(log.images, ["accepted", "missing"]);
+  assert.equal(log.creditCharged, true);
+  saved = Promise.withResolvers();
+  const edit = { ...input, action: "reply", requestId: randomUUID(), context: first.data.nutrition, replace: false,
+    text: "Make it two slices", retryKey: randomBytes(32).toString("hex") };
+  const second = await call("foods/meal", edit);
+  assert.equal(second.data.status, "unavailable");
+  const failed = await openDiagnostic((await saved.promise).p_ciphertext, privateKey);
+  assert.equal(failed.issue.reason, "invalid_json");
+  assert.equal(failed.output, '{"intent":');
+  assert.equal(failed.creditCharged, false);
+  assert.equal(writes.length, 2);
+  assert.doesNotMatch(JSON.stringify([writes, receipts]), /Moreish|Amul|https:|resp_sample/);
+  assert.doesNotMatch(JSON.stringify([first, second, log, failed]), /retryKey|private prompt|fixture|Authorization/);
+  assert.ok(![input.retryKey, edit.retryKey].some(key => JSON.stringify([log, failed]).includes(key)));
+  assert.doesNotMatch(JSON.stringify([first, second]), /resp_sample|creditCharged|invalid_json/);
 });
 
 test("a private label and its recipe sync under the signed-in account only with a complete receipt", async t => {

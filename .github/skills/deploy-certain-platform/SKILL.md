@@ -138,6 +138,15 @@ and disclosure before enabling `FOOD_LOOKUP_MEAL_PLANNER=1`. Check the
 write-only provider settings during the production build, never by copying
 secrets into a local file. Release the native capability last.
 
+**Hosted Luna diagnostics:** Follow the [section 19 installation and inspection steps](../../../docs/meal-resolution.md#hosted-luna-diagnostics).
+The section 17 credit ledger cannot reconstruct a provider reply. Run the
+separate `supabase/luna-diagnostics.sql` only after backup and isolated
+restore. Verify the private schema, service-only writer, account cascade
+and scheduled expiry before configuring the production public key. Never
+upload the local private key or export ephemeral log rows into backups.
+Use the local reader, not a second paid request, to investigate a failure.
+On rollback disable the public-key setting and redeploy; leave expiry active.
+
 For an optimized archive, verify the app and widget signatures and check
 Vision linkage with `xcrun otool -L` and `xcrun nm -u` on the app executable.
 Require `VNRecognizeTextRequest` and `VNImageRequestHandler`. Match UUIDs

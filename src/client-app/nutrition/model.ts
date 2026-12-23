@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { publicPackImage } from "../../../lib/food-label-search.js";
 import { mealServing, packageLabel, portionCount, validCountedIngredient } from "../../../lib/food-package.js";
 
 export const nutrientInfo = {
@@ -117,6 +118,7 @@ export const preparedIngredientSchema = catalogItemSchema.extend({
 });
 const ingredientSchema = z.object({
   food: foodSchema, amount, label: name.optional(), packGrams: amount.optional(),
+  imageUrl: z.string().refine(value => !!publicPackImage(value)).optional().catch(undefined),
   estimatedFromPack: z.literal(true).optional(), counted: portionCount.optional(), serving: mealServing.optional(),
 }).refine(item => !item.estimatedFromPack || (item.food.unit === "g" && item.packGrams >= item.amount))
   .refine(validCountedIngredient);

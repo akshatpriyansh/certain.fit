@@ -2,6 +2,8 @@ import { useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "reac
 import { ChefHat, ChevronLeft, ChevronRight, Plus, Search } from "lucide-react";
 import { DialogTitle } from "@/components/ui/dialog";
 import { countUnits, packageLabel, type CountUnit } from "../../../lib/food-package.js";
+import { publicPackImage } from "../../../lib/food-label-search.js";
+import { lunaCategory } from "../../../lib/luna-nutrition.js";
 import { findIngredients } from "./catalog";
 import { ApproximateTag, IngredientNutrition, NutritionLine } from "./IngredientNutrition";
 import { normalizeLabel, type LabelReading } from "./nutrition-label";
@@ -18,9 +20,28 @@ export type Catalog = {
   retry: () => void;
 };
 
+export function SavedPackPhotos({ ingredients }: { ingredients: Ingredient[] }) {
+  const [photos, setPhotos] = useState<Record<string, "loaded" | "failed">>({});
+  const urls = [...new Set(ingredients.filter(item => item.food.category === lunaCategory)
+    .map(item => item.imageUrl).filter((url): url is string => !!publicPackImage(url) && photos[url] !== "failed"))].slice(0, 2);
+  if (!urls.length) return null;
+  return <i className="nt-pack-photos" aria-hidden="true">
+    {urls.map(url => <img key={url} src={url} alt="" loading="lazy" referrerPolicy="no-referrer" decoding="async"
+      data-loaded={photos[url] === "loaded" || undefined}
+      onLoad={event => {
+        const { naturalWidth, naturalHeight } = event.currentTarget;
+        setPhotos(current => ({ ...current, [url]: naturalWidth >= 32 && naturalHeight >= 32 ? "loaded" : "failed" }));
+      }}
+      onError={() => setPhotos(current => ({ ...current, [url]: "failed" }))} />)}
+  </i>;
+}
+
 export function RecipeIcon({ recipe }: { recipe: Recipe }) {
   const plate = recipePlate(recipe.name, recipe.ingredients.map(({ food }) => food.name));
-  return <i aria-hidden="true" data-plate={plate}>{plate === "dish" && <ChefHat size={24} />}</i>;
+  return <>
+    <SavedPackPhotos ingredients={recipe.ingredients} />
+    <i aria-hidden="true" data-plate={plate}>{plate === "dish" && <ChefHat size={24} />}</i>
+  </>;
 }
 
 export function RecipeVideo({ videoId }: { videoId: string }) {
@@ -369,7 +390,9 @@ export function RecipeBuilder({ catalog, existing, onSave, onBack }: {
         <ul className="nt-choice-list" role="list">
           {ingredients.map((item, index) => (
             <li className="nt-choice nt-static-choice" key={`${item.food.id}-${index}`}>
-              <span><strong>{item.label ?? item.food.name}</strong><small><ApproximateTag food={item.food} />{ingredientPortion(item)}</small></span>
+              <span className="nt-recipe-label"><SavedPackPhotos ingredients={[item]} />
+                <span><strong>{item.label ?? item.food.name}</strong><small><ApproximateTag food={item.food} />{ingredientPortion(item)}</small></span>
+              </span>
               <button className="nt-text-button" type="button" aria-label={`Remove ${item.food.name} ingredient ${index + 1}`} onClick={() => setIngredients(ingredients.filter((_, n) => n !== index))}>Remove</button>
               <IngredientNutrition food={item.food} amount={item.amount} />
             </li>

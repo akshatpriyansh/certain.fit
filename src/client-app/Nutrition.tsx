@@ -13,7 +13,7 @@ import {
   parseRecipeSteps, resolveCoachNutritionDay, visibleMealSlotsForDay,
   type CoachMealItem, type CoachMealLink, type CoachNutritionEnvelope, type CoachPlanMeal, type WeeklyShoppingItem,
 } from "./nutrition/coach-plan";
-import { RecipeIcon, RecipeVideo } from "./nutrition/FoodPicker";
+import { RecipeIcon, RecipeVideo, SavedPackPhotos } from "./nutrition/FoodPicker";
 import { ApproximateTag, IngredientNutrition, NutritionLine } from "./nutrition/IngredientNutrition";
 import MealLogger, { MealActions, type LoggerMode } from "./nutrition/MealLogger";
 import { mealEntry } from "./nutrition/meal-input";
@@ -365,8 +365,10 @@ function LoggedIngredients({ meal }: { meal: Recipe }) {
   return <ul className="nt-logged-ingredients" aria-label="Ingredients">
     {meal.ingredients.map((item, index) => (
       <li key={`${item.food.id}-${index}`}>
-        <strong>{item.label ?? item.food.name}</strong> · {ingredientPortion(item, meal.servings)}{" "}
-        <ApproximateTag food={item.food} />
+        <span className="nt-recipe-label"><SavedPackPhotos ingredients={[item]} />
+          <span><strong>{item.label ?? item.food.name}</strong> · {ingredientPortion(item, meal.servings)}{" "}
+            <ApproximateTag food={item.food} /></span>
+        </span>
         <IngredientNutrition food={item.food} amount={item.amount / meal.servings} />
       </li>
     ))}

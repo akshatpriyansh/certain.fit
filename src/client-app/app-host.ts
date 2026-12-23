@@ -45,7 +45,7 @@ async function pilotRequest(action: string, body: string, signal: AbortSignal) {
   const response = await fetch(`/__food-pilot/${action}`, {
     method: "POST", credentials: "omit", redirect: "error", signal,
     headers: { "Content-Type": "application/json", "X-Certain-Pilot": "1",
-      ...(action === "meal" && pilotLunaDiagnostics() && { "X-Certain-Luna-Diagnostics": "1" }) }, body,
+      ...((action === "meal" || action === "resolve") && pilotLunaDiagnostics() && { "X-Certain-Luna-Diagnostics": "1" }) }, body,
   });
   if (!response.ok) throw new Error(`Local meal request failed (${response.status}).`);
   return response.text();

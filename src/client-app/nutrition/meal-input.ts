@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { amountFromPack, amountFromServing, lookupProduct, mealServing, portionCount, type MealServing, type PortionCount } from "../../../lib/food-package.js";
+import { publicPackImage } from "../../../lib/food-label-search.js";
+import { lunaCategory } from "../../../lib/luna-nutrition.js";
 import { isLookupName, mealEnding, mealOpening, mealTiming, needsFoodClarification, plannedDish, planningPrefix, unreadableFood } from "../../../lib/meal-guard.js";
 import { groundedPhrases, literalPhrases, statedUnitWeight, type Reading } from "./meal-reading";
 import type { MealClause } from "./meal-planner";
@@ -1038,7 +1040,9 @@ function buildMeal(draft: MealDraft, id: string, name: string, preview: boolean)
     if (!row.food || issue) throw new Error(`${row.label}: ${issue}`);
     const food: Food = row.food.catalog ? { ...row.food, source: "manual", aliases: [] } : row.food;
     const serving = confirmedServing(row);
+    const imageUrl = !preview && food.category === lunaCategory && publicPackImage(row.imageUrl);
     return { food, ...mealPortion(row), label: row.label !== food.name ? row.label : undefined,
+      ...(imageUrl && { imageUrl }),
       ...(serving && { serving }),
       ...(row.fromPack && row.counted && { counted: row.counted }) };
   });
@@ -1064,12 +1068,12 @@ export function draftFromRecipe(recipe: Recipe, servings = 1): MealDraft {
   return {
     title: recipe.name, videoId: recipe.videoId,
     kcal: recipe.calorieOverride !== undefined ? scale(recipe.calorieOverride) : undefined,
-    rows: recipe.ingredients.map(({ food, amount, label, packGrams, estimatedFromPack, counted, serving }) => {
+    rows: recipe.ingredients.map(({ food, amount, label, imageUrl, packGrams, estimatedFromPack, counted, serving }) => {
       const portion = counted && { ...counted, quantity: scale(counted.quantity) };
       const fromPack = portion && amountFromPack(food.pack, portion) === scale(amount);
       const scaledServing = serving && { ...serving, quantity: serving.quantity * servings / recipe.servings };
       return {
-        ...lineFor(food, String(scale(estimatedFromPack ? packGrams : amount))), label: label ?? food.name,
+        ...lineFor(food, String(scale(estimatedFromPack ? packGrams : amount))), label: label ?? food.name, imageUrl,
         ...servingFields(scaledServing && amountFromServing(scaledServing.quantity, scaledServing.gramsEach) === scale(amount)
           ? scaledServing : undefined),
         boneIn: estimatedFromPack, pack: !estimatedFromPack && packGrams ? String(scale(packGrams)) : undefined,

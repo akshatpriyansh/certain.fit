@@ -218,6 +218,10 @@ per 100 **g or ml**, not the calories scaled to today's portion. For example:
   `id`, `name`, `servings`, up to 40 `{food, amount}` ingredient snapshots and
   optional `videoId` and `calorieOverride` (kcal for the whole recipe).
   Ingredients may include a display `label` and a separate `packGrams`.
+  A saved Luna ingredient can also retain a validated [pack `imageUrl`](meal-resolution.md#product-thumbnails)
+  for display. It is not a citation or a nutrition source. The encrypted
+  [response log](meal-resolution.md#hosted-luna-diagnostics) is separate
+  from the member library and not available via this API.
   Always calculate with `amount`, not `packGrams`. For a [bone-in estimate](meal-resolution.md#bone-in-portions)
   the optional `estimatedFromPack: true` marks `packGrams` as the single
   user-entered weight in grams; `amount` already includes the adjustment.

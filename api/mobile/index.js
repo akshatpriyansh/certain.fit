@@ -6,6 +6,7 @@ import { confirmsHabitBatch, habitBatch } from "../../lib/habits.js";
 import { confirmsFoodLibrary, foodLibraryBatch } from "../../lib/food-library.js";
 import { resolutionRequest } from "../../lib/food-resolution.js";
 import { foodService, runFoodJobs } from "../../lib/food-provider.js";
+import { hostedLunaDiagnostics } from "../../lib/luna-diagnostics.js";
 import { mealPlannerEnabled, mealPlannerRequest } from "../../lib/meal-planner.js";
 import { authorizedWorker, deliverProgrammePushes, registerProgrammeDevice } from "../../lib/programme-push.js";
 
@@ -97,7 +98,7 @@ function getSupabaseConfig() {
   return { url, key };
 }
 
-async function sbRest(sb, path, { method = "GET", body, headers = {} } = {}) {
+async function sbRest(sb, path, { method = "GET", body, headers = {}, signal } = {}) {
   const resp = await fetch(`${sb.url}/rest/v1/${path}`, {
     method,
     headers: {
@@ -108,6 +109,7 @@ async function sbRest(sb, path, { method = "GET", body, headers = {} } = {}) {
       ...headers,
     },
     body: body !== undefined ? JSON.stringify(body) : undefined,
+    signal,
   });
   const text = await resp.text();
   if (!resp.ok) {
@@ -542,6 +544,9 @@ export default async function handler(req, res) {
     });
   }
 
+  const foodRest = (path, options) => sbRest(sb, path, options);
+  const diagnostics = owner => hostedLunaDiagnostics(foodRest, owner, waitUntil);
+  const runJobs = (owner, batch) => runFoodJobs(foodRest, owner, batch, process.env, fetch, diagnostics(owner));
   try {
     if (route === "programme-push/dispatch") {
       if (req.method !== "POST" || !authorizedWorker(req.headers.authorization, process.env.CERTAIN_PUSH_DISPATCH_SECRET)) {
@@ -561,7 +566,7 @@ export default async function handler(req, res) {
       if (req.method !== "GET" || !process.env.CRON_SECRET || req.headers.authorization !== `Bearer ${process.env.CRON_SECRET}`) {
         return res.status(403).json({ error: "Worker authorization required." });
       }
-      await runFoodJobs((path, options) => sbRest(sb, path, options), null, null);
+      await runJobs(null, null);
       return res.status(200).json({ ok: true });
     }
     const identity = await verifyWorkOSAccessToken(req);
@@ -580,18 +585,17 @@ export default async function handler(req, res) {
 
     if (route === "foods/meal") {
       if (req.method !== "POST") return res.status(405).json({ error: "Use POST." });
-      const result = await mealPlannerRequest((path, options) => sbRest(sb, path, options),
-        identity.workosUserId, parseJsonBody(req));
+      const result = await mealPlannerRequest(foodRest, identity.workosUserId, parseJsonBody(req),
+        process.env, fetch, diagnostics(identity.workosUserId));
       return res.status(200).json(result);
     }
 
     if (route === "foods/resolve" || route === "foods/report" || route.startsWith("foods/resolutions/")) {
-      const rest = (path, options) => sbRest(sb, path, options);
       const owner = identity.workosUserId;
-      const result = await resolutionRequest(rest, owner, req.method, route, parseJsonBody(req), foodService(),
+      const result = await resolutionRequest(foodRest, owner, req.method, route, parseJsonBody(req), foodService(),
         mealPlannerEnabled(process.env));
       if (route === "foods/resolve" && result.items.some(item => item.status === "pending")) {
-        waitUntil(runFoodJobs(rest, owner, result.requestId).catch(() => console.warn("Food lookup worker interrupted.")));
+        waitUntil(runJobs(owner, result.requestId).catch(() => console.warn("Food lookup worker interrupted.")));
       }
       return res.status(200).json(result);
     }

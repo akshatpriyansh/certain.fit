@@ -19,8 +19,8 @@ question discovery. It is separate from the nutrition resolver below.
 
 Meal review starts with the existing ingredient icon. The [thumbnail resolver](../src/client-app/nutrition/product-thumbnail.ts)
 uses only display metadata, never another Luna turn, a paid lookup, a
-member ID, a portion, or the submitted text. Keep image URLs out of meal
-receipts, nutrient profiles, saved recipes, sync payloads and events.
+member ID, a portion, or the submitted text. Keep image URLs out of credit
+receipts, follow-up context, nutrient profiles, telemetry and events.
 
 1. **Use Luna:** `includeImageUrl: true` asks for an optional `imageUrl`
    on each measured item in the original nutrition response. Ask for an
@@ -33,9 +33,13 @@ receipts, nutrient profiles, saved recipes, sync payloads and events.
 2. The API returns approved direct HTTPS links as a display-only `imageUrls`
    array in ingredient order, separate from `nutrition`. Missing or rejected
    images, HTTP failures, inaccessible content and retries without a link
-   keep the standard icon. The key, follow-up context, diary and database
-   never need a photo URL. Test a meal with a calorie-only item before a
-   branded food to catch index shifts, and an edit removing the branded item.
+   keep the standard icon. On **Save** keep an approved link on that Luna
+   ingredient snapshot, not the food. **Save to Recipes** also syncs the link
+   with that private recipe. Never backfill old meals with a new model call.
+   Check the diary row, details, Home swap, reload and recipe reuse. A portion
+   edit preserves the link; replacing the food removes it. Test a calorie-only
+   item before a branded food to catch index shifts. In [diagnostics](#hosted-luna-diagnostics),
+   `accepted` means the URL passed the API check, not that the image loaded.
 3. **Non-Luna products:** Prefer a valid barcode. A fresh scan reuses the front photo metadata
    from its label request. Only accept small Open Food Facts front images
    whose product path matches the GTIN. Never substitute a name match for
@@ -1133,6 +1137,65 @@ usage tables or replay provider calls when rolling back.
    disclosure, API authentication and service balance before TestFlight.
    Keep local-only manual logging available when AI is off.
 
+### Hosted Luna diagnostics
+
+Use the [local reader](../scripts/luna-diagnostics.mjs) from `certain.fit/`
+on the operator Mac. Do not replay a member's request to investigate a miss.
+These records are separate from section 17. An old credit receipt cannot
+reconstruct a reply. There is no client or dashboard endpoint for the log.
+
+1. In a private terminal run `node scripts/luna-diagnostics.mjs --list`.
+   It uses the signed-in Supabase CLI and the local private key. It shows
+   the latest 20 log IDs, UTC times, operations, results, issues, image
+   decisions, durations and request IDs, without meal text or account IDs.
+2. Match the time and operation. Run `node scripts/luna-diagnostics.mjs --id <log-uuid>`
+   with the **first** column, not the request ID. This prints that one
+   decrypted record to the terminal only. Do not redirect, screenshot or
+   paste it into chat, telemetry, a ticket or a shared log. Compare `input`
+   (current v2 text or lookup identity, not draft history) to `output`
+   before validation. Malformed or incomplete output can be a string;
+   `truncated` marks the 18,000-character cap. HTTP errors retain the status,
+   not the provider error body. Check `issue.reason`, `validation`, `result`,
+   `creditCharged`, `remaining`, `usage` and `responseId` when present.
+3. Match `images` to `output.items` by index. `missing` means null or omitted;
+   `rejected` means an unsupported link; `not_applicable` is a kcal-only item.
+   For `accepted`, check that an anonymous GET of **that exact approved asset**
+   returns an image, decodes to at least 32 by 32 pixels and still renders
+   after Save. Do not try rejected links. A missing link is not a rejected meal.
+4. Expect one record per dispatched Luna `read`, `reply`, legacy `options`,
+   `estimate`, `label_search` or `pack_photo`. Correlate by `mealId` or
+   `jobId`. An approved legacy search and subsequent photo read are two calls;
+   their shared `result` is the final job outcome. No record for typing,
+   Apple preflight, a declined lookup, balance, close, cache hits or receipt
+   replays. A failed write emits only a generic warning and never retries
+   the paid request. A missing log alone is not evidence of a refund.
+
+**Installation and rollback** (not required for each inspection):
+
+1. Verify section 17, no queued or running food jobs, and `pg_cron` availability.
+   Back up public tables and all private buckets and restore in isolation per
+   the platform runbook. Rehearse [section 19](../supabase/luna-diagnostics.sql)
+   against that restore. Never include ephemeral diagnostics in long-lived exports.
+   Apply only `supabase db query --remote=xviqcnmvxxddnibnajko --yes -f supabase/luna-diagnostics.sql`
+   and wait at least three seconds. Check RLS, account deletion cascade,
+   no client access, a service writer with no ciphertext read privilege and
+   one active `certain-luna-expiry` in `cron.job`. The reader excludes records
+   at 24 hours; writes and the five-minute scheduled sweep remove expired rows.
+   Check `cron.job_run_details` for a successful sweep even on idle days.
+2. Only for a new installation, run `node scripts/luna-diagnostics.mjs --init`.
+   It refuses to overwrite `~/.certain/luna-keys` (0700). Keep `private.pem`
+   (0600) on this Mac, outside Git, Vercel and Supabase. From the linked project:
+   `vercel env add LUNA_DIAGNOSTICS_PUBLIC_KEY --environment production --sensitive --yes < "$HOME/.certain/luna-keys/public.b64"`.
+   Configure only the **public** key. Do not use a `VITE_` variable.
+3. Release the diary, privacy notice and compatible API together from clean
+   `origin/main` with `vercel --prod --yes --build-env CERTAIN_VERIFY_OPENAI=1 --build-env CERTAIN_VERIFY_PLANNER=on --build-env CERTAIN_VERIFY_LUNA_DIAGNOSTICS=1`.
+   Require the public-key and non-generating provider checks. With a synthetic
+   signed-in meal verify a single encrypted record, no raw answer in the
+   credit ledger and no duplicate on replay. If necessary remove just the
+   public-key setting and deploy fresh production to stop capture. Keep the
+   expiry job and local key until the retention window has elapsed. Never
+   reset credits, restore old diagnostics or enable the Mac pilot on Vercel.
+
 ### Browser pilot lookup
 
 Use `npm run dev:food-pilot` from `certain.fit` and open **127.0.0.1**,
@@ -1145,9 +1208,8 @@ API with an operator credential or expose a public paid test route.
 
 #### Private Luna diagnostics
 
-This is an opt-in tool for **synthetic meals on the loopback Mac pilot**,
-not a production logger. Old receipts cannot reconstruct Luna's response.
-Do not resend a member's description to diagnose a previous failure.
+This is a separate opt-in tool for **synthetic meals on the loopback Mac pilot**.
+For signed-in app requests use [hosted diagnostics](#hosted-luna-diagnostics).
 
 1. Stop only the pilot using the intended data directory. From `certain.fit/`
    run `FOOD_LOOKUP_LUNA_DIAGNOSTICS=1 npm run dev:food-pilot` or prefix the
@@ -1157,9 +1219,9 @@ Do not resend a member's description to diagnose a previous failure.
    directory. Diagnostics alone do not enable a provider or bypass consent.
 2. Reload `/app/nutrition` at `127.0.0.1`. Check **Pilot diagnostics are on**
    before **Use Luna**. Only an enabled pilot and a page with that notice
-   can opt a planner request into logging. The Mac classifier, balance checks,
-   typing, manual entries, cache replays and separate nutrition searches
-   do not create response logs. `read`, `reply` and `options` dispatches do.
+   can opt a request into logging. The Mac classifier, balance checks,
+   typing, manual entries and cache replays do not create response logs.
+   Dispatched Luna meal turns and separate Luna food jobs do.
 3. In a terminal with the same `HOME` run `open "$HOME/.certain/luna-diagnostics"`.
    Open the newest `<milliseconds>-<requestId>.json` locally. Compare `output`
    (Luna's structured answer **before** validation) with `validation` and
@@ -1175,7 +1237,7 @@ Do not resend a member's description to diagnose a previous failure.
    follow-up spends no additional credit. `unconfirmed` with a null charge
    means the ledger outcome is unknown: check the balance before retrying.
    Provider budget holds are separate. Do not clear the database to retry.
-5. Replies can quote meal text. Keep them out of tickets, shared logs,
+5. Direct requests include the submitted text. Keep them out of tickets, shared logs,
    analytics and source control. The private directory is `0700`, files
    `0600`, outside the web root and database. Records expire after 24 hours
    (swept every minute while running and at the next pilot startup if stopped).
