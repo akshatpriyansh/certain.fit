@@ -5,7 +5,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { loadCatalog, watchCatalog } from "./nutrition/catalog-cache";
 import { rememberFood, savePersonalRecipe } from "./nutrition/food-library";
 import { resumeDiscoveries } from "./nutrition/food-resolution";
-import { type DiaryDestination, foodLibraryBridge, listenForDiaryDestination, memberFeatures, openMealFeedback, publishNativeEvent, publishNativeTargets } from "./app-host";
+import { type DiaryDestination, diaryActivityBridge, foodLibraryBridge, listenForDiaryDestination, memberFeatures, openMealFeedback, publishNativeEvent, publishNativeTargets } from "./app-host";
 import bowlImage from "./nutrition/assets/meal-bowl.webp";
 import {
   approxWeightMass, buildWeeklyShoppingList, classifyMealLink, cleanIngredientName, diaryEntryGroups, flattenMealIngredients,
@@ -1205,8 +1205,8 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
             );
           })}
         </div>
-        <p className="nt-muted nt-local-note">Your diary is saved on this device.
-          {foodLibraryBridge() && " Your custom foods and recipes sync privately with your account."}</p>
+        {!diaryActivityBridge() && <p className="nt-muted nt-local-note">Your diary is saved on this device.
+          {foodLibraryBridge() && " Your custom foods and recipes sync privately with your account."}</p>}
       </>}
 
       <MealActions open={openLogger} hidden={!!picker} />

@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
-import { foodLibraryBridge, isEmbeddedClient } from "../app-host";
+import { diaryActivityBridge, foodLibraryBridge, isEmbeddedClient } from "../app-host";
+import { confirmDiary, diaryBatch, stageDiaryChanges, stageDiaryImport } from "./diary-activity";
 import { libraryBatch, mergeLibrary, queueSavedRecipes } from "./food-library";
 import { diarySchema, emptyDiary, type Diary } from "./model";
 
 const storageKey = "certain:nutrition:v1";
 const libraryChanged = "certain:food-library-changed";
+const entriesChanged = "certain:diary-entries-changed";
 type Result = { diary: Diary; error: string | null };
 
 function restore(): Result {
@@ -36,13 +38,15 @@ export function useDiary() {
     const next = update(latest.diary);
     if (typeof next === "string") return next;
     if (next === latest.diary) return null;
-    const result = diarySchema.safeParse(next);
+    const staged = diaryActivityBridge() ? stageDiaryChanges(latest.diary, next) : next;
+    const result = diarySchema.safeParse(staged);
     if (!result.success) return "This change exceeds the diary's limits. Check the portions and the number of items.";
     try {
       const serialized = JSON.stringify(result.data);
       if (serialized === JSON.stringify(latest.diary)) return null;
       localStorage.setItem(storageKey, serialized);
       setSaved({ diary: result.data, error: null });
+      if (staged.activity !== next.activity) window.dispatchEvent(new Event(entriesChanged));
       if (next.foodLibrary !== latest.diary.foodLibrary && next.foodLibrary?.pending.length) {
         window.dispatchEvent(new Event(libraryChanged));
       }
@@ -52,27 +56,41 @@ export function useDiary() {
     }
   }, []);
 
-  return { diary: saved.diary, storageError: saved.error, change };
+  const activityError = useAccountSync(change, entriesChanged);
+  return { diary: saved.diary, storageError: saved.error, activityError, change };
 }
 
-export type ChangeDiary = ReturnType<typeof useDiary>["change"];
+export type ChangeDiary = (update: (current: Diary) => Diary | string) => string | null;
 
-export function useFoodLibrarySync(change: ChangeDiary) {
+function useAccountSync(change: ChangeDiary, eventName: typeof entriesChanged | typeof libraryChanged) {
   const [issue, setIssue] = useState("");
-  const retry = useCallback(() => window.dispatchEvent(new Event(libraryChanged)), []);
   useEffect(() => {
     if (!isEmbeddedClient) return;
-    let stopped = false;
-    let running = false;
+    const entries = eventName === entriesChanged;
+    const bridge = entries ? diaryActivityBridge : foodLibraryBridge;
+    const lock = entries ? "certain-diary-activity" : "certain-food-library-sync";
+    let stopped = false, running = false, retryMs = 10_000;
     let timer: number;
-    let retryMs = 10_000;
-
     async function drain() {
       while (!stopped) {
-        const host = foodLibraryBridge();
+        const host = bridge();
         if (!host) return;
         const { diary, error } = restore();
         if (error) throw new Error(error);
+        if (entries) {
+          if (!diary.activity?.pending.length) {
+            if (diary.activity?.through === null) return;
+            const failure = change(stageDiaryImport);
+            if (failure) throw new Error(failure);
+            continue;
+          }
+          const sent = diaryBatch(diary);
+          const receipt: unknown = JSON.parse(await host.postMessage(JSON.stringify(sent)));
+          if (stopped) return;
+          const failure = change(current => confirmDiary(current, sent, receipt));
+          if (failure) throw new Error(failure);
+          continue;
+        }
         const state = diary.foodLibrary;
         if (!state?.savedRecipesQueued) {
           const failure = change(queueSavedRecipes);
@@ -90,16 +108,17 @@ export function useFoodLibrarySync(change: ChangeDiary) {
       }
     }
     async function sync() {
-      if (stopped || running || !foodLibraryBridge()) return;
+      if (stopped || running || !bridge()) return;
       running = true;
       try {
-        if (navigator.locks) await navigator.locks.request("certain-food-library-sync", drain);
+        if (navigator.locks) await navigator.locks.request(lock, drain);
         else await drain();
         if (!stopped) setIssue("");
         retryMs = 10_000;
       } catch {
         if (stopped) return;
-        setIssue("Couldn’t sync your foods and recipes. We’ll retry automatically.");
+        setIssue(entries ? "Couldn’t confirm diary sync. We’ll retry automatically." :
+          "Couldn’t sync your foods and recipes. We’ll retry automatically.");
         window.clearTimeout(timer);
         timer = window.setTimeout(sync, retryMs);
         retryMs = Math.min(300_000, retryMs * 2);
@@ -115,7 +134,7 @@ export function useFoodLibrarySync(change: ChangeDiary) {
       if (event.key === storageKey) schedule();
     }
     schedule();
-    window.addEventListener(libraryChanged, schedule);
+    window.addEventListener(eventName, schedule);
     window.addEventListener("storage", storage);
     window.addEventListener("online", schedule);
     window.addEventListener("certain:member-features", schedule);
@@ -123,12 +142,18 @@ export function useFoodLibrarySync(change: ChangeDiary) {
     return () => {
       stopped = true;
       window.clearTimeout(timer);
-      window.removeEventListener(libraryChanged, schedule);
+      window.removeEventListener(eventName, schedule);
       window.removeEventListener("storage", storage);
       window.removeEventListener("online", schedule);
       window.removeEventListener("certain:member-features", schedule);
       document.removeEventListener("visibilitychange", schedule);
     };
-  }, [change]);
+  }, [change, eventName]);
+  return issue;
+}
+
+export function useFoodLibrarySync(change: ChangeDiary) {
+  const issue = useAccountSync(change, libraryChanged);
+  const retry = useCallback(() => window.dispatchEvent(new Event(libraryChanged)), []);
   return { issue, retry };
 }

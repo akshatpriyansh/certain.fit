@@ -15,6 +15,7 @@ type MealInputBridge = { postMessage: (message: {
 }) => Promise<unknown> };
 type NativeWindow = Window & {
   webkit?: { messageHandlers?: { certainDiary?: NativeMessageBridge; certainFoodLibrary?: FoodLibraryBridge;
+    certainDiaryActivity?: FoodLibraryBridge;
     certainMealInput?: MealInputBridge; certainFoodResolution?: FoodResolutionBridge } };
   __certainMemberFeatures?: { mealFeedback: boolean; managedTargets: boolean; mealSheet?: boolean };
   __certainCoachNutritionPlan?: unknown;
@@ -29,6 +30,11 @@ function getBridge(): NativeMessageBridge | undefined {
 export function foodLibraryBridge(): FoodLibraryBridge | undefined {
   if (typeof window === "undefined" || !getBridge()) return undefined;
   return (window as NativeWindow).webkit?.messageHandlers?.certainFoodLibrary;
+}
+
+export function diaryActivityBridge(): FoodLibraryBridge | undefined {
+  if (typeof window === "undefined" || !getBridge()) return undefined;
+  return (window as NativeWindow).webkit?.messageHandlers?.certainDiaryActivity;
 }
 
 function pilotMarker() {
@@ -195,6 +201,10 @@ export function publishNativeEvent(
 ) {
   const bridge = getBridge();
   if (!isEmbeddedClient || !bridge) return;
+  // The server records the event and its saved version in one transaction on new hosts.
+  if (diaryActivityBridge() && ["nutrition.diary_food_added","nutrition.diary_food_edited",
+    "nutrition.diary_food_removed","nutrition.offplan_swap_logged","nutrition.meal_completed",
+    "nutrition.meal_uncompleted"].includes(eventName)) return;
   bridge.postMessage({
     action: "event",
     eventName,

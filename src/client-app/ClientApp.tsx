@@ -77,7 +77,7 @@ function ClientLayout({ storageError }: { storageError: string | null }) {
 export default function ClientApp() {
   const [checked, setChecked] = useState<HabitId[]>([]);
   const [photos, setPhotos] = useState<Partial<Record<PhotoView, File>>>({});
-  const { diary, storageError, change } = useDiary();
+  const { diary, storageError, activityError, change } = useDiary();
   const [coachPlan, setCoachPlan] = useState(() => parseCoachNutritionPlan(nativePlan()));
   const [bridgeError, setBridgeError] = useState<string | null>(null);
   const [closingMeal, setClosingMeal] = useState(false);
@@ -180,7 +180,7 @@ export default function ClientApp() {
 
   return (
     <Routes>
-      <Route element={<ClientLayout storageError={storageError ?? bridgeError} />}>
+      <Route element={<ClientLayout storageError={storageError ?? bridgeError ?? activityError} />}>
         <Route index element={<Home diary={diary} />} />
         <Route path="workouts" element={<Workouts />} />
         <Route

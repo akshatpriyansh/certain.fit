@@ -4,6 +4,7 @@ import { coachingRequest, day, readCoachingVoice } from "../../lib/coaching.js";
 import { voiceStorage } from "../../lib/coaching-voice.js";
 import { confirmsHabitBatch, habitBatch } from "../../lib/habits.js";
 import { confirmsFoodLibrary, foodLibraryBatch } from "../../lib/food-library.js";
+import { activityBatch, confirmsActivity } from "../../lib/member-activity.js";
 import { resolutionRequest } from "../../lib/food-resolution.js";
 import { foodService, runFoodJobs } from "../../lib/food-provider.js";
 import { hostedLunaDiagnostics } from "../../lib/luna-diagnostics.js";
@@ -606,6 +607,20 @@ export default async function handler(req, res) {
         waitUntil(runJobs(owner, result.requestId).catch(() => console.warn("Food lookup worker interrupted.")));
       }
       return res.status(200).json(result);
+    }
+
+    if (route === "sync/activity") {
+      if (req.method !== "POST") return res.status(405).json({ error: "Use POST." });
+      const changes = activityBatch(parseJsonBody(req));
+      await ensureClientRow(sb, identity, "workos_user_id");
+      const build = String(req.headers["x-certain-app-build"] || "").slice(0, 32);
+      const result = await sbRest(sb, "rpc/record_member_activity", {
+        method: "POST", body: { owner_id: identity.workosUserId, changes, build },
+      });
+      if (!confirmsActivity(changes, result)) {
+        return res.status(502).json({ error: "Could not confirm activity changes." });
+      }
+      return res.status(200).json({ accepted: result.accepted });
     }
 
     if (route === "sync/food-library") {

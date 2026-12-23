@@ -99,7 +99,36 @@ test("Coach sees assigned app facts, commits private changes separately and foll
   await assert.rejects(pg.query("UPDATE clients SET coach_directive='Stale' WHERE id=1"), { code: "23514" });
   assert.equal(await value("SELECT coach_directive FROM clients WHERE id=1"), "Walk");
   await pg.exec("RESET ROLE");
+  await pg.exec(readFileSync(new URL("../supabase/member-activity.sql", import.meta.url), "utf8"));
+  const first = { kind: "diary", id: "2026-01-01:meal", day: "2026-01-01", at: 1767225600000,
+    action: "create", mutation_id: "f5515256-dfa6-450d-8de9-73efcbff334a", data: { name: "Oats" } };
+  const send = async (owner, changes) => (await pg.query("SELECT public.record_member_activity($1,$2,'test') AS receipt",
+    [owner, JSON.stringify(changes)])).rows[0].receipt;
+  for (const role of ["anon","authenticated","certain_coach"]) {
+    await pg.exec(`SET ROLE ${role}`);
+    await assert.rejects(send("user_One", [first]), { code: "42501" });
+    await assert.rejects(pg.query("SELECT * FROM public.app_activity_revisions"), { code: "42501" });
+    await pg.exec("RESET ROLE");
+  }
+  await pg.exec("SET ROLE service_role");
+  assert.deepEqual(await send("user_One", [first]), { accepted: [first.mutation_id] });
+  await send("user_One", [first]);
+  await send("user_Unassigned", [{ ...first, data: { name: "Other member" } }]);
+  const edit = { ...first, mutation_id: crypto.randomUUID(), action: "edit", at: first.at + 1, data: { name: "Apple" } };
+  await assert.rejects(send("user_One", [edit, { ...first, data: {} }]), { code: "PT409" });
+  await pg.exec("RESET ROLE; SET ROLE certain_coach");
+  assert.equal(await value("SELECT count(*)::int FROM member_activity"), 1);
+  assert.equal(await value("SELECT details->>'name' FROM member_activity"), "Oats");
+  await pg.exec("RESET ROLE; SET ROLE service_role");
+  const remove = { ...edit, mutation_id: crypto.randomUUID(), action: "remove", at: edit.at + 1 };
+  await send("user_One", [remove]);
+  await send("user_One", [edit, { ...first, action: "import", mutation_id: crypto.randomUUID() }]);
+  await pg.exec("RESET ROLE");
+  assert.equal(await value("SELECT action FROM member_activity WHERE is_current"), "remove");
+  assert.equal(await value(`SELECT count(*)::int FROM member_activity a JOIN public.app_events e
+    ON a.event_uuid=e.event_uuid::text WHERE e.payload=jsonb_build_object('revision',a.revision)`), 3);
   await pg.exec("UPDATE certain_private.coaches SET active=false; SET ROLE certain_coach");
+  assert.equal(await value("SELECT count(*)::int FROM member_activity"), 0);
   await assert.rejects(pg.query("SELECT automatic_updates(0)"), { code: "42501" });
   assert.equal(await value("SELECT count(*)::int FROM originals"), 0);
   assert.equal(await value("SELECT count(*)::int FROM app_daily_checkins"), 0);
@@ -109,5 +138,6 @@ test("Coach sees assigned app facts, commits private changes separately and foll
     assert.equal(await value(`SELECT count(*)::int FROM ${table}`), 0);
   }
   assert.equal(await value("SELECT workos_user_id FROM public.app_clients"), "user_Unassigned");
+  assert.equal(await value("SELECT count(*)::int FROM public.app_activity_revisions WHERE workos_user_id='user_One'"), 0);
   await assert.rejects(pg.query("INSERT INTO public.app_clients(workos_user_id) VALUES ('user_One')"), { code: "PT410" });
 });

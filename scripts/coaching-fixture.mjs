@@ -2,6 +2,7 @@
 import { createServer } from "node:http";
 import { coachingRequest, readCoachingVoice } from "../lib/coaching.js";
 import { foodLibraryBatch } from "../lib/food-library.js";
+import { activityBatch } from "../lib/member-activity.js";
 import { foodBatch } from "../lib/food-resolution.js";
 import { habitBatch } from "../lib/habits.js";
 
@@ -142,6 +143,16 @@ const server = createServer(async (req, res) => {
     if (previous >= 0) checkins.splice(previous, 1);
     checkins.unshift(checkin);
     return respond(200, { saved: true, checkin });
+  }
+  if (req.url === "/api/mobile/sync/activity" && req.method === "POST") {
+    let data = "";
+    for await (const chunk of req) data += chunk;
+    try {
+      const changes = activityBatch(JSON.parse(data));
+      return respond(200, { accepted: changes.map(item => item.mutation_id) });
+    } catch {
+      return respond(400, { error: "Invalid activity batch." });
+    }
   }
   if (req.url === "/api/mobile/sync/telemetry") {
     if (req.method === "GET") return respond(200, { has_backup: false });

@@ -461,12 +461,24 @@ export function mealAttribution(plan?: CoachNutritionEnvelope | null) {
 export function makeCoachMealDiaryEntry(meal: CoachPlanMeal, plan?: CoachNutritionEnvelope | null): DiaryEntry {
   const firstYt = meal.links.map((l) => youtubeVideoId(l.url)).find((id): id is string => Boolean(id));
   const timePart = formatTime12h(meal.time);
+  const ingredients = (meal.items ?? []).flatMap(item => {
+    const parts = item.components?.length ? item.components : [item];
+    return parts.filter(part => part.name?.trim() && typeof part.unit === "string" &&
+      Number.isFinite(part.amount) && part.amount >= 0).map(part => ({
+      name: part.name.slice(0, 200), amount: part.amount, unit: part.unit.slice(0, 48),
+      preparation: part.state?.slice(0, 80), recipe: item.components?.length ? item.name?.slice(0, 200) : undefined,
+      nutrients: { calories: part.kcal ?? undefined, protein: part.protein_g ?? undefined,
+        carbs: part.carbs_g ?? undefined, fat: part.fat_g ?? undefined },
+    }));
+  });
   return {
     id: `coach-${meal.meal_id}`.slice(0, 70),
     slot: meal.slot,
     name: meal.name.slice(0, 200),
     portion: (timePart ? `Coach plan · ${timePart}` : "Coach plan · 1 meal").slice(0, 90),
     nutrients: coachMealToNutrients(meal),
+    ...(ingredients.length && { plannedIngredients: ingredients }),
+    ...(meal.portions?.length && { plannedPortions: meal.portions }),
     ...(firstYt ? { videoId: firstYt } : {}),
     plannedMeal: meal.meal_id.slice(0, 70),
     ...mealAttribution(plan),

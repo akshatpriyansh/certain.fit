@@ -8,6 +8,11 @@
 
 ## Local-first mobile sync: release and recovery
 
+For full saved diary, session, routine and custom exercise versions, use the
+[section 27 contract](member-api.md#member-activity-history) in addition to
+this checklist. The section 11 compatibility notes below concern summaries,
+not the new detailed activity writer.
+
 This is a checklist, not a deployment record. Ship the hosted API before the
 native beta. No new SQL, bucket, environment variable or CRM restart is needed
 on a platform already running section 11. Do not promote a UI-only preview.

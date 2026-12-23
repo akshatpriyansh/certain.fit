@@ -141,10 +141,16 @@ const entrySchema = z.object({
   foodId: id.optional(), catalogRevision: revision.optional(), loggedGrams: amount.optional(),
   catalogMethod: method.optional(), carbBasis: carbBasis.optional(), reportedCarbs: value.optional(),
   meal: recipeSchema.optional(),
+  loggedServings: z.number().positive().finite().optional(),
+  plannedIngredients: z.array(z.object({
+    name, amount: value, unit: z.string().max(48), preparation: z.string().max(80).optional(),
+    recipe: name.optional(), nutrients: nutrientsSchema.partial().optional(),
+  })).max(500).optional(),
+  plannedPortions: z.array(z.string().max(512)).max(100).optional(),
 }).transform(entry => {
   // Older meals dropped an entire nutrient if one ingredient omitted it. Use only the saved portions.
   if (!entry.meal || entry.meal.ingredients.length < 2 || entry.nutrients.partial) return entry;
-  const recovered = recipeNutrients(entry.meal);
+  const recovered = recipeNutrients(entry.meal, entry.loggedServings);
   if (!recovered.partial) return entry;
   return { ...entry, nutrients: { ...recovered, ...entry.nutrients } };
 });
@@ -183,6 +189,14 @@ export const programmeWeekSchema = z.object({
 export const diarySchema = z.object({
   version: z.literal(1),
   days: z.record(dateKey, daySchema),
+  activity: z.object({
+    through: z.string().nullable(), lastStamp: z.number().int().safe().nonnegative(),
+    pending: z.array(z.object({
+      mutation_id: z.string().uuid(), at: z.number().int().safe().positive(), day: dateKey, id,
+      action: z.enum(["import","create","edit","remove"]), snapshot: entrySchema.optional(),
+      removedName: name.optional(),
+    })),
+  }).optional(),
   recipes: z.array(recipeSchema).max(120),
   personalFoods: z.array(foodSchema).optional(),
   foodLibrary: z.object({
@@ -320,7 +334,7 @@ export function makeRecipeEntry(recipe: Recipe, servings: number, slot: MealSlot
   return {
     id: crypto.randomUUID(), slot, name: recipe.name,
     portion: `${number(servings)} ${servings === 1 ? "serving" : "servings"}`,
-    nutrients: recipeNutrients(recipe, servings), videoId: recipe.videoId,
+    nutrients: recipeNutrients(recipe, servings), videoId: recipe.videoId, meal: recipe, loggedServings: servings,
   };
 }
 

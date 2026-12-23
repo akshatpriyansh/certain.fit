@@ -56,6 +56,7 @@ fictional `PUT /daily-checkin` body:
 | `PUT` or `POST /daily-checkin` | See example. Send the date explicitly for offline edits. | `saved` and `checkin` with `checkin_date`, `weight_kg`, `display_weight`, `weight_unit`, `updated_at`. One row per account and date. |
 | `POST /checkins` | Premium weekly details: `week_start`, `uploaded_date`, optional `weight_kg`, `adherence_score` (1–10), `sleep_and_energy`, `wins_and_obstacles`, photo paths, `metrics_snapshot` | The weekly record. Updating a photo is not a new reflection. |
 | `GET /sync/telemetry` | None | `has_backup`; optional `backup_snapshot`, `nutrition_days`, `updated_at`. This is recovery data, not a complete history. |
+| `POST /sync/activity` | Both tiers. Section 27. `changes` containing 1–20 saved versions, maximum 800,000 UTF-8 bytes. | `accepted`: the exact mutation UUIDs in request order. [Details and upgrade procedure](#member-activity-history). |
 | `POST` or `PATCH /sync/telemetry` | `summary`, `workouts` (up to 40), `measurements` (120), `nutrition_days` (30), optional string `backup_snapshot` (2,000,000 UTF-8 bytes). At least one section. | Check `synced`, `partial_updates`, `activity_version`, `backup_saved`, `updated_at`. Acknowledge a pending backup only when it was actually saved. |
 | `POST /sync/habits` | `habits`, `entries`, integer `cursor` starting at 0. At most 300 registrations and edits combined. | `habits`, `entries`, `accepted`, `cursor`, `more`. Apply winning edits, persist the returned cursor and repeat while `more`. |
 | `POST /sync/food-library` | `cursor` starting at 0 and `changes` (0–8 saved foods or recipes). Both tiers. | `items`, `cursor`, `more`. A successful write returns the stored item, not just a count. |
@@ -98,6 +99,64 @@ correct a previous day. A day outside the rolling window has unknown state.
 Session and measurement removals use explicit `workout.deleted` and
 `measurement.deleted` events with the original `entity_id`. Never infer a
 deletion from a shorter window.
+
+### Member activity history
+
+This is a separate, automatic upload, not an extension to the rolling telemetry
+window. Keep the old POST/PATCH routes and recovery checkpoints. Never combine
+their calorie totals or workout counts with the same detailed records.
+
+```json
+{"changes":[{"mutation_id":"aead688a-aa5b-4c7b-87d6-4054e08e205d","kind":"diary",
+  "id":"2026-01-01:example","day":"2026-01-01","action":"create","at":1767272400000,
+  "data":{"name":"Curd","slot":"Lunch","portion":"100 g","nutrients":{"calories":70},
+    "ingredients":[{"name":"Curd","amount":100,"unit":"g"}]}}]}
+```
+
+1. After a local save, keep the mutation and a strictly increasing millisecond
+   `at` stamp with the account. Send the original UUID and bytes until the
+   reply covers the whole batch. Reusing a mutation for a different version
+   is an error. A lost response is not a deletion. Ignore a late reply from
+   another account. The signed WorkOS session is the only owner selector.
+2. The [validator](../lib/member-activity.js) accepts `import`, `create`,
+   `edit` and `remove`. Use `YYYY-MM-DD:entryID` for a diary ID: a prescribed
+   meal can have the same entry ID on different days. Store the logged portion,
+   ingredient quantities and available nutrients, not the current recipe or
+   a later catalogue lookup. `per100` is the reference per 100 g or ml;
+   `amount` is the quantity in the logged portion. Keep missing values and
+   `partial` distinct from zero. Do not upload images, drafts, speech, prompts,
+   or private notes. `remove` sends just the prior name and identity.
+3. A `workout` is an active or finished session, not a `routine` template.
+   Preserve UUIDs for the session, source routine, movement, instance and set.
+   A routine with `programmeId` uses a one-based `week` and zero-based
+   `weekday` (Monday = 0). Exercise `phase` is `warmup`, `workout` (the
+   default for older plans), or `cooldown`. This is independent of the set
+   type `Warm Up`. Keep repeated movements, explicit zero loads, plate
+   counts, local distance units, rest seconds and unticked sets intact.
+   `markedOnFinish` means no set was checked separately. Empty sessions,
+   active drafts, plan saves and opening a meal are not completed training
+   or food intake. `exercise` is a custom library entry, not a logged set.
+4. The hosted diary checks `certainDiaryActivity` and `certainDiary` at
+   call time. On older hosts or a standalone browser do not migrate that
+   browser's diary. On upgrade the signed-in store sends its own saved
+   entries in pages, including dates older than fourteen days. Two web
+   views share the store: reread it before a save and before confirming a
+   batch. Never clear local entries because another device has no history.
+5. [Section 27](../supabase/member-activity.sql) orders non-import changes
+   by `(changed_ms,revision)` per owner/kind/item. An import never supersedes
+   an existing item, including a removal. Real actions append an `app_events`
+   reference atomically. Only the assigned Coach projection can resolve
+   that reference in Coach. Account deletion cascades. Do not replay events
+   as commands, infer a meal from a tap, infer marketing consent, or use
+   the activity endpoint as a replacement-device download.
+
+**Rollout:** use the combined CRM runbook's section 27 backup, rehearsal,
+installation and recovery checks. Test with `npm run test:nutrition` and
+`node --test scripts/test-coaching.mjs scripts/test-coach-store.mjs`.
+Deploy the handler, existing privacy policy and hosted diary together from
+the same clean production commit. Restart the private Coach reader after
+installation. Release iOS last. During rollback keep section 27, the receipt
+route, account erasure, old summaries and pending queues.
 
 ### Logged nutrient totals
 

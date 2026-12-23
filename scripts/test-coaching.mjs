@@ -197,6 +197,36 @@ test("a private label and its recipe sync under the signed-in account only with 
   }
 });
 
+test("member activity accepts only owned structured revisions and verifies the exact batch receipt", async t => {
+  const diary = { mutation_id: randomUUID(), at: Date.now(), kind: "diary", id: "2026-01-01:meal",
+    day: "2026-01-01", action: "edit", data: { name: "Curd", portion: "100 g", slot: "Dinner",
+      ingredients: [{ name: "Curd", unit: "g", amount: 100 }], nutrients: { calories: 70, partial: ["protein"] } } };
+  const routine = { mutation_id: randomUUID(), at: Date.now(), kind: "routine", id: randomUUID(), action: "create",
+    data: { name: "Strength", exercises: [{ name: "Squat", part: "Legs", category: "Barbell", phase: "warmup",
+      id: randomUUID(), exerciseId: randomUUID(), custom: false, restSeconds: 15, unit: "lbs",
+      sets: [{ id: randomUUID(), weight: 0, reps: 8, type: "Normal" }] }] } };
+  const changes = [diary,routine];
+  let accepted = changes.map(c => c.mutation_id);
+  const call = fixture(t, (url, method, body) => {
+    if (url.pathname.endsWith("/app_clients")) return [{ workos_user_id: owner, tier: "free" }];
+    assert.equal(url.pathname, "/rest/v1/rpc/record_member_activity");
+    assert.equal(method, "POST");
+    assert.deepEqual(body, { owner_id: owner, changes, build: "test" });
+    return { accepted };
+  });
+  const send = body => call("sync/activity", body, "POST", { "x-certain-app-build": "test" });
+  assert.deepEqual(await send({ changes }), { status: 200, data: { accepted } });
+  accepted = accepted.toReversed();
+  assert.equal((await send({ changes })).status, 502);
+  for (const body of [{ changes, owner_id: "user_Other" }, { changes: [diary,diary] },
+    { changes: [{ ...diary, day: "2026-02-30" }] }, { changes: [{ ...diary, id: "wrong" }] },
+    { changes: [{ ...diary, data: { ...diary.data, transcript: "private" } }] },
+    { changes: [{ ...routine, data: { ...routine.data, notes: "private" } }] },
+    { changes: [{ ...routine, data: { ...routine.data, exercises: [{ ...routine.data.exercises[0], phase: "unknown" }] } }] }]) {
+    assert.equal((await send(body)).status, 400);
+  }
+});
+
 test("partial activity writes preserve absent sections and only confirm a supplied workout backup", async t => {
   const writes = [];
   const call = fixture(t, (url, method, body, headers) => {

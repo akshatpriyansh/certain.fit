@@ -40,6 +40,68 @@ const pilotMeal = (text, prior) => screenMeal(text, { intent: "food" }, prior, f
 const { findFoods, findIngredients, validBarcode, canonicalBarcode, productFood } = load("catalog");
 const catalog = JSON.parse(readFileSync(join(root, "public/foods/indian-foods.json"), "utf8")).map((item) => foodSchema.parse(item));
 
+test("diary receipts survive an offline edit and deletion without replacing the saved portions", async () => {
+  const { activityBatch } = await import("../lib/member-activity.js");
+  const { stageDiaryChanges, stageDiaryImport, diaryBatch, confirmDiary } = load("diary-activity");
+  const { makeRecipeEntry } = load("model");
+  const day = "2024-01-01";
+  const recipe = { id: "r", name: "Lunch", servings: 2, ingredients: [{ food: catalog[0], amount: 180 }] };
+  const entry = makeRecipeEntry(recipe, 1, "Lunch");
+  const empty = stageDiaryImport(emptyDiary);
+  const created = stageDiaryChanges(empty, withEntry(empty, day, entry));
+  const sent = diaryBatch(created);
+  const { data } = activityBatch(JSON.parse(JSON.stringify(sent)))[0];
+  assert.equal(data.ingredients[0].amount, 90);
+  assert.equal(data.ingredients[0].name, catalog[0].name);
+  assert.equal(data.ingredients[0].per100.calories, catalog[0].nutrients.calories);
+  assert.doesNotMatch(JSON.stringify(sent), /aliases|instructions|imageUrl|sourceUrl|discovery|note"/);
+  const changed = { ...entry, name: "Second version" };
+  const edited = stageDiaryChanges(created, reviseEntry(created, day, entry, changed));
+  const offline = stageDiaryChanges(edited, reviseEntry(edited, day, changed, null));
+  const reopened = diarySchema.parse(JSON.parse(JSON.stringify(offline)));
+  assert.throws(() => confirmDiary(reopened, sent, { accepted: [] }), /receipt/);
+  assert.deepEqual(diaryBatch(reopened).changes[0], sent.changes[0]);
+  const latest = confirmDiary(reopened, sent, { accepted: [sent.changes[0].mutation_id] });
+  const remaining = activityBatch(JSON.parse(JSON.stringify(diaryBatch(latest))));
+  assert.deepEqual(remaining.map(row => [row.action, row.id, row.data.name]),
+    ["edit","remove"].map(action => [action, `${day}:${entry.id}`, "Second version"]));
+  assert.deepEqual(latest.days[day].entries, []);
+});
+
+test("diary imports are paged, day-scoped and preserve missing nutrient coverage without inventing ingredients", () => {
+  const { stageDiaryImport, diaryBatch, confirmDiary } = load("diary-activity");
+  const entry = { id: "meal", slot: "Snack", name: "Food", portion: "1", nutrients: { calories: 30, partial: ["protein"] } };
+  const days = Object.fromEntries(Array.from({ length: 23 }, (_, i) =>
+    [daysFrom("2024-01-01", i), { entries: [entry], complete: true }]));
+  let diary = stageDiaryImport({ ...emptyDiary, days });
+  const imported = [];
+  for (const count of [20, 3]) {
+    const batch = diaryBatch(diary);
+    assert.equal(batch.changes.length, count);
+    assert.ok(batch.changes.every(c => c.action === "import" && !c.data.ingredients && c.data.nutrients.partial[0] === "protein"));
+    imported.push(...batch.changes.map(c => c.id));
+    diary = stageDiaryImport(confirmDiary(diary, batch, { accepted: batch.changes.map(c => c.mutation_id) }));
+  }
+  assert.equal(new Set(imported).size, 23);
+  assert.equal(diaryBatch(diary).changes.length, 0);
+});
+
+test("only a current diary reply handler replaces the old add/edit signals; opens are never entries", t => {
+  const messages = [];
+  const handlers = { certainDiary: { postMessage: m => messages.push(m) } };
+  globalThis.window = { location: { search: "?native=1" }, webkit: { messageHandlers: handlers } };
+  t.after(() => { delete globalThis.window; modules.delete("../app-host"); });
+  const { publishNativeEvent, diaryActivityBridge } = load("../app-host");
+  publishNativeEvent("nutrition.diary_food_added");
+  handlers.certainDiaryActivity = { postMessage: () => {} };
+  assert.equal(diaryActivityBridge(), handlers.certainDiaryActivity);
+  publishNativeEvent("nutrition.diary_food_added");
+  publishNativeEvent("nutrition.meal_opened");
+  delete handlers.certainDiary;
+  assert.equal(diaryActivityBridge(), undefined);
+  assert.deepEqual(messages.map(m => m.eventName), ["nutrition.diary_food_added","nutrition.meal_opened"]);
+});
+
 test("Mac meal preflight is loopback-only and never replaces an active WebKit handler", async t => {
   const originalFetch = globalThis.fetch;
   const host = { location: { hostname: "www.certain.fit", search: "" } };
