@@ -1646,3 +1646,4 @@ COMMIT;
 -- 21. Read-only assigned cases. Apply coach-roster-read.sql separately after section 20.
 -- 22. Read-only daily observations. Apply coach-daily-read.sql separately after section 21.
 -- 23. Optional single-member weight pilot. Apply weight-pilot.sql separately after section 22; no enrollment.
+-- 24. Private single-practice Coach store. Apply coach-store.sql separately after a verified restore.
