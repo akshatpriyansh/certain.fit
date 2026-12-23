@@ -732,6 +732,64 @@ test("the roster and direct record both recheck the coach, transfer, archive and
   for (const uid of [null, a]) assert.deepEqual(await read("user_First", uid), { state: "denied" });
 });
 
+test("the daily reader scopes the calendar window, dated owner, undo and review independently", async t => {
+  const pg = await PGlite.create();
+  t.after(() => pg.close());
+  await pg.exec(`create role anon; create role authenticated; create role service_role bypassrls;
+    create schema storage;
+    create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);`);
+  for (const name of ["schema", "coach-identity", "coach-roster-read", "coach-daily-read"]) {
+    await pg.exec(readFileSync(new URL(`../supabase/${name}.sql`, import.meta.url), "utf8"));
+  }
+  const uid = "b".repeat(32), key = `coach:${randomUUID()}`;
+  await pg.exec(`insert into app_clients(workos_user_id,name) values ('user_Member','Member'),('user_Other','Other');
+    insert into certain_private.coaches(workos_user_id,active) values ('user_One',true),('user_Two',true);
+    insert into certain_private.clients(client_uid,client_code,workos_user_id,status,revision)
+      values ('${uid}','C12','user_Member','active',1);
+    insert into certain_private.user_coach(client_uid,coach_id)
+      select '${uid}',coach_id from certain_private.coaches where workos_user_id='user_One';
+    create temp table anchor as select (now() at time zone 'Asia/Kolkata')::date as today;
+    insert into certain_private.changes(scope,client_uid,actor,operation_id,item_key,fingerprint,
+      entity,entity_key,revision,effective_on,source,format_version,delta,cursor)
+      select 'case','${uid}','operator','op'||n,'bind',repeat('b',64),'client_binding','${uid}',n,
+        today-offset_days,'test',1,jsonb_build_object('status','active','workos_user_id',subject),n
+      from anchor cross join (values (1,40,'user_Member'),(2,12,'user_Other'),(3,9,'user_Member')) v(n,offset_days,subject);
+    insert into checkins(workos_user_id,checkin_date,weight_kg,display_weight)
+      select 'user_Member',today-d,70+d,70+d from anchor cross join unnest(array[0,6,7,12,27,28]) d;
+    insert into app_habits(workos_user_id,habit_key,title,category,started_on,removed)
+      select who,k,title,'Movement',today-60,removed from anchor cross join (values
+        ('user_Member','${key}','Walk',false), ('user_Other','${key}','Other',false),
+        ('user_Member','personal:${randomUUID()}','Private',false),
+        ('user_Member','starter:Movement','Starter',false),
+        ('user_Member','coach:${randomUUID()}','Removed',true)) a(who,k,title,removed);
+    insert into app_habit_days(habit_id,day,kind,value,stamp)
+      select id,today-d,'day',case when d=0 then 'undone' else 'done' end,100
+      from app_habits cross join anchor cross join unnest(array[0,12,27,28]) d;
+    insert into app_habit_days(habit_id,day,kind,value,stamp)
+      select id,date_trunc('week',today)::date,'review','clear',101 from app_habits cross join anchor;`);
+  const read = async (actor, id = uid) => (await pg.query(
+    "select public.read_coach_daily($1,$2) as result", [actor, id])).rows[0].result;
+  for (const role of ["anon", "authenticated"]) {
+    await pg.exec(`set role ${role}`);
+    await assert.rejects(read("user_One"), { code: "42501" });
+    await pg.exec("reset role");
+  }
+  await pg.exec("set role service_role");
+  await assert.rejects(read("user_One", null), { code: "22023" });
+  assert.deepEqual(await read("user_Member"), { state: "denied" });
+  assert.deepEqual((await read("user_Two")).items, []);
+  const { daily } = (await read("user_One")).items[0];
+  assert.deepEqual(daily.weights.map(w => w.kg), [70, 76, 77, 97]);
+  assert.deepEqual(daily.habits.map(h => h.key), [key]);
+  assert.deepEqual(daily.habits[0].responses.map(r => r.value).sort(), ["clear", "done", "undone"]);
+  await pg.exec(`reset role; update certain_private.user_coach set coach_id=
+    (select coach_id from certain_private.coaches where workos_user_id='user_Two'); set role service_role`);
+  assert.deepEqual((await read("user_One")).items, []);
+  assert.deepEqual((await read("user_Two")).items[0].daily, daily);
+  await pg.exec("reset role; update certain_private.clients set status='archived'; set role service_role");
+  assert.deepEqual((await read("user_Two")).items, []);
+});
+
 test("member update retries have one identity and return only the client projection", async () => {
   let stored;
   const rest = async (path, options) => {

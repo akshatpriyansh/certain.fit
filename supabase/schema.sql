@@ -1644,3 +1644,4 @@ COMMIT;
 -- 19. Private encrypted Luna diagnostics. Apply luna-diagnostics.sql separately after section 17.
 -- 20. Private Coach identity shadow. Apply coach-identity.sql separately after backup and restore.
 -- 21. Read-only assigned cases. Apply coach-roster-read.sql separately after section 20.
+-- 22. Read-only daily observations. Apply coach-daily-read.sql separately after section 21.
