@@ -503,6 +503,7 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
   const mealFoods = useMemo(() => pilot ? [...catalog.foods, ...pilot.packages] : catalog.foods, [catalog.foods]);
   const searchCatalog = useMemo(() => pilot ? { ...catalog, foods: [...pilot.references, ...mealFoods] } : catalog, [catalog, mealFoods]);
   const [path, setPath] = useState<Panel[]>([existing ? "Review" : initialMode]);
+  const [startLive, setStartLive] = useState(true);
   const mode = path[path.length - 1];
   const [slot, setSlot] = useState(initialSlot);
   const [description, setDescription] = useState("");
@@ -688,6 +689,8 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
     }
   }
   function open(panel: Panel) {
+    if (panel === "Scan") setStartLive(true);
+    else if (mode === "Scan") setStartLive(false);
     setError("");
     setPath(current => [...current, panel]);
   }
@@ -710,7 +713,7 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
     setKeep(!recipe && next.rows.length > 1);
     setLine(undefined);
     setError("");
-    setPath([...path.filter(panel => panel === "Describe" || panel === "Recipes" || panel === "Scan"), "Review"]);
+    setPath([...path.filter(panel => panel === "Describe" || panel === "Recipes"), "Review"]);
   }
   function update(next: MealDraft, note: string) {
     setHistory(prior => [...prior.slice(-19), draft]);
@@ -731,6 +734,10 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
     const replacement = replaceLineFood(line, food);
     if (!line) replacement.attached = true;
     if (!path.includes("Review")) {
+      if (mode === "Scan" && !line && !draft.rows.length) {
+        review({ title: food.name, rows: [replacement] });
+        return;
+      }
       if (path.includes("Describe")) {
         const rows = line ? draft.rows.map(row => row.id === line.id ? replacement : row) : [...draft.rows, replacement];
         setDraft({ ...draft, rows, title: suggestedName(rows) });
@@ -793,7 +800,7 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
     setError("");
   }
   function clearFailedPhoto(row: MealLine) {
-    if (submitted.current) return;
+    if (submitted.current || !row.imageUrl) return;
     setDraft(current => ({ ...current, rows: current.rows.map(item =>
       item.id === row.id && item.imageUrl === row.imageUrl ? { ...item, imageUrl: undefined } : item) }));
   }
@@ -1085,9 +1092,9 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
             </div>
             {!listed && !listening && <LoggingGuide />}
           </div>
-          {!busy && !listed && slots.length === 1 && !description.trim() && <div className="ml-tools">
-            <button onClick={() => open("Recipes")}><BookOpen />Recipes</button>
-            <button onClick={() => open("Scan")}><Barcode />Scan</button>
+          {!busy && !listed && !description.trim() && <div className="ml-tools">
+            {slots.length === 1 && <button onClick={() => open("Recipes")}><BookOpen />Recipes</button>}
+            <button onClick={() => open("Scan")}><Barcode />Scan barcode</button>
           </div>}
           {listed && <div ref={collected} className="ml-collected">
             {describing && proposalChoice}
@@ -1172,7 +1179,7 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
       </div>}
       {mode === "Scan" && <div className="ml-scroll nt-stack">
         <DialogTitle>Scan a barcode</DialogTitle>
-        <BarcodeLookup onFood={useFood} onManual={() => { setManualName(""); open("Manual"); }} />
+        <BarcodeLookup startLive={startLive} onFood={useFood} onManual={() => { setManualName(""); open("Manual"); }} />
         {input.support.scanLabel && <button className="ml-link" onClick={() => scanLabel()}><Camera />Scan nutrition label instead</button>}
         <button className="ml-link" onClick={() => { setLine(undefined); open("Search"); }}><Search />Find ingredient</button>
       </div>}
@@ -1227,7 +1234,7 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
               const generic = !incomplete && !pending && !permission && !catalog.loading && !row.lookup?.choices &&
                 genericAlternative(row, catalog.foods);
               const unit = row.unit;
-              const linkPhoto = row.food?.category === lunaCategory && !!row.imageUrl;
+              const linkPhoto = row.food?.source === "barcode" || (row.food?.category === lunaCategory && !!row.imageUrl);
               const weightIssue = issues.find(issue => issue.field === "amount");
               const portion = mealPortion(row);
               const serving = row.fromPack && row.counted && row.food ? packPortionLabel(row.counted, row.food) :
@@ -1269,7 +1276,8 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
                   {input.support.scanLabel && <button className="ml-link" disabled={busy} onClick={() => editLine(i, "Label")}>Scan label</button>}
                   <button className="ml-link" disabled={busy} onClick={() => editLine(i, "Manual")}>Enter label</button>
                 </div>}
-                {row.food && <IngredientNutrition food={row.food} amount={issues.length ? undefined : portion.amount} />}
+                {row.food && <IngredientNutrition food={row.food} amount={issues.length ? undefined : portion.amount}
+                  detailed={row.food.source === "barcode"} />}
                 {row.food?.source === "usda" && row.food.id === processedCheese.id && <p className="ml-evidence">
                   American-style · <a href={`https://fdc.nal.usda.gov/food-details/${row.food.sourceId}/nutrients`} target="_blank" rel="noreferrer">USDA {row.food.sourceId}</a>
                 </p>}

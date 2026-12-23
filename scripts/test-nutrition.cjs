@@ -2480,6 +2480,18 @@ test("barcode lookup validates GTIN digits and uses label units, not estimated n
   assert.throws(() => productFood("3017620422003", { product: { product_name: "No label" } }), /No usable nutrition label/);
 });
 
+test("a scan offers a single printed net quantity without assuming a multipack or a serving", () => {
+  const scan = quantity => productFood("3017620422003", { product: {
+    product_name: "Example", brands: "Example, Maker", quantity, nutriments: { "energy-kcal_100g": 40 },
+  } });
+  assert.equal(scan("400 g e").name, "Example · Maker");
+  assert.equal(scan("400 g e").pack.net, 400);
+  assert.equal(scan("0,33 L").unit, "ml");
+  assert.equal(scan("0,33 L").pack.net, 330);
+  assert.equal(scan("6 x 330 ml").pack.net, undefined);
+  assert.equal(scan("250 g").pack.servingSize, undefined);
+});
+
 test("one or more cans, manual volume and weighed drinks use one consistent saved quantity", async () => {
   const { nutritionDraft, nutritionContext } = load("meal-planner");
   const { chooseMarketPack, weighDrink } = load("meal-input");

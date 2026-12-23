@@ -250,6 +250,30 @@ per 100 **g or ml**, not the calories scaled to today's portion. For example:
   together. Continue while `more` or pending edits remain. Missing rows never
   mean deletion. Removing a meal doesn't remove its reusable ingredients.
 
+### Checking live barcode scans
+
+1. From `certain.fit/` run `npm run build` then
+   `node --test scripts/test-barcode-camera.mjs` with Chrome installed.
+   This uses live canvas streams, the built diary and isolated product
+   responses. The portrait case disables `BarcodeDetector` to exercise
+   the bundled ZXing decoder. A bad check digit and a different product
+   outside the visible guide must not trigger a lookup.
+2. On a phone open **Nutrition → Scan** or **Log meal → Scan barcode**
+   in a blank meal. Allow camera access once. Centre the full EAN or UPC
+   across the line. No shutter, second camera button or label photo is
+   required. Decode only the guide area, accounting for the preview's
+   centred `object-fit: cover` crop. Never upload or record video frames.
+3. Expect the camera indicator to turn off on recognition, then one
+   Open Food Facts product request for the valid code. Use the returned
+   front image, pack/serving sizes and nutrients directly in **Meal details**.
+   A missing photo must not block nutrition. No Luna call, credit debit
+   or diary entry is expected. Choose a portion and tap **Save** to log.
+4. Check denied access, backgrounding, closing during camera startup and
+   leaving during a slow lookup. No stale preview or late result should
+   reopen the scanner. For an unknown product, retain the code and offer
+   **Scan again**, number entry, a saved image or a manual label.
+   **Scan nutrition label** is a separate on-device OCR workflow below.
+
 ### Checking on-device nutrition labels
 
 1. Ship the hosted diary before the iOS build containing `NutritionLabelReader`

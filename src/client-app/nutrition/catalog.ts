@@ -86,6 +86,7 @@ const productSchema = z.object({
     product_name: z.string().optional(),
     product_name_en: z.string().optional(),
     brands: z.string().optional(),
+    quantity: z.string().max(100).optional().catch(undefined),
     product_quantity: z.union([z.number(), z.string().regex(/^\d+(?:\.\d+)?$/).transform(Number)]).optional().catch(undefined),
     product_quantity_unit: z.string().optional(),
     serving_quantity_unit: z.string().optional(),
@@ -101,6 +102,14 @@ function measured(data: Record<string, unknown>, key: string, factor = 1) {
   return raw * factor;
 }
 
+function printedQuantity(text?: string) {
+  const match = text?.trim().match(/^(\d+(?:[.,]\d+)?)\s*(g|kg|ml|cl|dl|l)(?:\s*[e℮])?$/i);
+  if (!match) return;
+  const unit = match[2].toLowerCase();
+  const factor = unit === "kg" || unit === "l" ? 1000 : unit === "dl" ? 100 : unit === "cl" ? 10 : 1;
+  return { unit: unit.endsWith("g") ? "g" : "ml", amount: Number(match[1].replace(",", ".")) * factor };
+}
+
 export function productFood(code: string, payload: unknown): Food {
   const parsed = productSchema.safeParse(payload);
   if (!parsed.success) throw new Error("The barcode service returned an unreadable label.");
@@ -110,12 +119,15 @@ export function productFood(code: string, payload: unknown): Food {
   const name = product.product_name_en?.trim() || product.product_name?.trim();
   const calories = measured(data, "energy-kcal") ?? measured(data, "energy-kj", 1 / 4.184);
   if (!name || calories === undefined) throw new Error("This product is missing a name or calories. Use the package label to add it manually.");
-  const unit = ["ml", "cl", "dl", "l"].includes(product.product_quantity_unit?.toLowerCase() ?? "") ||
+  const printed = printedQuantity(product.quantity);
+  const quantityUnit = product.product_quantity_unit?.toLowerCase() || printed?.unit;
+  const unit = ["ml", "cl", "dl", "l"].includes(quantityUnit ?? "") ||
     product.serving_quantity_unit?.toLowerCase() === "ml" ? "ml" : "g";
   const portion = product.serving_quantity_unit?.toLowerCase() === unit && product.serving_quantity > 0
     ? Math.min(product.serving_quantity, 5000) : 100;
-  const net = product.product_quantity_unit?.toLowerCase() === unit && product.product_quantity >= 0.1 &&
-    product.product_quantity <= 5000 && !(product.serving_quantity > product.product_quantity) ? product.product_quantity : undefined;
+  const quantity = product.product_quantity_unit?.toLowerCase() === unit && product.product_quantity
+    ? product.product_quantity : printed?.unit === unit ? printed.amount : undefined;
+  const net = quantity >= 0.1 && quantity <= 5000 && !(product.serving_quantity > quantity) ? quantity : undefined;
   const servings = printedServings([product.serving_size ?? ""], unit).filter(fact =>
     !product.serving_quantity || (product.serving_quantity_unit?.toLowerCase() === unit && product.serving_quantity === fact.amount));
   const other: OtherNutrient[] = [];
@@ -142,8 +154,9 @@ export function productFood(code: string, payload: unknown): Food {
     zinc: measured(data, "zinc", 1000), vitaminC: measured(data, "vitamin-c", 1000),
     vitaminB12: measured(data, "vitamin-b12", 1_000_000), vitaminD: measured(data, "vitamin-d", 1_000_000),
   };
+  const brands = product.brands?.split(",").map(brand => brand.trim()).filter(brand => normalize(brand) !== normalize(name)).join(", ");
   const food = foodSchema.safeParse({
-    id: `barcode-${code}`, name: [name, product.brands?.trim()].filter(Boolean).join(" · ").slice(0, 100),
+    id: `barcode-${code}`, name: [name, brands].filter(Boolean).join(" · ").slice(0, 100),
     category: "Packaged", aliases: product.brands && !normalize(name).startsWith(`${normalize(product.brands)} `)
       ? [`${product.brands} ${name}`.slice(0, 200)] : [], unit, portion, portionLabel: `${portion} ${unit}`,
     source: "barcode", sourceId: code, nutrients,
@@ -157,7 +170,7 @@ export function productFood(code: string, payload: unknown): Food {
 
 export async function lookupBarcode(code: string, signal: AbortSignal) {
   if (!validBarcode(code)) throw new Error("Enter a valid EAN or UPC number from the package.");
-  const fields = `product_name,product_name_en,brands,product_quantity,product_quantity_unit,serving_quantity_unit,serving_quantity,serving_size,nutriments,${photoFields}`;
+  const fields = `product_name,product_name_en,brands,quantity,product_quantity,product_quantity_unit,serving_quantity_unit,serving_quantity,serving_size,nutriments,${photoFields}`;
   const response = await fetch(`https://world.openfoodfacts.org/api/v3/product/${code}?fields=${fields}`, {
     credentials: "omit", referrerPolicy: "no-referrer",
     headers: { "X-User-Agent": "CertainNutrition/1.0 (https://www.certain.fit/)" },

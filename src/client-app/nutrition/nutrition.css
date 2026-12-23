@@ -346,9 +346,34 @@ html[data-certain-ios-wallpaper-panels] .ca-app-native .nt-summary {
 .nt-video img { width: 84px; border-radius: 6px; aspect-ratio: 16 / 9; object-fit: cover; }
 .nt-video span { display: flex; align-items: center; gap: 2px; }
 .nt-inset { padding: 10px; border: 1px solid var(--nt-line); border-radius: 11px; }
-.nt-camera { position: relative; display: grid; min-height: 130px; overflow: hidden; place-items: center; border-radius: 10px; background: #101010; }
-.nt-camera video { max-height: 235px; width: 100%; object-fit: cover; }
-.nt-camera::after { position: absolute; inset: 25% 12%; border: 2px solid #ff9e64; border-radius: 8px; content: ""; pointer-events: none; }
+.nt-camera {
+  position: relative; display: grid; place-items: center; isolation: isolate; overflow: hidden;
+  width: 100%; height: clamp(204px, 38dvh, 350px); background: var(--surface-raised); border-radius: 22px;
+}
+.nt-camera video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center; }
+.nt-barcode-target {
+  position: relative; width: 86%; aspect-ratio: 2.25; border-radius: 14px; pointer-events: none;
+  box-shadow: 0 0 0 100vmax rgb(0 0 0 / 48%), inset 0 0 0 1px rgb(255 255 255 / 48%);
+}
+.nt-barcode-target::before {
+  position: absolute; inset: -2px; content: ""; border-radius: inherit;
+  border: 3px solid var(--bright);
+  mask: linear-gradient(#000 0 0) top left, linear-gradient(#000 0 0) top right,
+    linear-gradient(#000 0 0) bottom left, linear-gradient(#000 0 0) bottom right;
+  mask-size: 28px 28px; mask-repeat: no-repeat;
+}
+.nt-barcode-target i {
+  position: absolute; top: 50%; inset-inline: 4%; height: 2px; background: var(--spark);
+  box-shadow: 0 0 6px var(--spark); opacity: .85;
+}
+.nt-scan-progress, .nt-scan-status { text-align: center; font-size: 14px; text-wrap: balance; }
+.nt-scan-progress {
+  display: grid; justify-items: center; align-content: center; gap: 12px; min-height: 204px;
+  background: var(--surface-raised); border-radius: 22px; font-variant-numeric: tabular-nums;
+}
+.nt-scan-progress svg { color: var(--bright); }
+.nt-scanner .ca-button { width: 100%; }
+.nt-scanner .nt-muted { text-align: center; text-wrap: balance; }
 .nt-file { position: relative; cursor: pointer; }
 .nt-file:focus-within { outline: 2px solid var(--nt-orange); outline-offset: 3px; }
 
