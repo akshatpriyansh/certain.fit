@@ -790,6 +790,94 @@ test("the daily reader scopes the calendar window, dated owner, undo and review 
   assert.deepEqual((await read("user_Two")).items, []);
 });
 
+test("a check-in header cannot enroll an account or route a versioned retry through the old writer", async t => {
+  const selector = "CERTAIN_WEIGHT_PILOT_SUBJECT";
+  const old = process.env[selector];
+  t.after(() => { if (old === undefined) delete process.env[selector]; else process.env[selector] = old; });
+  delete process.env[selector];
+  const headers = { "x-certain-checkin-versions": "1" };
+  const input = { checkin_date: "2026-12-23", weight: 73, weight_unit: "kg", mutation_id: randomUUID() };
+  const writes = [];
+  const call = fixture(t, (url, method, body) => {
+    if (method === "GET" && url.pathname === "/rest/v1/app_clients") return [{ workos_user_id: owner }];
+    if (method === "GET" && url.pathname === "/rest/v1/checkins") {
+      assert.equal(url.searchParams.get("workos_user_id"), `eq.${owner}`);
+      assert.equal(url.searchParams.get("checkin_date"), `eq.${input.checkin_date}`);
+      return [{ ...input, weight_kg: 73, display_weight: 73, revision: 2 }];
+    }
+    writes.push(url.pathname);
+    if (url.pathname === "/rest/v1/checkins") {
+      assert.equal(body.workos_user_id, owner);
+      return [body];
+    }
+    if (url.pathname === "/rest/v1/app_events") return [];
+    assert.equal(url.pathname, "/rest/v1/rpc/save_weight_revision");
+    assert.equal(body.owner_id, owner);
+    assert.equal(body.expected, 1);
+    return { conflict: "stale", head: 2 };
+  });
+  const legacy = await call("daily-checkin", input, "PUT");
+  assert.equal(legacy.status, 200);
+  assert.equal(legacy.data.checkin.revision, undefined);
+  process.env[selector] = "user_Other";
+  const spoof = { ...input, workos_user_id: "user_Other" };
+  assert.equal((await call("daily-checkin", spoof, "POST", headers)).status, 200);
+  const retry = { ...spoof, expected_revision: 1 };
+  assert.equal((await call("daily-checkin", retry, "PUT", headers)).status, 503);
+  process.env[selector] = owner;
+  assert.equal((await call("daily-checkin", input, "PUT")).status, 426);
+  assert.equal((await call("daily-checkin", retry, "PUT", headers)).status, 409);
+  const day = await call(`daily-checkin?checkin_date=${input.checkin_date}`, null, "GET", headers);
+  assert.equal(day.data.daily_checkins[0].revision, 2);
+  assert.deepEqual(writes, ["/rest/v1/checkins", "/rest/v1/app_events", "/rest/v1/checkins",
+    "/rest/v1/app_events", "/rest/v1/rpc/save_weight_revision"]);
+});
+
+test("weight enrollment fences only a disposable member and commits the receipt, fact and audit together", async t => {
+  const pg = await PGlite.create();
+  t.after(() => pg.close());
+  await pg.exec(`create role anon; create role authenticated; create role service_role bypassrls;
+    create schema storage;
+    create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);`);
+  const install = name => pg.exec(readFileSync(new URL(`../supabase/${name}.sql`, import.meta.url), "utf8"));
+  for (const name of ["schema", "coach-identity", "coach-roster-read", "coach-daily-read"]) await install(name);
+  await pg.exec(`insert into app_clients(workos_user_id) values ('user_Test'),('user_Other');
+    insert into certain_private.coaches(workos_user_id,active) values ('user_Other',true);
+    insert into checkins(workos_user_id,checkin_date,weight_kg,display_weight)
+      values ('user_Test','2026-12-23',81,81),('user_Other','2026-12-23',61,61);`);
+  await install("weight-pilot");
+  const counts = async () => (await pg.query(`select
+    (select weight_kg::float from checkins where workos_user_id='user_Test') as kg,
+    (select count(*)::int from certain_private.changes where scope='member') as versions,
+    (select count(*)::int from app_events where event_name='weight.daily_checkin_saved') as events`)).rows[0];
+  assert.deepEqual(await counts(), { kg: 81, versions: 0, events: 0 });
+  await assert.rejects(pg.query("select certain_private.start_weight_pilot('user_Other')"), { code: "P0001" });
+  await pg.query("select certain_private.start_weight_pilot('user_Test')");
+  await pg.query("update checkins set weight_kg=60,display_weight=60 where workos_user_id='user_Other'");
+  await assert.rejects(pg.query("update checkins set weight_kg=90 where workos_user_id='user_Test'"), { code: "P0409" });
+  const save = async (op, weight, revision) => (await pg.query(
+    "select public.save_weight_revision('user_Test','2026-12-23',$1,'kg',$2,$3) as receipt",
+    [weight, op, revision])).rows[0].receipt;
+  const first = randomUUID();
+  await pg.exec("set role service_role");
+  assert.equal((await save(first, 80, 1)).head, 2);
+  assert.equal((await save(randomUUID(), 79, 2)).head, 3);
+  const replay = await save(first, 80, 1);
+  assert.equal(replay.checkin.weight_kg, 80);
+  assert.equal(replay.current.weight_kg, 79);
+  assert.equal((await save(first, 80, 3)).conflict, "key_reuse");
+  assert.equal((await save(randomUUID(), 78, 1)).conflict, "stale");
+  await pg.exec(`reset role;
+    create function stop_event() returns trigger language plpgsql as $$begin raise exception 'stop'; end$$;
+    create trigger stop_event before insert on app_events for each row execute function stop_event()`);
+  await assert.rejects(save(randomUUID(), 78, 3), { code: "P0001" });
+  assert.deepEqual(await counts(), { kg: 79, versions: 3, events: 2 });
+  await pg.query("delete from app_clients where workos_user_id='user_Test'");
+  assert.deepEqual(await counts(), { kg: null, versions: 0, events: 0 });
+  await assert.rejects(pg.query("insert into app_clients(workos_user_id) values ('user_Test')"), { code: "PT410" });
+  assert.equal((await pg.query("select weight_kg::float as kg from checkins")).rows[0].kg, 60);
+});
+
 test("member update retries have one identity and return only the client projection", async () => {
   let stored;
   const rest = async (path, options) => {

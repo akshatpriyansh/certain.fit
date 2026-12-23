@@ -113,6 +113,7 @@ async function sbRest(sb, path, { method = "GET", body, headers = {}, signal } =
   });
   const text = await resp.text();
   if (!resp.ok) {
+    if (resp.status === 410) throw Object.assign(new Error("Account was removed."), { status: 410 });
     throw Object.assign(new Error(`Database error (${resp.status}).`), { status: 502, detail: text });
   }
   return text ? JSON.parse(text) : null;
@@ -218,7 +219,18 @@ async function signStorageReadUrls(sb, bucket, paths, expiresIn = 3600) {
   }
 }
 
-async function buildOnboardingState(sb, clientRow, mutationID) {
+function dailyWeight(row, versioned) {
+  return {
+    checkin_date: String(row.checkin_date || "").slice(0, 10),
+    weight_kg: Number(row.weight_kg),
+    display_weight: Number(row.display_weight ?? row.weight_kg),
+    weight_unit: row.weight_unit === "lbs" ? "lbs" : "kg",
+    updated_at: row.updated_at || null,
+    ...(versioned && row.revision != null ? { revision: row.revision } : {}),
+  };
+}
+
+async function buildOnboardingState(sb, clientRow, mutationID, versioned) {
   const uid = encodeURIComponent(clientRow.workos_user_id);
   const reports = (
     (await sbRest(
@@ -378,13 +390,7 @@ async function buildOnboardingState(sb, clientRow, mutationID) {
       confirmed: Boolean(r.confirmed_by_coach),
       created_at: String(r.created_at || "").slice(0, 10),
     })),
-    daily_checkins: dailyCheckins.map((c) => ({
-      checkin_date: String(c.checkin_date || "").slice(0, 10),
-      weight_kg: Number(c.weight_kg),
-      display_weight: Number(c.display_weight ?? c.weight_kg),
-      weight_unit: c.weight_unit === "lbs" ? "lbs" : "kg",
-      updated_at: c.updated_at || null,
-    })),
+    daily_checkins: dailyCheckins.map(row => dailyWeight(row, versioned)),
     weekly_checkins: weeklyCheckins.map((w) => {
       const createdDay = String(w.created_at || "").slice(0, 10);
       const uploadedDate = String(w.uploaded_date || createdDay).slice(0, 10);
@@ -570,6 +576,8 @@ export default async function handler(req, res) {
       return res.status(200).json({ ok: true });
     }
     const identity = await verifyWorkOSAccessToken(req);
+    const versioned = req.headers["x-certain-checkin-versions"] === "1";
+    const memberState = (row, mutationID) => buildOnboardingState(sb, row, mutationID, versioned);
 
     if (route === "programme-push/device") {
       if (!["PUT", "DELETE"].includes(req.method)) return res.status(405).json({ error: "Use PUT or DELETE." });
@@ -652,7 +660,7 @@ export default async function handler(req, res) {
     // 2. GET /api/mobile/onboarding
     if (route === "onboarding" && req.method === "GET") {
       const clientRow = await ensureClientRow(sb, identity);
-      const state = await buildOnboardingState(sb, clientRow);
+      const state = await memberState(clientRow);
       if (req.headers["x-certain-programme-updates"] === "1" && process.env.CERTAIN_PROGRAMME_ALERTS === "1") {
         const uid = encodeURIComponent(identity.workosUserId);
         state.programme_updates = await sbRest(sb, `programme_alerts?workos_user_id=eq.${uid}` +
@@ -740,7 +748,7 @@ export default async function handler(req, res) {
           height_in: patch.height_in ?? existingRow?.height_in ?? null,
         },
       });
-      return res.status(200).json(await buildOnboardingState(sb, finalClient, body.mutation_id));
+      return res.status(200).json(await memberState(finalClient, body.mutation_id));
     }
 
     // 2c. POST /api/mobile/onboarding/macro-targets (Saves Free-member calculated/edited calorie_target, protein_target & plan_json.macro_targets)
@@ -845,7 +853,7 @@ export default async function handler(req, res) {
           target_weight_kg: patch.target_weight_kg ?? existingRow?.target_weight_kg ?? null,
         },
       });
-      return res.status(200).json(await buildOnboardingState(sb, finalClient, body.mutation_id));
+      return res.status(200).json(await memberState(finalClient, body.mutation_id));
     }
 
     // 3. POST /api/mobile/onboarding/baseline
@@ -915,7 +923,7 @@ export default async function handler(req, res) {
           primary_goal: patch.primary_goal ?? null,
         },
       });
-      return res.status(200).json(await buildOnboardingState(sb, updated[0], body.mutation_id));
+      return res.status(200).json(await memberState(updated[0], body.mutation_id));
     }
 
     // 4. POST /api/mobile/reports/upload-url (Mints 60s direct-to-Mumbai pre-signed PUT URL for up to 25 MB PDFs)
@@ -1006,7 +1014,7 @@ export default async function handler(req, res) {
       );
       if (confirmed?.[0]?.id !== reportId) return res.status(404).json({ error: "Report not found." });
       const clientRow = await ensureClientRow(sb, identity);
-      return res.status(200).json(await buildOnboardingState(sb, clientRow));
+      return res.status(200).json(await memberState(clientRow));
     }
 
     // 6. POST /api/mobile/reports/defer
@@ -1024,7 +1032,7 @@ export default async function handler(req, res) {
         }
       );
       if (!updated?.[0]) return res.status(409).json({ error: "Report preference not confirmed. Refresh and retry." });
-      return res.status(200).json(await buildOnboardingState(sb, updated[0], body.mutation_id));
+      return res.status(200).json(await memberState(updated[0], body.mutation_id));
     }
 
     // 6b. GET /api/mobile/reports/:id/download-url (Signed 15-min URL so user can view Blood Report in-app)
@@ -1077,7 +1085,7 @@ export default async function handler(req, res) {
         { method: "DELETE" }
       );
       const clientRow = await ensureClientRow(sb, identity);
-      return res.status(200).json(await buildOnboardingState(sb, clientRow));
+      return res.status(200).json(await memberState(clientRow));
     }
 
     // 8. POST /api/mobile/leads/consultation (Saves Free-user 1-on-1 coaching leads!)
@@ -1294,21 +1302,49 @@ export default async function handler(req, res) {
     // 10. PUT / POST / GET /api/mobile/daily-checkin (1 unique row per user per day in public.checkins, editable in place)
     if (route === "daily-checkin" && req.method === "GET") {
       const uid = encodeURIComponent(identity.workosUserId);
+      const selected = versioned && urlObj.searchParams.has("checkin_date");
+      const filter = selected ? `&checkin_date=eq.${day(urlObj.searchParams.get("checkin_date"))}` : "";
       const rows =
-        (await sbRest(sb, `checkins?workos_user_id=eq.${uid}&order=checkin_date.desc&limit=90`)) || [];
-      return res.status(200).json({
-        daily_checkins: rows.map((c) => ({
-          checkin_date: String(c.checkin_date || "").slice(0, 10),
-          weight_kg: Number(c.weight_kg),
-          display_weight: Number(c.display_weight ?? c.weight_kg),
-          weight_unit: c.weight_unit === "lbs" ? "lbs" : "kg",
-          updated_at: c.updated_at || null,
-        })),
-      });
+        (await sbRest(sb, `checkins?workos_user_id=eq.${uid}${filter}&order=checkin_date.desc&limit=90`)) || [];
+      return res.status(200).json({ daily_checkins: rows.map(row => dailyWeight(row, versioned)) });
     }
 
     if (route === "daily-checkin" && (req.method === "PUT" || req.method === "POST")) {
       const body = parseJsonBody(req);
+      const pilot = identity.workosUserId === process.env.CERTAIN_WEIGHT_PILOT_SUBJECT;
+      if (pilot) {
+        if (!versioned) {
+          return res.status(426).json({ error: "Update Certain to finish syncing this check-in." });
+        }
+        if (typeof body?.mutation_id !== "string" || !UUID_V4_RE.test(body.mutation_id) ||
+            typeof body.weight !== "number" || !Number.isFinite(body.weight) ||
+            !["kg", "lbs"].includes(body.weight_unit) ||
+            (body.expected_revision != null &&
+              (!Number.isSafeInteger(body.expected_revision) || body.expected_revision < 0))) {
+          return res.status(400).json({ error: "Invalid check-in or revision." });
+        }
+        const result = await sbRest(sb, "rpc/save_weight_revision", {
+          method: "POST",
+          body: {
+            owner_id: identity.workosUserId, local_day: day(body.checkin_date),
+            shown: body.weight, unit: body.weight_unit, mutation: body.mutation_id,
+            expected: body.expected_revision ?? null,
+          },
+        });
+        if (result?.conflict) return res.status(409).json({ error: "Review this check-in.", ...result });
+        if (result?.invalid) return res.status(400).json({ error: "Enter a valid weight between 20 and 400 kg." });
+        if (result?.removed) return res.status(410).json({ error: "Account was removed." });
+        if (result?.paused) return res.status(503).json({ error: "Check-in sync is paused. Please retry later." });
+        if (result?.saved !== true || result.checkin?.checkin_date !== body.checkin_date ||
+            !Number.isSafeInteger(result.head) || !Number.isSafeInteger(result.checkin.revision) ||
+            result.checkin.revision < 1 || result.head < result.checkin.revision) {
+          return res.status(502).json({ error: "Could not confirm this check-in." });
+        }
+        return res.status(200).json(result);
+      }
+      if (body?.expected_revision != null) {
+        return res.status(503).json({ error: "Revision sync is unavailable. Please retry later." });
+      }
       await ensureClientRow(sb, identity);
 
       const rawDate = day(body.checkin_date ?? new Date().toISOString().slice(0, 10));
@@ -1504,7 +1540,7 @@ export default async function handler(req, res) {
         payload: { before, after },
       });
 
-      return res.status(200).json(await buildOnboardingState(sb, updatedRows[0], body.mutation_id));
+      return res.status(200).json(await memberState(updatedRows[0], body.mutation_id));
     }
 
     // Keep a removal marker even if storage removal needs to be retried.

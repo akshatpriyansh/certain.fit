@@ -432,6 +432,40 @@ unconfirmed. Retain mutation identities, pending bytes and offline edits;
 read back state before retrying non-idempotent operations. There is no
 universal exactly-once guarantee for all POSTs.
 
+### Optional daily weight review (section 23)
+
+The default is still the build 66 contract. Installing
+[weight-pilot.sql](../supabase/weight-pilot.sql) after sections 20–22
+enrolls nobody and leaves existing weights unversioned. Keep
+`CERTAIN_WEIGHT_PILOT_SUBJECT` **unset** for normal operation. Do not
+select a tester by email, subscription tier, request body or device header.
+
+For the separately enrolled disposable member only, the API compares
+the verified WorkOS subject with the server setting. The database also
+requires an active operator registration. A device sends
+`X-Certain-Checkin-Versions: 1` on state and check-in requests. A day
+with a revision includes it in the response. With the header,
+`GET /daily-checkin?checkin_date=YYYY-MM-DD` re-reads that exact day
+even outside the latest 90 entries.
+
+Save the base `expected_revision` alongside the original value, unit,
+date and `mutation_id`. Use no base or zero for a new day. Retry the
+same request after a lost reply. Compare `checkin.revision` with `head`:
+the receipt for a successful older edit is not necessarily the current
+value. On a stale receipt or `409` with `conflict: "stale"`, show
+`current` and the pending edit together. Re-read before keeping the saved
+value. Only an explicit choice to replace it gets a new UUID and the
+reviewed revision. Do not silently retry `key_reuse` with a new ID.
+
+For a selected account, `426` requires a capable build and `503` keeps the
+edit pending. Never retry a versioned write using an unversioned upsert.
+Pause via the private registration, keeping committed check-ins, history
+and guards intact. The registration is restricted to one unlinked test
+member, never a coach or linked client. Only that enrollment can leave
+a removal digest; it contains no check-in data. Do not enroll until the
+test owner agrees to keep this replay guard until stale credentials,
+device queues and restorable pre-removal copies are retired or reconciled.
+
 Source: [mobile router](../api/mobile/index.js), [coaching](../lib/coaching.js),
 [habits](../lib/habits.js), [routing](../vercel.json) and
 [database schema](../supabase/schema.sql). Update the corresponding contract
