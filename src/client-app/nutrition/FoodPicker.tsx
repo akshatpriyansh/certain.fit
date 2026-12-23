@@ -279,11 +279,11 @@ export function ManualFood({ onFood, initialName = "", reading }: {
         })}
         {units.every(Boolean) && units.length < countUnits.length &&
           <button type="button" className="nt-text-button" onClick={() => setUnits([...units, ""])}>Add another unit</button>}
-        {reading?.unit === unit && <div className="nt-fields">
-          {!!reading?.net && <label className="nt-field">Net quantity ({unit})<input name="pack-net" type="number" inputMode="decimal"
-            step="any" min=".1" max="5000" defaultValue={reading.net} /></label>}
-          {!!reading?.servingSize && <label className="nt-field">Serving size ({unit})<input name="pack-size" type="number" inputMode="decimal"
-            step="any" min=".1" max="5000" defaultValue={reading.servingSize} /></label>}
+        {unit && <div className="nt-fields" key={`net-${unit}`}>
+          <label className="nt-field">Net quantity ({unit})<input name="pack-net" type="number" inputMode="decimal"
+            step="any" min=".1" max="5000" defaultValue={reading?.unit === unit ? reading.net : undefined} /></label>
+          <label className="nt-field">Serving size ({unit})<input name="pack-size" type="number" inputMode="decimal"
+            step="any" min=".1" max="5000" defaultValue={reading?.unit === unit ? reading.servingSize : undefined} /></label>
         </div>}
       </details>
       <details className="nt-disclosure">

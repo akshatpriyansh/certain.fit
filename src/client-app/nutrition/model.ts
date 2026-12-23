@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { publicPackImage } from "../../../lib/food-label-search.js";
+import { marketPortion, validMarketPortion } from "../../../lib/market-packs.js";
 import { mealServing, packageLabel, portionCount, validCountedIngredient } from "../../../lib/food-package.js";
 
 export const nutrientInfo = {
@@ -119,9 +120,10 @@ export const preparedIngredientSchema = catalogItemSchema.extend({
 const ingredientSchema = z.object({
   food: foodSchema, amount, label: name.optional(), packGrams: amount.optional(),
   imageUrl: z.string().refine(value => !!publicPackImage(value)).optional().catch(undefined),
+  market: marketPortion.optional(),
   estimatedFromPack: z.literal(true).optional(), counted: portionCount.optional(), serving: mealServing.optional(),
 }).refine(item => !item.estimatedFromPack || (item.food.unit === "g" && item.packGrams >= item.amount))
-  .refine(validCountedIngredient);
+  .refine(validCountedIngredient).refine(validMarketPortion);
 export type Ingredient = z.infer<typeof ingredientSchema>;
 
 export const recipeSchema = z.object({
@@ -233,13 +235,19 @@ export function number(value: number, precision = 1) {
 
 export function ingredientPortion(item: Ingredient, servings = 1) {
   const weight = item.estimatedFromPack ? item.packGrams : item.amount;
+  if (item.market?.selected) {
+    const { index, count } = item.market.selected;
+    return `${portionLabel(count / servings, item.market.options[index].format)} · ${number(weight / servings, 3)} ${item.food.unit}`;
+  }
+  if (item.market?.weighedGrams) return `${number(item.market.weighedGrams / servings, 3)} g · ≈ ${number(weight / servings, 3)} ml`;
   const portion = item.counted ?? item.serving;
   const count = portion && portionLabel(portion.quantity / servings, portion.unit);
   return `${count ? `${count} · ` : ""}${number(weight / servings, 3)} ${item.food.unit}${item.estimatedFromPack ? " · Bone-in estimate" : ""}`;
 }
 
 export function portionLabel(quantity: number, unit: string) {
-  const plural = quantity <= 1 || ["g", "tsp", "tbsp"].includes(unit) ? unit : unit === "glass" ? "glasses" : `${unit}s`;
+  const plural = quantity <= 1 || ["g", "tsp", "tbsp"].includes(unit) ? unit :
+    unit === "glass" || unit === "box" || unit === "pouch" ? `${unit}es` : unit === "loaf" ? "loaves" : `${unit}s`;
   return `${number(quantity, 3)} ${plural}`;
 }
 

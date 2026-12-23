@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { amountFromPack, amountFromServing, lookupProduct, mealServing, portionCount, type MealServing, type PortionCount } from "../../../lib/food-package.js";
-import { publicPackImage } from "../../../lib/food-label-search.js";
+import { publicPackImage, selectedPackImage } from "../../../lib/food-label-search.js";
 import { lunaCategory } from "../../../lib/luna-nutrition.js";
+import { volumeFromWeight, type MarketPortion } from "../../../lib/market-packs.js";
 import { isLookupName, mealEnding, mealOpening, mealTiming, needsFoodClarification, plannedDish, planningPrefix, unreadableFood } from "../../../lib/meal-guard.js";
 import { groundedPhrases, literalPhrases, statedUnitWeight, type Reading } from "./meal-reading";
 import type { MealClause } from "./meal-planner";
@@ -12,7 +13,7 @@ import { findFoods, isProcessedMeat, normalize as words } from "./catalog";
 import { chooseDetail, exactEstimate, isGenericEstimate, needsAcceptance, portionInput, resolveChoice, uncertainPoultry,
   type ChoiceField, type Clarification, type FoodGuide } from "./food-clarifications";
 import { cheeseBrandEdit, matchCheeseProduct, processedCheese, processedCheeseIdentity } from "./food-products";
-import { countAdjustment, counts, packageIdentity, portionUnit, readCountedPortion, readPortionWords, resolvePortions, selectPackage, setCount, withPackageAmount } from "./pack-portions";
+import { countAdjustment, counts, packageIdentity, portionUnit, printedPackChoices, readCountedPortion, readPortionWords, resolvePortions, selectPackage, setCount, withPackageAmount } from "./pack-portions";
 import { ingredientPortion, makeFoodEntry, makeRecipeEntry, mealLabelCategory, number, portionLabel, recipeNutrients, sumNutrients, type DiaryEntry, type Food, type Ingredient, type MealSlot, type Recipe } from "./model";
 
 export const interpretationSchema = z.object({
@@ -45,6 +46,7 @@ export type MealLine = {
   id: string;
   label: string;
   imageUrl?: string;
+  market?: MarketPortion;
   phrase?: string;
   reportedPortion?: string;
   unitHint?: string;
@@ -303,7 +305,8 @@ function instructions(text: string, ai?: Interpretation, guide?: FoodGuide, edit
 }
 
 export function lineFor(food: Food, amount = ""): MealLine {
-  return { id: crypto.randomUUID(), label: food.name, food, unit: food.unit, state: foodState(food), amount };
+  return { id: crypto.randomUUID(), label: food.name, food, unit: food.unit, state: foodState(food), amount,
+    market: printedPackChoices(food) };
 }
 
 export function suggestedName(rows: MealLine[]) {
@@ -358,6 +361,7 @@ export function questions(row: MealLine): MealQuestion[] {
       row.counted && row.lookup?.status === "needs_permission" ? "Review the package lookup below." :
       row.counted && row.lookup?.status === "not_found" ? "Pack not verified. Add the exact variety or use the pack label." :
       row.amount ? `Use 0.1 to 5,000 ${unit}.` :
+      row.market ? `Choose a pack or enter ${row.market.gramsPer100ml ? "ml or grams" : unit}.` :
       row.standardEgg ? "Check the number of eggs." :
       portion === "egg" ? input.serving ? "Enter the weight of the part you ate." : "Number of eggs or edible weight" :
       portion === "slice" ? input.serving ? "Check the slice size or give the total" : "Slices or total weight" :
@@ -372,6 +376,26 @@ export function answerLine(row: MealLine, field: QuestionField, value: string): 
   const next = applyAnswer(row, field, value);
   if (field === "amount" || field === "basis" || field === "gramsEach") return { ...next, standardEgg: undefined };
   return withStandardEgg(next);
+}
+
+export function packChoiceCount(row: MealLine, index: number) {
+  const selected = row.market?.selected;
+  return selected && row.market.options[selected.index].format === row.market.options[index]?.format ? selected.count : 1;
+}
+
+export function chooseMarketPack(row: MealLine, index: number, count = packChoiceCount(row, index)): MealLine {
+  const option = row.market?.options[index];
+  const amount = option && amountFromServing(count, option.size);
+  if (!amount || option.unit !== row.unit) throw new Error("Choose a valid pack and quantity.");
+  const next = answerLine(row, "amount", String(amount));
+  return { ...next, imageUrl: selectedPackImage(row.imageUrl, option), market: { ...next.market, selected: { index, count } } };
+}
+
+export function weighDrink(row: MealLine, grams: string): MealLine {
+  if (row.unit !== "ml" || !row.market?.gramsPer100ml) throw new Error("This drink needs a volume in ml.");
+  const amount = volumeFromWeight(Number(grams), row.market.gramsPer100ml);
+  const next = answerLine(row, "amount", amount ? String(amount) : "");
+  return amount ? { ...next, market: { ...next.market, weighedGrams: Number(grams) } } : next;
 }
 
 function applyAnswer(row: MealLine, field: QuestionField, value: string): MealLine {
@@ -398,6 +422,7 @@ function applyAnswer(row: MealLine, field: QuestionField, value: string): MealLi
   if (field === "amount") {
     const serving = row.clarification?.serving;
     return { ...row, amount: value, note: undefined, fromPack: undefined, basis: undefined, gramsEach: undefined,
+      market: row.market && { ...row.market, selected: undefined, weighedGrams: undefined },
       manualAmount: row.counted || row.household || serving ? true : undefined,
       clarification: serving ? { ...row.clarification, serving: { ...serving, gramsEach: undefined } } : row.clarification,
       pack: row.pack && +value <= +row.pack ? row.pack : undefined };
@@ -775,9 +800,10 @@ export function resolveMeal(draft: MealDraft, foods: Food[]): MealDraft {
     if (options.length > 1) return { ...row, lookup: { status: "choice" as const, choices: options } };
     const [food] = options;
     if (!food) return familiarIdentity(row, foods) ? row : { ...row, confirm: { kind: "identity" as const } };
-    if (row.unit !== food.unit) return { ...row, food, lookup: undefined, amount: "", unit: food.unit,
+    const market = printedPackChoices(food);
+    if (row.unit !== food.unit) return { ...row, food, market, lookup: undefined, amount: "", unit: food.unit,
       note: `You said ${row.amount} ${row.unit}. Enter ${food.unit} for this label.` };
-    return { ...row, food, lookup: undefined };
+    return { ...row, food, market, lookup: undefined };
   });
   return rows.every((row, i) => row === draft.rows[i]) ? draft : { ...draft, rows };
 }
@@ -1043,6 +1069,7 @@ function buildMeal(draft: MealDraft, id: string, name: string, preview: boolean)
     const imageUrl = !preview && food.category === lunaCategory && publicPackImage(row.imageUrl);
     return { food, ...mealPortion(row), label: row.label !== food.name ? row.label : undefined,
       ...(imageUrl && { imageUrl }),
+      ...(row.market && { market: row.market }),
       ...(serving && { serving }),
       ...(row.fromPack && row.counted && { counted: row.counted }) };
   });
@@ -1070,12 +1097,18 @@ export function draftFromRecipe(recipe: Recipe, servings = 1): MealDraft {
   return {
     title: recipe.name, videoId: recipe.videoId,
     kcal: recipe.calorieOverride !== undefined ? scale(recipe.calorieOverride) : undefined,
-    rows: recipe.ingredients.map(({ food, amount, label, imageUrl, packGrams, estimatedFromPack, counted, serving }) => {
+    rows: recipe.ingredients.map(({ food, amount, label, imageUrl, market, packGrams, estimatedFromPack, counted, serving }) => {
       const portion = counted && { ...counted, quantity: scale(counted.quantity) };
       const fromPack = portion && amountFromPack(food.pack, portion) === scale(amount);
       const scaledServing = serving && { ...serving, quantity: serving.quantity * servings / recipe.servings };
+      const selected = market?.selected && { ...market.selected, count: scale(market.selected.count) };
+      const weighed = market?.weighedGrams && scale(market.weighedGrams);
       return {
         ...lineFor(food, String(scale(estimatedFromPack ? packGrams : amount))), label: label ?? food.name, imageUrl,
+        ...(market && { market: { ...market,
+          selected: selected && amountFromServing(selected.count, market.options[selected.index].size) === scale(amount) ? selected : undefined,
+          weighedGrams: weighed && volumeFromWeight(weighed, market.gramsPer100ml) === scale(amount) ? weighed : undefined,
+        } }),
         ...servingFields(scaledServing && amountFromServing(scaledServing.quantity, scaledServing.gramsEach) === scale(amount)
           ? scaledServing : undefined),
         boneIn: estimatedFromPack, pack: !estimatedFromPack && packGrams ? String(scale(packGrams)) : undefined,
@@ -1091,7 +1124,8 @@ export function mealEntry(recipe: Recipe, slot: MealSlot): MealEntry {
   const first = recipe.ingredients[0];
   const single = recipe.ingredients.length === 1;
   const entry = single ? makeFoodEntry(first.food, first.amount, slot) : makeRecipeEntry(recipe, 1, slot);
-  const portion = single && (first.estimatedFromPack || first.counted || first.serving) ? ingredientPortion(first) : entry.portion;
+  const portion = single && (first.estimatedFromPack || first.counted || first.serving || first.market?.selected ||
+    first.market?.weighedGrams) ? ingredientPortion(first) : entry.portion;
   const estimate = recipe.ingredients.some(item => item.food.discovery?.method === "estimate") ? " · AI estimate" :
     recipe.ingredients.some(item => isGenericEstimate(item.food)) ? " · USDA estimate" : "";
   return { ...entry, meal: recipe, name: recipe.name, videoId: recipe.videoId,

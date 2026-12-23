@@ -129,6 +129,7 @@ async function cohort(db) {
         assert.equal(payload.consent, "luna-meal-v2");
         assert.equal(payload.includeImageUrl, true);
         assert.equal(payload.fullNutrition, true);
+        assert.equal(payload.includePacks, true);
         current.requests.push(payload);
       }
       const receipt = await resolve(action, payload, event => {

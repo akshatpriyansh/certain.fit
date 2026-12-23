@@ -8,6 +8,7 @@ import { allowanceOf, newTurn, nutritionContext, nutritionDraft, plannerNotice, 
 const capabilities = z.object({ preflight: z.boolean().default(false), mealPlanner: z.boolean().default(false),
   dictate: z.boolean(), scanLabel: z.boolean().default(false) });
 const unavailable = { preflight: false, mealPlanner: false, dictate: false, scanLabel: false };
+const preflightNotice = "Apple Intelligence couldn’t read this. Try the full product name or log without AI. No credit used for this check.";
 
 export function useMealInput(description: string, editing?: MealLine[]) {
   const items = useMemo(() => editing?.map(row => row.label) ?? [], [editing]);
@@ -168,7 +169,9 @@ export function useMealInput(description: string, editing?: MealLine[]) {
       if (pending === prepared.current) return result;
     } catch {
       if (pending !== prepared.current) return;
-      setNotice("Apple Intelligence couldn’t finish. Retry or log without AI.");
+      prepared.current = undefined;
+      setState("idle");
+      setNotice(preflightNotice);
       return { intent: "unavailable" };
     } finally {
       if (pending === prepared.current) {
@@ -188,7 +191,7 @@ export function useMealInput(description: string, editing?: MealLine[]) {
       if (!result) return;
       if (!allowLuna) return credits && (result.intent === "food" || result.intent === "typed") ? { intent: "unavailable" } : result;
       if (result.intent !== "food" && result.intent !== "typed") {
-        setNotice(result.intent === "unavailable" ? "Apple Intelligence couldn’t finish. Retry or log without AI." :
+        setNotice(result.intent === "unavailable" ? preflightNotice :
           result.intent === "sensitive" ? "Leave out personal or medical details. Enter just the foods and portions." :
             result.intent === "unclear" ? "Which food or drink? Include its name and portion." :
               "Use this field only to log food or change your meal.");

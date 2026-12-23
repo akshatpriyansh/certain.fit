@@ -175,6 +175,26 @@
 .ml-weight input { width: 100%; text-align: right; font-weight: 600; color: var(--nt-text); appearance: textfield; }
 .ml-egg-count { width: 98px; gap: 7px; }
 .ml-weight input::-webkit-inner-spin-button { appearance: none; }
+.ml-market { margin: 10px 0; padding: 0; border: 0; min-width: 0; }
+.ml-market-options { display: flex; flex-wrap: wrap; gap: 6px; }
+.ml-dialog .ml-market-options button:not(.absolute) {
+  flex: 1 0 78px; flex-direction: column; gap: 2px; padding: 6px 5px;
+  background: var(--surface-raised); border: 1px solid var(--nt-line); border-radius: 12px;
+}
+.ml-market-options span { font-size: 12px; line-height: 1.15; color: var(--nt-muted); }
+.ml-market-options span::first-letter { text-transform: uppercase; }
+.ml-market-options strong { font-size: 14px; font-variant-numeric: tabular-nums; }
+.ml-dialog .ml-market-options button[aria-pressed="true"]:not(.absolute) {
+  color: var(--bright); border-color: var(--bright); background: var(--wash);
+}
+.ml-market-options [aria-pressed="true"] span { color: inherit; }
+.ml-market-adjust, .ml-pack-count, .ml-weighed { display: flex; align-items: center; gap: 6px; }
+.ml-market-adjust { flex-wrap: wrap; margin-top: 8px; }
+.ml-pack-count { border-radius: 12px; background: var(--surface-raised); font-size: 13px; font-weight: 600; gap: 0; overflow: hidden; }
+.ml-pack-count button { width: 44px; color: var(--bright); }
+.ml-weighed { margin-left: auto; font-size: 12px; color: var(--nt-muted); }
+.ml-market small { display: block; margin-top: 4px; color: var(--nt-muted); font-size: 12px; text-align: right; }
+.ml-dialog[data-saved] .ml-market-options button:disabled { opacity: 1; }
 .ml-lines [data-changed] .ml-weight { border-color: var(--spark); }
 .ml-lines [data-changed] .ml-weight input { color: var(--spark); }
 .ml-review-notice { overflow-wrap: anywhere; }
@@ -226,6 +246,7 @@
   .ml-summary dd, .ml-summary strong { font-size: 13px; }
   .ml-summary button strong { font-size: 21px; }
   .ml-weight { width: 75px; }
+  .ml-weight input::placeholder { font-size: 14px; }
   .ml-dialog .ml-identity { gap: 6px; }
   .ml-identity strong { font-size: 14px; }
   .ml-lines { padding-inline: 9px; }

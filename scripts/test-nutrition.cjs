@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const { createHash } = require("node:crypto");
 const { readFileSync } = require("node:fs");
-const { join } = require("node:path");
+const { dirname, join } = require("node:path");
 const test = require("node:test");
 const ts = require("typescript");
 
@@ -14,8 +14,8 @@ function load(name) {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
   }).outputText;
   const module = { exports: {} };
-  new Function("require", "module", "exports", compiled)((name) =>
-    name.startsWith("./") ? load(name.slice(2)) : name.startsWith("../") ? load(name) : require(name), module, module.exports);
+  new Function("require", "module", "exports", compiled)((specifier) =>
+    specifier.startsWith(".") ? load(join(dirname(name), specifier)) : require(specifier), module, module.exports);
   modules.set(name, module.exports);
   return module.exports;
 }
@@ -2461,19 +2461,91 @@ test("barcode lookup validates GTIN digits and uses label units, not estimated n
   assert.equal(canonicalBarcode("04252614", true), "042100005264");
   assert.ok(validBarcode(canonicalBarcode("04252614", true)));
   const food = productFood("3017620422003", { product: {
-    product_name: "Example beverage", product_quantity_unit: "ml",
+    product_name: "Example beverage", product_quantity_unit: "ml", product_quantity: "500",
     serving_quantity_unit: "ml", serving_quantity: 200,
     nutriments: { "energy-kj_100g": 418.4, sodium_100g: 0.13, "vitamin-b12_100g": 0.0000024, iron_100g: 0 },
     nutriments_estimated: { calcium_100g: 0.13 },
   } });
   assert.equal(food.unit, "ml");
   assert.equal(food.portion, 200);
+  const { lineFor } = load("meal-input");
+  assert.deepEqual(lineFor(food).market.options, [
+    { format: "pack", size: 500, unit: "ml" }, { format: "serving", size: 200, unit: "ml" },
+  ]);
   assert.ok(Math.abs(food.nutrients.calories - 100) < 1e-10);
   assert.equal(food.nutrients.sodium, 130);
   assert.equal(food.nutrients.vitaminB12, 2.4);
   assert.equal(food.nutrients.iron, 0);
   assert.equal(food.nutrients.calcium, undefined);
   assert.throws(() => productFood("3017620422003", { product: { product_name: "No label" } }), /No usable nutrition label/);
+});
+
+test("one or more cans, manual volume and weighed drinks use one consistent saved quantity", async () => {
+  const { nutritionDraft, nutritionContext } = load("meal-planner");
+  const { chooseMarketPack, weighDrink } = load("meal-input");
+  const { foodLibraryBatch } = await import("../lib/food-library.js");
+  const { packImageHints } = await import("../lib/food-label-search.js");
+  const photo = packImageHints("diet coke").match(/https:\/\/www\.coca-cola\.com\/[^\s]*Diet-coke[^\s]*\.png/)[0];
+  const drink = { name: "Diet Coke", unit: "ml", amount: null, preparation: "as-sold",
+    per100: { calories: 0, protein: 0, carbs: 0, fat: 0, fiber: null, sodium: 8 },
+    market: { gramsPer100ml: 100, options: [
+      { format: "can", size: 300, unit: "ml" }, { format: "glass bottle", size: 200, unit: "ml" },
+      { format: "can", size: 330, unit: "ml" },
+    ] } };
+  const draft = nutritionDraft({ intent: "eaten", items: [drink] }, [photo]);
+  const first = draft.rows[0];
+  assert.match(reviewIssue(first), /choose a pack/i);
+  const two = chooseMarketPack(first, 0, 2);
+  assert.equal(two.amount, "600");
+  assert.equal(chooseMarketPack(two, 2).amount, "660");
+  const bottle = chooseMarketPack(two, 1);
+  assert.equal(bottle.amount, "200");
+  assert.notEqual(bottle.imageUrl, photo);
+  assert.equal(chooseMarketPack(bottle, 0).imageUrl, photo);
+  assert.equal(chooseMarketPack({ ...first, imageUrl: undefined }, 1).imageUrl, undefined);
+  const preview = previewMeal({ ...draft, rows: [two] }, { name: "Diet Coke", slot: "Lunch" });
+  assert.equal(preview.totals.calories, 0);
+  assert.equal(preview.totals.sodium, 48);
+  assert.match(preview.entry.portion, /2 cans · 600 ml/);
+  const diary = diarySchema.parse(JSON.parse(JSON.stringify(savePersonalRecipe(emptyDiary, preview.entry.meal))));
+  const synced = foodLibraryBatch(libraryBatch(diary)).changes[0].value;
+  const restored = draftFromRecipe(synced);
+  assert.deepEqual(restored.rows[0].market, two.market);
+  assert.equal(draftFromRecipe(synced, .5).rows[0].market.selected.count, 1);
+  const context = nutritionContext(restored);
+  assert.equal(context.items[0].amount, 600);
+  assert.ok(!JSON.stringify(context).includes("https://"));
+  const manual = answerLine(two, "amount", "235");
+  assert.equal(manual.market.selected, undefined);
+  assert.equal(manual.amount, "235");
+  assert.throws(() => chooseMarketPack(first, 0, 17), /valid pack/);
+  const bad = structuredClone(synced);
+  bad.ingredients[0].amount = 300;
+  assert.throws(() => foodLibraryBatch(libraryBatch(savePersonalRecipe(emptyDiary, bad))), /Invalid food library/);
+  const weighed = weighDrink({ ...two, market: { ...two.market, gramsPer100ml: 104 } }, "260");
+  assert.equal(weighed.amount, "250");
+  assert.equal(weighed.market.selected, undefined);
+  assert.equal(weighed.market.weighedGrams, 260);
+  assert.equal(chooseMarketPack(weighed, 0).market.weighedGrams, undefined);
+  assert.equal(answerLine(weighed, "amount", "130").market.weighedGrams, undefined);
+  assert.equal(replaceLineFood(two, catalog[0]).market, undefined);
+});
+
+test("packaged solids keep their own gram sizes across replacement, serving changes and manual edits", () => {
+  const { nutritionDraft } = load("meal-planner");
+  const { chooseMarketPack, weighDrink } = load("meal-input");
+  const food = { name: "Example chocolate", amount: 20, unit: "g", preparation: "as-sold",
+    per100: { calories: 500, protein: 3, carbs: 40, fat: 17, fiber: null },
+    market: { options: [18, 38.5].map(size => ({ format: "bar", size, unit: "g" })) } };
+  const draft = nutritionDraft({ intent: "eaten", items: [food] });
+  assert.equal(draft.rows[0].amount, "20");
+  const bars = chooseMarketPack(draft.rows[0], 1, 2);
+  assert.equal(bars.amount, "77");
+  assert.equal(previewMeal({ ...draft, rows: [bars] }).totals.calories, 385);
+  const measured = answerLine(bars, "amount", "12.5");
+  assert.equal(measured.market.selected, undefined);
+  assert.equal(previewMeal({ ...draft, rows: [measured] }).totals.calories, 62.5);
+  assert.throws(() => weighDrink(bars, "50"), /volume/);
 });
 
 test("approved Luna photos survive Save, reopening, portion edits and recipe sync without another lookup", async t => {

@@ -37,7 +37,7 @@ export async function plannerRequest(body: Request): Promise<Receipt> {
   const bridge = foodResolutionBridge();
   if (!bridge) throw new Error("Meal planning is unavailable.");
   const payload = JSON.stringify("requestId" in body ?
-    { ...body, consent: nutritionConsent, includeImageUrl: true, fullNutrition: true } : body);
+    { ...body, consent: nutritionConsent, includeImageUrl: true, fullNutrition: true, includePacks: true } : body);
   return receipt.parse(JSON.parse(await bridge.postMessage({ action: "meal", payload })));
 }
 
@@ -74,7 +74,7 @@ export function nutritionDraft(meal: NutritionMeal, imageUrls?: (string | null)[
       nutrients,
       discovery: { provider: "openai", method: "estimate", preparation: item.preparation, checkedAt: Date.now(), note: "Luna" },
     };
-    return { id, label: food.name, amount: item.amount?.toString() ?? "", unit: item.unit, food,
+    return { id, label: food.name, amount: item.amount?.toString() ?? "", unit: item.unit, food, market: item.market,
       imageUrl: imageUrls?.length === meal.items.length ? publicPackImage(imageUrls[index]) : undefined,
       state: item.preparation === "raw" ? "before" : item.preparation === "cooked" ? "after" : undefined };
   });
@@ -88,6 +88,7 @@ export function nutritionContext(draft: MealDraft): NutritionMeal {
     if (!row.food) throw new Error("Finish the ingredient edit before asking Luna.");
     const { calories, protein, carbs, fat, fiber } = row.food.nutrients;
     return { name: row.label, amount: row.amount ? Number(row.amount) : null, unit: row.unit,
+      ...(row.market && { market: row.market }),
       preparation: row.state === "before" ? "raw" : row.state === "after" ? "cooked" : "as-sold",
       per100: { ...row.food.nutrients, calories, protein: protein ?? null, carbs: carbs ?? null, fat: fat ?? null, fiber: fiber ?? null } };
   });

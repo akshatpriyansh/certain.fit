@@ -59,7 +59,7 @@ fictional `PUT /daily-checkin` body:
 | `POST` or `PATCH /sync/telemetry` | `summary`, `workouts` (up to 40), `measurements` (120), `nutrition_days` (30), optional string `backup_snapshot` (2,000,000 UTF-8 bytes). At least one section. | Check `synced`, `partial_updates`, `activity_version`, `backup_saved`, `updated_at`. Acknowledge a pending backup only when it was actually saved. |
 | `POST /sync/habits` | `habits`, `entries`, integer `cursor` starting at 0. At most 300 registrations and edits combined. | `habits`, `entries`, `accepted`, `cursor`, `more`. Apply winning edits, persist the returned cursor and repeat while `more`. |
 | `POST /sync/food-library` | `cursor` starting at 0 and `changes` (0–8 saved foods or recipes). Both tiers. | `items`, `cursor`, `more`. A successful write returns the stored item, not just a count. |
-| `POST /foods/meal` | Section 17. Authenticated `balance`, `read`, `reply` or `close`. See [meal credits](meal-resolution.md#five-ai-meal-credits). | Status, available credits and reset instant. A v2 read or reply returns editable `nutrition`. Current pages request `fullNutrition: true` for all measured nutrient fields and `includeImageUrl: true` for [direct image links](meal-resolution.md#product-thumbnails) in the same response. Only v1 pages use text positions and `options`. |
+| `POST /foods/meal` | Section 17. Authenticated `balance`, `read`, `reply` or `close`. See [meal credits](meal-resolution.md#five-ai-meal-credits). | Status, available credits and reset instant. A v2 read or reply returns editable `nutrition`. Current pages request `fullNutrition: true`, `includePacks: true` for [market sizes](meal-resolution.md#market-packs-in-meal-review) and `includeImageUrl: true` for [direct image links](meal-resolution.md#product-thumbnails) in the same response. Only v1 pages use text positions and `options`. |
 | `POST /foods/resolve` | Section 14. `requestId` (UUID), 1–40 unique `items` with product, optional brand, market, preparation, unit and key. With section 17 enabled include the active `mealId` for both permission and dispatch. For an approved external request only, include `consent` tied to a prior request. | `requestId`, `revision`, `provider` and ordered `items` with matches, choices, pending work, permission requirements or explicit misses. |
 | `GET /foods/resolutions/{requestId}` | Section 14. Own receipt only, no body. | Same response, updated job results. Never starts a provider call. |
 | `POST /foods/report` | Section 14. `foodId` (private discovery UUID). | `reported: true` after invalidation. Does not change the diary or another account. |
@@ -218,6 +218,9 @@ per 100 **g or ml**, not the calories scaled to today's portion. For example:
   `id`, `name`, `servings`, up to 40 `{food, amount}` ingredient snapshots and
   optional `videoId` and `calorieOverride` (kcal for the whole recipe).
   Ingredients may include a display `label` and a separate `packGrams`.
+  An optional `market` snapshot holds size choices and either the selected
+  index and count or a weighed drink conversion. Its total must match
+  `amount`. Do not reapply the count, or confuse it with a bone-in weight.
   A saved Luna ingredient can also retain a validated [pack `imageUrl`](meal-resolution.md#product-thumbnails)
   for display. It is not a citation or a nutrition source. The encrypted
   [response log](meal-resolution.md#hosted-luna-diagnostics) is separate

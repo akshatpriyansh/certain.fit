@@ -96,13 +96,22 @@ async function mealFixture() {
   const { PGlite } = await import("@electric-sql/pglite");
   const { pilotResolver } = await import("./food-pilot-lookup.mjs");
   const { nutritionReply } = await import("./fixtures/planner-nutrition.mjs");
+  const { defaultMealImage } = await import("../lib/luna-nutrition.js");
   return pilotResolver(new PGlite(), {
     FOOD_LOOKUP_MEAL_PLANNER: "1", FOOD_LOOKUP_PROVIDER: "openai", FOOD_LOOKUP_MODEL: "gpt-6-luna", OPENAI_API_KEY: "fixture",
     FOOD_LOOKUP_MEMBER_LIMIT: "4", FOOD_LOOKUP_RESERVE_MICRO_USD: "10000",
     FOOD_LOOKUP_DAILY_MICRO_USD: "120000", FOOD_LOOKUP_MONTHLY_MICRO_USD: "500000",
   }, async (_url, init) => {
-    const { mode } = JSON.parse(JSON.parse(init.body).input);
+    const { mode, text: description } = JSON.parse(JSON.parse(init.body).input);
     if (mode !== "read" && mode !== "reply") throw new Error("Unexpected planner fixture request.");
+    if (mode === "read" && description.toLowerCase() === "diet coke") {
+      const drink = { name: "Diet Coke", amount: null, unit: "ml", preparation: "as-sold", imageUrl: defaultMealImage,
+        per100: { calories: 0, protein: 0, fat: 0, carbs: 0, fiber: null, sodium: 8.3 },
+        packOptions: [{ format: "can", size: 300, unit: "ml" }, { format: "can", size: 330, unit: "ml" },
+          { format: "glass bottle", size: 200, unit: "ml" }], packCount: null, gramsPer100ml: 100 };
+      return Response.json({ status: "completed", output: [{ type: "message", status: "completed",
+        content: [{ type: "output_text", text: JSON.stringify({ intent: "eaten", items: [drink] }) }] }] });
+    }
     const text = JSON.stringify({ ...nutritionReply("edit-count", mode), intent: "planned" });
     return Response.json({ status: "completed", output: [
       { type: "message", status: "completed", content: [{ type: "output_text", text }] },

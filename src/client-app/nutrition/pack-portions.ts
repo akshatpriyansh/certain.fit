@@ -1,4 +1,5 @@
 import { amountFromPack, countUnits, portionCount, type CountUnit, type PortionCount } from "../../../lib/food-package.js";
+import { marketChoices } from "../../../lib/market-packs.js";
 import { portionCounts, vaguePortion } from "../../../lib/meal-guard.js";
 import { normalize } from "./catalog";
 import { processedCheeseIdentity, splitBrand } from "./food-products";
@@ -125,7 +126,18 @@ export function packPortionLabel(counted: PortionCount, food: Food) {
     fact.evidence === "net-count" ? "Pack average" : "From pack"}`;
 }
 
+export function printedPackChoices(food: Food) {
+  const { pack, unit } = food;
+  if (!pack) return;
+  return marketChoices([
+    ...pack.servings.map(fact => ({ format: fact.unit, size: Number((fact.amount / fact.count).toFixed(3)), unit })),
+    ...(pack.net ? [{ format: "pack", size: pack.net, unit }] : []),
+    ...(pack.servingSize ? [{ format: "serving", size: pack.servingSize, unit }] : []),
+  ], unit);
+}
+
 export function withPackageAmount(row: MealLine, food: Food): MealLine {
+  if (food.pack && !row.market) row = { ...row, market: printedPackChoices(food) };
   if (!row.counted || row.amount || row.manualAmount || row.boneIn || food.discovery?.method === "estimate") return row;
   const amount = amountFromPack(food.pack, row.counted);
   if (amount === undefined) {
@@ -136,7 +148,8 @@ export function withPackageAmount(row: MealLine, food: Food): MealLine {
 }
 
 export function selectPackage(row: MealLine, food: Food): MealLine {
-  const matched = { ...row, food, label: food.name, unit: food.unit, lookup: undefined, note: undefined, accepted: undefined };
+  const matched = { ...row, food, label: food.name, unit: food.unit, lookup: undefined, note: undefined, accepted: undefined,
+    market: printedPackChoices(food), imageUrl: undefined };
   return withPackageAmount(matched, food);
 }
 

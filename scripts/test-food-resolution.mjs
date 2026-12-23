@@ -9,6 +9,8 @@ import { PGlite } from "@electric-sql/pglite";
 import { foodBatch, foodIdentity, publication, publicProjection, resolutionRequest, reviewPackage } from "../lib/food-resolution.js";
 import { foodService, lookupFood, runFoodJobs } from "../lib/food-provider.js";
 import { mealPlannerRequest } from "../lib/meal-planner.js";
+import { packImageHints, publicPackImage } from "../lib/food-label-search.js";
+import { marketFromResponse } from "../lib/market-packs.js";
 import { hostedLunaDiagnostics } from "../lib/luna-diagnostics.js";
 import { defaultMealImage, extraNutrientUnits } from "../lib/luna-nutrition.js";
 import { pilotDiagnostics, pruneLunaDiagnostics } from "./food-pilot-diagnostics.mjs";
@@ -186,6 +188,52 @@ test("one Luna turn requires nutrition and photo links together and replays the 
   assert.equal(edit.remaining, 4);
   assert.equal(calls, 2);
   assert.equal((await local.query("select count(*)::int as n from app_food_requests")).rows[0].n, 0);
+});
+
+test("Diet Coke gets a can photo and usable pack choices from one turn, not an assumed serving", async t => {
+  const local = new PGlite();
+  t.after(() => local.close());
+  const input = { ...newMeal("diet coke"), consent: "luna-meal-v2", includePacks: true, includeImageUrl: true,
+    fullNutrition: true, retryKey: randomBytes(32).toString("hex") };
+  const can = { format: "can", size: 300, unit: "ml" };
+  const bottle = { format: "glass bottle", size: 200, unit: "ml" };
+  const send = t.mock.fn(async (_url, init) => {
+    const request = JSON.parse(init.body);
+    const [solid, drink] = request.text.format.schema.properties.items.items.anyOf;
+    assert.ok(drink.required.includes("packOptions") && drink.required.includes("gramsPer100ml"));
+    assert.ok(!solid.properties.packOptions.items.properties.format.enum.includes("glass bottle"));
+    assert.deepEqual(drink.properties.packOptions.items.properties.unit.enum, ["ml"]);
+    assert.equal(request.tools, undefined);
+    const imageUrl = request.instructions.match(/https:\/\/www\.coca-cola\.com\/[^\s]*Diet-coke[^\s]*\.png/)?.[0];
+    assert.ok(imageUrl);
+    return lunaResult({ intent: "eaten", items: [{ name: "Diet Coke", amount: null, unit: "ml", preparation: "as-sold",
+      per100: { calories: 0, protein: 0, carbs: 0, fat: 0, fiber: null, sodium: 8.3 }, imageUrl,
+      packOptions: [can, can, { ...can, size: 0 }, { ...can, unit: "g" }, bottle],
+      packCount: null, gramsPer100ml: 100 }] });
+  });
+  const plan = await pilotResolver(local, plannerEnv, send);
+  const result = await plan("meal", input);
+  assert.equal(result.status, "ok");
+  const [drink] = result.nutrition.items;
+  assert.deepEqual(drink.market, { options: [can, bottle], gramsPer100ml: 100 });
+  assert.equal(drink.amount, null);
+  assert.equal(drink.per100.calories, 0);
+  assert.ok(result.imageUrls[0].includes("Diet-coke"));
+  assert.equal(publicPackImage(result.imageUrls[0].replace("Diet-coke", "other")), undefined);
+  assert.ok(packImageHints("make that two", result.nutrition).includes(result.imageUrls[0]));
+  assert.deepEqual(await plan("meal", input), result);
+  assert.equal(send.mock.callCount(), 1);
+  assert.equal(result.remaining, 4);
+});
+
+test("pack suggestions cannot override measured amounts or mix drink formats into solids", () => {
+  const pack = { format: "packet", size: 70, unit: "g" };
+  const product = { packOptions: [{ ...pack, format: "glass bottle" }, pack, { ...pack, size: 140 }], unit: "g", packCount: 2 };
+  assert.deepEqual(marketFromResponse({ ...product, amount: 140 }).selected, { index: 0, count: 2 });
+  assert.equal(marketFromResponse({ ...product, amount: 37 }).selected, undefined);
+  assert.equal(marketFromResponse({ ...product, amount: 37 }).options.length, 2);
+  assert.equal(marketFromResponse({ ...product, packOptions: [{ format: "packet", size: -2, unit: "g" }] }), undefined);
+  assert.equal(marketFromResponse({ unit: "ml", gramsPer100ml: 300, packOptions: [{ format: "can", size: 300, unit: "ml" }] }).gramsPer100ml, undefined);
 });
 
 test("a malformed direct response cannot debit a meal or fall back to another provider", async t => {

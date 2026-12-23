@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
-import { ArrowRight, ArrowUp, ArrowUpRight, AudioLines, Barcode, BookOpen, Camera, Check, CheckCircle2, ChevronDown, ChevronLeft, CircleHelp, Leaf, Mic, Pencil, Plus, Search, Sparkles, Square, Undo2 } from "lucide-react";
+import { ArrowRight, ArrowUp, ArrowUpRight, AudioLines, Barcode, BookOpen, Camera, Check, CheckCircle2, ChevronDown, ChevronLeft, CircleHelp, Leaf, Mic, Minus, Pencil, Plus, Search, Sparkles, Square, Undo2 } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { planningPrefix } from "../../../lib/meal-guard.js";
 import { lunaCategory } from "../../../lib/luna-nutrition.js";
+import { amountFromServing } from "../../../lib/food-package.js";
 import { foodResolutionBridge, pilotFoodBridge, pilotLunaDiagnostics, setDiarySheetVisible } from "../app-host";
 import BarcodeLookup from "./BarcodeLookup";
 import LabelScanner from "./LabelScanner";
 import { CatalogDetails, FoodSearch, ManualFood, RecipeBuilder, RecipeIcon, RecipeVideo, type Catalog } from "./FoodPicker";
 import { ApproximateTag, IngredientNutrition } from "./IngredientNutrition";
-import { answerLine, choices, draftFromRecipe, genericAlternative, mealPortion, missingPackWeight, previewMeal, questions, replaceLineFood, resolveMeal,
+import { answerLine, choices, chooseMarketPack, draftFromRecipe, genericAlternative, mealPortion, missingPackWeight, packChoiceCount, previewMeal, questions, replaceLineFood, resolveMeal, weighDrink,
   reviewIssue, suggestedName, PortionTargetQuestion, type MealDraft, type MealEntry, type MealLine, type QuestionField } from "./meal-input";
 import { screenMeal, type Screen } from "./meal-preflight";
 import { createFoodGuide, createFoodPilot, isGenericEstimate, needsAcceptance, portionInput } from "./food-clarifications";
@@ -177,6 +178,44 @@ function FoodQuestions({ row, first, disabled, answer, other, usual }: {
       </fieldset>;
     })}
   </>;
+}
+
+function PackChoices({ row, disabled, choose, weigh, startWeight }: {
+  row: MealLine; disabled: boolean; choose: (row: MealLine) => void; weigh: (grams: string) => void; startWeight?: () => void;
+}) {
+  if (!row.market) return null;
+  const { options, selected, gramsPer100ml, weighedGrams } = row.market;
+  const current = selected && options[selected.index];
+  function select(index: number, count?: number) {
+    if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur();
+    choose(chooseMarketPack(row, index, count));
+  }
+  return <fieldset className="ml-market" disabled={disabled}>
+    <legend className="sr-only">Pack sizes for {row.label}</legend>
+    <div className="ml-market-options">
+      {options.map(({ format, size, unit }, index) =>
+        <button key={`${format}-${size}`} type="button" aria-pressed={selected?.index === index}
+          disabled={!amountFromServing(packChoiceCount(row, index), size)} onClick={() => select(index)}>
+          <span>{format}</span><strong>{number(size, 3)} {unit}</strong>
+        </button>)}
+    </div>
+    {(current || gramsPer100ml) && <div className="ml-market-adjust">
+      {current && <div className="ml-pack-count" role="group" aria-label={`Pack count for ${row.label}`}>
+        <button type="button" disabled={selected.count <= 1} aria-label={`Remove one ${current.format}`}
+          onClick={() => select(selected.index, selected.count - 1)}><Minus /></button>
+        <output>{portionLabel(selected.count, current.format)}</output>
+        <button type="button" disabled={!amountFromServing(selected.count + 1, current.size)} aria-label={`Add one ${current.format}`}
+          onClick={() => select(selected.index, selected.count + 1)}><Plus /></button>
+      </div>}
+      {gramsPer100ml && <label className="ml-weighed">Or weigh
+        <span className="ml-weight"><input type="number" aria-label={`Weight of ${row.label} (g)`}
+          min="0.1" max="5000" step="any" inputMode="decimal" enterKeyHint="done" placeholder="Enter"
+          value={weighedGrams ?? ""} onFocus={event => { startWeight?.(); event.target.select(); }}
+          onChange={event => weigh(event.target.value)} />g</span>
+      </label>}
+    </div>}
+    {weighedGrams && <small>≈ {number(+row.amount, 3)} ml · {number(gramsPer100ml, 3)} g per 100 ml</small>}
+  </fieldset>;
 }
 
 function PortionQuestion({ row, disabled, answer }: {
@@ -741,15 +780,15 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
     setLine(undefined);
     back();
   }
-  function weight(index: number, amount: string) {
+  function weight(index: number, amount: string, weighed = false) {
     if (originalWeight.current) {
       const before = originalWeight.current;
       setHistory(prior => [...prior.slice(-19), before]);
       originalWeight.current = undefined;
     }
-    const rows = draft.rows.map((row, i) => i === index ? answerLine(row, "amount", amount) : row);
+    const rows = draft.rows.map((row, i) => i !== index ? row : weighed ? weighDrink(row, amount) : answerLine(row, "amount", amount));
     setDraft({ ...draft, rows, kcal: undefined });
-    setChange("Weight updated");
+    setChange("Amount updated");
     setTemplate(undefined);
     setError("");
   }
@@ -923,6 +962,8 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
       { label: "Save measured items", run: confirm, save: true } : { label: "Done", run: close };
     if (ready) return { label: existing ? "Save changes" : "Save", run: confirm, save: true };
     if (!draft.rows.length) return { label: "Add ingredient", run: () => editLine(-1) };
+    if (invalid?.market && !invalid.amount) return { label: "Choose portion",
+      run: () => focusReview(".ml-lines [data-blocker] .ml-market-options button") };
     if (invalid) return { label: invalid.unit === "ml" ? "Fix volume" : "Fix weight",
       run: () => focusReview(".ml-lines [data-blocker] input[data-first]") };
     if (permission) return { label: "Review lookup", run: () => focusReview(".ml-consent") };
@@ -1216,7 +1257,13 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
                       onChange={event => weight(i, event.target.value)} />{unit}
                   </label>
                 </div>
-                {issues.map(issue => <p key={issue.field} id={`issue-${row.id}-${issue.field}`}>{issue.message}</p>)}
+                <PackChoices row={row} disabled={busy} startWeight={() => { originalWeight.current = draft; }}
+                  choose={next => {
+                    originalWeight.current = undefined;
+                    update({ ...draft, kcal: undefined, rows: draft.rows.map(item => item === row ? next : item) }, "Portion updated");
+                  }} weigh={grams => weight(i, grams, true)} />
+                {issues.map(issue => <p key={issue.field} id={`issue-${row.id}-${issue.field}`}
+                  className={row.market && !row.amount ? "sr-only" : undefined}>{issue.message}</p>)}
                 {(unmatched || (row.clarification && row.lookup?.choices)) && <div className="ml-match-actions" role="group" aria-label={`Nutrition for ${row.label}`}>
                   <button className="ml-link" disabled={busy} onClick={() => editLine(i, "Search")}>Find match</button>
                   {input.support.scanLabel && <button className="ml-link" disabled={busy} onClick={() => editLine(i, "Label")}>Scan label</button>}
@@ -1277,9 +1324,10 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
         <DialogTitle>{needsNutrition(line) ? "Add nutrition" : "Edit ingredient"}</DialogTitle><h3>{line.label}</h3>
         {needsNutrition(line) && <p className="nt-notice">Find the product or use its nutrition label. You only need the calories per 100 {line.unit} to continue.</p>}
         {line.food && line.food.name !== line.label && <p>{line.food.name}</p>}
-        <label className="nt-field">Weight ({line.unit})
+        <label className="nt-field">{line.unit === "ml" ? "Volume" : "Weight"} ({line.unit})
           <input type="number" min="0.1" max="5000" step="any" inputMode="decimal" value={line.amount}
             onChange={event => setLine(answerLine(line, "amount", event.target.value))} /></label>
+        <PackChoices row={line} disabled={busy} choose={setLine} weigh={grams => setLine(weighDrink(line, grams))} />
         {line.note && <p className="nt-notice">{line.note}</p>}
         {line.food && <IngredientNutrition food={line.food} amount={questions(line).length ? undefined : portion.amount}
           boneInGrams={portion.estimatedFromPack ? portion.packGrams : undefined} detailed />}

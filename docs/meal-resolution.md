@@ -15,6 +15,42 @@ See the proposed [intelligent food clarification plan](food-clarifications.md)
 for the 25 → 100 → 500 family seed, top-three choices and consented
 question discovery. It is separate from the nutrition resolver below.
 
+## Market packs in meal review
+
+The current diary sends `includePacks: true` alongside `includeImageUrl` and
+`fullNutrition` on the same Luna read or correction. Older clients omit the
+capability and get the previous response. Do not start a second nutrition,
+barcode or image search. Apple screens intent first; the [Luna prompt and
+schema](../lib/meal-planner.js) ask for the exact Indian product, nutrition
+per 100 g or 100 ml, a public image, up to five `packOptions` and `packCount`.
+
+1. A **size is not consumption**. For bare `diet coke` expect nutrition,
+   `amount: null`, and choices such as a **300 ml can**, **330 ml can** or
+   **200 ml glass bottle**. Do not log a can automatically or treat the
+   label's 200 ml serving as a pack. A specified `250 ml` stays 250 ml.
+   `2 cans of Diet Coke 300 ml each` should use 600 ml, not 300 or 1,200.
+2. Keep only valid, unique `{format,size,unit}` choices in the same basis
+   as the product. Wrong-unit or implausible options must not veto the
+   nutrition. Without a reliable size keep measured entry available. These
+   are suggestions, not printed evidence. Label entry and barcode scans
+   use actual named units, net amount and serving size when available.
+3. Select a size, then use minus/plus for count. Changing size within a
+   format keeps the count. Switching format starts at one. Manual entry
+   clears the selected pack. Weighed drinks require `gramsPer100ml`:
+   convert grams to ml once and display the estimate. If it is unavailable
+   do not assume 1 g = 1 ml. Keep the per-100 nutrient values unchanged.
+4. Verify the final preview is unchanged after Save. Check `market` on
+   the saved ingredient, the scaled quantity on recipe reuse, and the
+   displayed total on reopen. The saved `amount` is already the entire
+   portion. The [shared market rules](../lib/market-packs.js) check that
+   the selected pack or conversion agrees with it. Do not add AI estimates
+   to `food.pack.servings`, which is reserved for label facts.
+5. Run `npm run test:nutrition`, `node --test scripts/test-coaching.mjs` and
+   `node scripts/benchmark-meal-planner.mjs --apple` (scripted provider).
+   On an isolated iPhone with `CERTAIN_PLANNER_FIXTURE=1` run
+   `ClientTabsTests/testLunaPackChoicesSaveTwoCansWithoutAnotherCredit`.
+   Check two cans, one saved entry, and four of five credits left.
+
 ## Product thumbnails
 
 Meal review starts with the existing ingredient icon. The [thumbnail resolver](../src/client-app/nutrition/product-thumbnail.ts)
@@ -41,6 +77,9 @@ credit receipts, follow-up context, nutrient profiles, telemetry and events.
    edit preserves the link; replacing the food removes it. Test a calorie-only
    item before a branded food to catch index shifts. In [diagnostics](#hosted-luna-diagnostics),
    `accepted` means the URL passed the API check, not that the image loaded.
+   Switching to another pack may change its photo **only** within the
+   reviewed variants of the image Luna selected. Never translate a missing
+   photo into a name match. Keep Diet Coke, Zero Sugar and Original separate.
 3. **Non-Luna products:** Prefer a valid barcode. A fresh scan reuses the front photo metadata
    from its label request. Only accept small Open Food Facts front images
    whose product path matches the GTIN. Never substitute a name match for
@@ -60,6 +99,18 @@ credit receipts, follow-up context, nutrient profiles, telemetry and events.
    food while a request is pending must not attach the old picture. Save
    must work even if there is no image. The portion and **Approximate**
    label must not change when a photo arrives.
+
+**Photo maintenance (explicit network check).** Run
+`node scripts/check-pack-images.mjs` from `certain.fit/` with Chrome
+installed. This checks every URL in the [reviewed references](../lib/food-label-search.js)
+without credentials, redirects, member data or AI calls. A successful decode
+does not prove identity. Inspect the front shot against the exact variant on
+the manufacturer's page or retailer gallery; the first image may be an ad.
+For example, compare [Coca-Cola India's Diet Coke can](https://www.coca-cola.com/in/en/brands/coca-cola/products-diet-coke)
+with the [can sizes](https://www.bigbasket.com/pd/40371247/coca-cola-diet-coke-330-ml-can/)
+and [glass-bottle pack](https://blinkit.com/prn/coca-cola-diet-coke-soft-drink/prid/758021).
+If a link expires, replace it only after checking the actual new photo or
+remove the reference. Keep manufacturer approvals scoped to reviewed files.
 
 ## Interactive mockups
 
@@ -1028,8 +1079,8 @@ subject. Neither caller supplies an owner or an allowance.
    Never switch to an unrelated cloud provider on error. Keep the draft
    and report capacity errors separately from the member’s balance.
 
-**Final preview.** The current diary sends `fullNutrition: true` and
-`includeImageUrl: true` on reads and corrections. Require all 21 per-100
+**Final preview.** The current diary requests [market packs](#market-packs-in-meal-review),
+`fullNutrition: true` and `includeImageUrl: true` on reads and corrections. Require all 21 per-100
 nutrient fields for each measured item in the provider schema, in the units
 in [luna-nutrition.js](../lib/luna-nutrition.js). Unknown values are null,
 not zero. Earlier clients still receive the original five nutrient fields.

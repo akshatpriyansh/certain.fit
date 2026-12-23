@@ -1,4 +1,5 @@
 import type { ZodType } from "zod";
+import type { MarketPortion } from "./market-packs.js";
 
 export const nutritionConsent: "luna-meal-v2";
 export const lunaCategory: "Luna estimate";
@@ -11,6 +12,7 @@ export type NutritionItem = {
   amount: number | null;
   unit: "g" | "ml";
   preparation: "raw" | "cooked" | "as-sold";
+  market?: MarketPortion;
   per100: { calories: number; protein: number | null; carbs: number | null; fat: number | null; fiber: number | null } &
     Partial<Record<ExtraNutrient, number | null>>;
 } | { name: string; amount: number; unit: "kcal" };
