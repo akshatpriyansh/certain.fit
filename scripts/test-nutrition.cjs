@@ -86,6 +86,25 @@ test("diary imports are paged, day-scoped and preserve missing nutrient coverage
   assert.equal(diaryBatch(diary).changes.length, 0);
 });
 
+test("saved calendar workouts sync as dated plans, not sessions, diary entries, or private notes", async () => {
+  const { activityBatch } = await import("../lib/member-activity.js");
+  const { stageDiaryImport, stageDiaryChanges, diaryBatch } = load("diary-activity");
+  const date = "2026-01-02";
+  const plan = { movement: "push", meals: [], directive: "Private day", movementNote: "Private movement" };
+  const old = stageDiaryImport({ ...emptyDiary, plan: { [date]: plan } });
+  const change = (current, fields) => stageDiaryChanges(current, { ...current, plan: { [date]: { ...plan, ...fields } } });
+  const edited = change(old, { movement: null, routineName: "Strength B" });
+  const removed = change(edited, { movement: null });
+  const body = JSON.parse(JSON.stringify(diaryBatch(diarySchema.parse(removed))));
+  const changes = activityBatch(body);
+  assert.deepEqual(changes.map(c => [c.kind,c.action,c.id]), ["import","edit","remove"].map(a => ["routine",a,`schedule:${date}`]));
+  assert.equal(changes[1].data.name, "Strength B");
+  assert.doesNotMatch(JSON.stringify(body), /Private|movementNote|directive|meals/);
+  assert.throws(() => activityBatch({ changes: [{ ...changes[0], id: crypto.randomUUID() }] }));
+  assert.throws(() => activityBatch({ changes: [{ ...changes[0], day: "2026-01-05" }] }));
+  assert.equal(diaryBatch(change(old, { directive: "Text only" })).changes.length, 1);
+});
+
 test("only a current diary reply handler replaces the old add/edit signals; opens are never entries", t => {
   const messages = [];
   const handlers = { certainDiary: { postMessage: m => messages.push(m) } };

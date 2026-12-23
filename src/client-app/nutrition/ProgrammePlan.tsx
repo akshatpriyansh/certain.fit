@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowDownToLine, ArrowUpFromLine, ChevronLeft, ChevronRight, ClipboardList, Dumbbell, Plus, Utensils } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { programme, programmeWorkouts } from "../content";
+import { isProgrammeWorkoutId, programme, programmeWorkouts } from "../content";
 import { isEmbeddedClient, openNativeDiary, publishNativeCoachWeek, shareNativePlan } from "../app-host";
 import { MealSelect } from "./FoodPicker";
 import {
@@ -64,19 +64,18 @@ function SessionEditor({ diary, changeDiary, date, close, showExamples = true }:
     <Dialog open onOpenChange={(open) => { if (!open) close(); }}>
       <DialogContent className="nt-dialog">
         <DialogTitle>Plan {formatDay(date)}</DialogTitle>
-        <DialogDescription>Set a workout, add saved meals and keep a note. Edits stay on this device.</DialogDescription>
+        <DialogDescription>Set a workout, add saved meals and keep a note.</DialogDescription>
         <form className="nt-stack" onSubmit={submit}>
-          <label className="nt-field">Workout
-            <select value={custom ? "custom" : form.movement ?? ""} onChange={(event) => {
-              const next = event.currentTarget.value;
-              setCustom(next === "custom");
-              setForm({ ...form, movement: next === "push" || next === "pull" || next === "legs" ? next : null });
-            }}>
-              <option value="">No workout / rest day</option>
-              {Object.entries(programmeWorkouts).map(([id, item]) => <option value={id} key={id}>{item.title}</option>)}
-              <option value="custom">Another saved workout</option>
-            </select>
-          </label>
+          <fieldset className="nt-workout-choices">
+            <legend>Workout</legend>
+            {[["", "Rest day"], ...Object.entries(programmeWorkouts).map(([id, item]) => [id, item.title]),
+              ["custom", "Another saved workout"]].map(([id, title]) =>
+              <button key={id} type="button" className="nt-chip" aria-pressed={(custom ? "custom" : form.movement ?? "") === id}
+                onClick={() => {
+                  setCustom(id === "custom");
+                  setForm({ ...form, movement: isProgrammeWorkoutId(id) ? id : null });
+                }}>{title}</button>)}
+          </fieldset>
           {custom && <label className="nt-field">Saved workout name
             <input maxLength={100} required placeholder="Use the name shown in Workouts" value={form.routineName ?? ""}
               onChange={(event) => setForm({ ...form, routineName: event.currentTarget.value })} />

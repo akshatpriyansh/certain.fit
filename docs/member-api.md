@@ -136,6 +136,11 @@ their calorie totals or workout counts with the same detailed records.
    `markedOnFinish` means no set was checked separately. Empty sessions,
    active drafts, plan saves and opening a meal are not completed training
    or food intake. `exercise` is a custom library entry, not a logged set.
+   A dated Programme selection is a `routine` with `id: "schedule:YYYY-MM-DD"`,
+   matching `day`, and `data: {name, scheduled}`. It does not modify a UUID
+   template. The embedded Programme page can send these dated choices and
+   diary entries, not native sessions or templates. Never copy day notes,
+   movement notes or unlogged meals into activity.
 4. The hosted diary checks `certainDiaryActivity` and `certainDiary` at
    call time. On older hosts or a standalone browser do not migrate that
    browser's diary. On upgrade the signed-in store sends its own saved

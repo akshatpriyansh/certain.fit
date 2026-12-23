@@ -396,6 +396,7 @@ html[data-certain-ios-wallpaper-panels] .ca-app-native .nt-summary {
 }
 .nt-dialog .nt-feedback-link {
   display: flex;
+  width: 100%;
   align-items: center;
   justify-content: center;
   min-height: 44px;
@@ -951,6 +952,10 @@ html[data-certain-meal-sheet] .nt-dialog.nt-food-picker {
   gap: 8px;
   padding-top: 4px;
 }
+.nt-workout-choices { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; border: 0; padding: 0; margin: 0; }
+.nt-workout-choices legend { margin-bottom: 5px; color: var(--nt-muted); font-size: .78rem; font-weight: 700; }
+.nt-workout-choices .nt-chip { min-height: 44px; flex: 1 1 auto; }
+.nt-workout-choices .nt-chip[aria-pressed="true"] { color: var(--nt-on-accent); background: var(--nt-orange); }
 .nt-entry-actions .ca-button { width: 100%; padding-inline: 6px; }
 .nt-entry-actions > p, .nt-entry-actions > :only-child { grid-column: 1 / -1; }
 .nt-entry-actions > p { margin: 0; font-size: .86rem; text-align: center; }

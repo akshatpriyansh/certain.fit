@@ -127,6 +127,10 @@ const server = createServer(async (req, res) => {
   };
   if (req.headers.authorization !== "Bearer uitest_token") return respond(403, { error: "Use the isolated UI test." });
   if (req.url === "/api/mobile/onboarding") {
+    if (process.env.CERTAIN_FREE_FIXTURE === "1") {
+      return respond(200, { tier: "free", setup_completed_at: today, daily_checkins: checkins,
+        weekly_checkins: [], checklist: { baseline_completed: true, plan_ready: false } });
+    }
     return respond(200, { tier: "paid", coaching_version: 1, setup_completed_at: today, plan,
       coach_directive: "Keep office lunches simple. Tell me if a morning feels rushed.",
       daily_checkins: checkins,

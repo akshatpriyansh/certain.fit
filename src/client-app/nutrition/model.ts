@@ -190,11 +190,13 @@ export const diarySchema = z.object({
   version: z.literal(1),
   days: z.record(dateKey, daySchema),
   activity: z.object({
-    through: z.string().nullable(), lastStamp: z.number().int().safe().nonnegative(),
+    through: z.string().nullable(), plansThrough: z.string().nullable().optional(),
+    lastStamp: z.number().int().safe().nonnegative(),
     pending: z.array(z.object({
       mutation_id: z.string().uuid(), at: z.number().int().safe().positive(), day: dateKey, id,
       action: z.enum(["import","create","edit","remove"]), snapshot: entrySchema.optional(),
       removedName: name.optional(),
+      schedule: z.object({ name: z.string().trim().min(1).max(100), scheduled: z.enum(["push","pull","legs","custom"]) }).optional(),
     })),
   }).optional(),
   recipes: z.array(recipeSchema).max(120),

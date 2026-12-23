@@ -1,4 +1,5 @@
-import type { Diary, DiaryEntry } from "./model";
+import { programmeWorkouts } from "../content";
+import type { Diary, DiaryEntry, PlanDay } from "./model";
 
 type Activity = NonNullable<Diary["activity"]>;
 type Pending = Activity["pending"][number];
@@ -9,17 +10,33 @@ function copyState(diary: Diary): Activity {
     { through: "", lastStamp: 0, pending: [] };
 }
 
-function queue(state: Activity, day: string, id: string, action: Pending["action"], removedName?: string) {
+function queue(state: Activity, day: string, id: string, action: Pending["action"], removedName?: string,
+  schedule?: Pending["schedule"]) {
   state.lastStamp = Math.max(Date.now(), state.lastStamp + 1);
-  state.pending.push({ day, id, action, removedName, at: state.lastStamp, mutation_id: crypto.randomUUID() });
+  state.pending.push({ day, id, action, removedName, schedule, at: state.lastStamp, mutation_id: crypto.randomUUID() });
+}
+
+function assigned(plan?: PlanDay): Pending["schedule"] {
+  if (plan?.movement) return { name: programmeWorkouts[plan.movement].routine, scheduled: plan.movement };
+  if (plan?.routineName) return { name: plan.routineName, scheduled: "custom" };
 }
 
 // Keep the outbox and diary in one localStorage write. Only a superseded, unacknowledged
 // entry needs its own snapshot; the current version is already in the day's entries.
 export function stageDiaryChanges(previous: Diary, next: Diary): Diary {
-  if (previous.days === next.days) return next;
+  if (previous.days === next.days && previous.plan === next.plan) return next;
   const state = copyState(previous);
   const start = state.pending.length;
+  for (const day of new Set([...Object.keys(previous.plan), ...Object.keys(next.plan)])) {
+    const old = assigned(previous.plan[day]), planned = assigned(next.plan[day]);
+    if (old?.scheduled === planned?.scheduled && old?.name === planned?.name) continue;
+    if (old && state.plansThrough !== null && day > (state.plansThrough ?? "") &&
+        !state.pending.some(p => p.day === day && p.schedule)) {
+      queue(state, day, "schedule", "import", undefined, old);
+    }
+    if (planned) queue(state, day, "schedule", old ? "edit" : "create", undefined, planned);
+    else if (old) queue(state, day, "schedule", "remove", old.name, old);
+  }
   for (const day of new Set([...Object.keys(previous.days), ...Object.keys(next.days)])) {
     if (previous.days[day] === next.days[day]) continue;
     const before = new Map(previous.days[day]?.entries.map(entry => [entry.id, entry]));
@@ -28,7 +45,7 @@ export function stageDiaryChanges(previous: Diary, next: Diary): Diary {
       const old = before.get(id), entry = after.get(id);
       if (old === entry || JSON.stringify(old) === JSON.stringify(entry)) continue;
       if (old) {
-        const pending = state.pending.findIndex(p => p.day === day && p.id === id && !p.snapshot && p.action !== "remove");
+        const pending = state.pending.findIndex(p => p.day === day && p.id === id && !p.schedule && !p.snapshot && p.action !== "remove");
         if (pending >= 0) {
           state.pending[pending] = { ...state.pending[pending], snapshot: old };
         } else if (state.through !== null && key(day, id) > state.through) {
@@ -44,8 +61,19 @@ export function stageDiaryChanges(previous: Diary, next: Diary): Diary {
 }
 
 export function stageDiaryImport(diary: Diary): Diary {
-  if (diary.activity?.through === null || diary.activity?.pending.length) return diary;
+  if ((diary.activity?.through === null && diary.activity.plansThrough === null) || diary.activity?.pending.length) return diary;
   const state = copyState(diary);
+  if (state.plansThrough !== null) {
+    for (const day of Object.keys(diary.plan).sort()) {
+      if (day <= (state.plansThrough ?? "")) continue;
+      const scheduled = assigned(diary.plan[day]);
+      if (scheduled) queue(state, day, "schedule", "import", undefined, scheduled);
+      state.plansThrough = day;
+      if (state.pending.length === 20) return { ...diary, activity: state };
+    }
+    state.plansThrough = null;
+  }
+  if (state.through === null) return { ...diary, activity: state };
   const cursor = state.through ?? "";
   for (const day of Object.keys(diary.days).sort()) {
     if (day < cursor.slice(0, 10)) continue;
@@ -82,11 +110,12 @@ export function diaryBatch(diary: Diary) {
   const changes = [];
   let size = 0;
   for (const pending of diary.activity?.pending.slice(0, 20) ?? []) {
-    const { day, id, action, at, mutation_id, snapshot, removedName } = pending;
+    const { day, id, action, at, mutation_id, snapshot, removedName, schedule } = pending;
     const entry = snapshot ?? diary.days[day]?.entries.find(entry => entry.id === id);
-    const data = action === "remove" ? { name: removedName } : entry && details(entry);
+    const data = action === "remove" ? { name: removedName } : schedule ?? (entry && details(entry));
     if (!data?.name) throw new Error("Missing pending diary entry.");
-    const change = { id: key(day, id), day, kind: "diary", action, at, mutation_id, data };
+    const change = { id: schedule ? `schedule:${day}` : key(day, id), day,
+      kind: schedule ? "routine" : "diary", action, at, mutation_id, data };
     size += new TextEncoder().encode(JSON.stringify(change)).length;
     if (size > 600_000 && changes.length) break;
     changes.push(change);

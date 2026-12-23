@@ -472,6 +472,9 @@ function CoachMealModal({
   const actions = (
     <>
       {error && <p className="nt-error" role="alert">{error}</p>}
+      {onFeedback && <button type="button" className="nt-feedback-link" aria-label="Give meal feedback" onClick={onFeedback}>
+        This meal isn’t working for me <ChevronRight size={16} aria-hidden="true" />
+      </button>}
       <div className="nt-modal-actions">
         <button type="button" className={`ca-button nt-ate-btn ${isAteAsPlanned ? "is-done" : ""}`}
           onClick={onToggleAteAsPlanned}>
@@ -656,9 +659,6 @@ function CoachMealModal({
           </div>
         )}
 
-        {onFeedback && <button type="button" className="nt-feedback-link" aria-label="Give meal feedback" onClick={onFeedback}>
-          This meal isn’t working for me <ChevronRight size={16} aria-hidden="true" />
-        </button>}
     </MealSheet>
   );
 }

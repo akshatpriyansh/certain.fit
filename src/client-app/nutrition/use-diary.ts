@@ -79,7 +79,7 @@ function useAccountSync(change: ChangeDiary, eventName: typeof entriesChanged | 
         if (error) throw new Error(error);
         if (entries) {
           if (!diary.activity?.pending.length) {
-            if (diary.activity?.through === null) return;
+            if (diary.activity?.through === null && diary.activity.plansThrough === null) return;
             const failure = change(stageDiaryImport);
             if (failure) throw new Error(failure);
             continue;
