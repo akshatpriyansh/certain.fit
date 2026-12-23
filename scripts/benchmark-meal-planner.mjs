@@ -8,6 +8,7 @@ import react from "@vitejs/plugin-react-swc";
 import { chromium } from "playwright-core";
 import { build } from "vite";
 import { mealTurnReserve } from "../lib/meal-planner.js";
+import { publicPackImage } from "../lib/food-label-search.js";
 import { macMealInterpreter } from "./food-pilot-intelligence.mjs";
 import { pilotResolver } from "./food-pilot-lookup.mjs";
 import { hiddenKey } from "./setup-food-pilot.mjs";
@@ -125,6 +126,7 @@ async function cohort(db) {
       assert.equal(action, "meal", "A Luna meal must never dispatch a separate nutrition lookup");
       if (payload.requestId) {
         assert.equal(payload.consent, "luna-meal-v2");
+        assert.equal(payload.includeImageUrl, true);
         current.requests.push(payload);
       }
       const receipt = await resolve(action, payload, event => {
@@ -168,10 +170,9 @@ async function connect(page, files, interpreter, handle, result) {
     const request = route.request();
     const url = new URL(request.url());
     try {
-      if (url.origin === "https://search.openfoodfacts.org" && url.pathname === "/search" && request.method() === "GET") {
-        assert.deepEqual([...url.searchParams.keys()].sort(), ["fields", "page_size", "q"]);
-        assert.match(url.searchParams.get("q"), /^brands:"xx:[a-zA-Z ]+" AND countries:"en:india"$/);
-        return await route.fulfill({ json: { count: 0, hits: [] }, headers: { "Access-Control-Allow-Origin": "*" } });
+      if (request.resourceType() === "image" && publicPackImage(url.href)) {
+        assert.ok(result.imageUrls?.includes(url.href), "Unexpected product image");
+        return await route.fulfill({ status: 404 });
       }
       assert.equal(url.origin, origin, "Benchmark attempted external access");
       const path = url.pathname;
@@ -193,7 +194,10 @@ async function connect(page, files, interpreter, handle, result) {
           return await route.fulfill({ json: response });
         }
         const response = await handle(action, body);
-        if (response.nutrition) result.nutrition = response.nutrition;
+        if (response.nutrition) {
+          result.nutrition = response.nutrition;
+          result.imageUrls = response.imageUrls;
+        }
         if (action === "meal" && body.requestId) result.turns.push(response.status);
         return await route.fulfill({ json: response });
       }
@@ -329,6 +333,7 @@ async function trial(browser, files, interpreter, meal, handle) {
   try {
     await journey(page, meal, result);
     delete result.nutrition;
+    delete result.imageUrls;
     if (await page.evaluate(() => localStorage.getItem("certain:nutrition:v1"))) result.errors.push("premature_write");
     return result;
   } finally {

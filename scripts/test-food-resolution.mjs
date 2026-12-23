@@ -113,6 +113,7 @@ test("direct nutrition accepts corrected spellings, replays privately and sends 
     assert.equal(request.model, "gpt-6-luna");
     assert.equal(request.text.format.name, "meal_nutrition");
     assert.equal(request.text.format.strict, true);
+    assert.equal(request.text.format.schema.properties.items.items.anyOf[0].properties.imageUrl, undefined);
     assert.equal(request.tools, undefined);
     assert.ok(!init.body.includes(input.retryKey));
     requests.push(JSON.parse(request.input));
@@ -135,6 +136,43 @@ test("direct nutrition accepts corrected spellings, replays privately and sends 
   assert.ok(!JSON.stringify(ledger).includes(input.retryKey));
   assert.equal((await local.query("select count(*)::int as n from app_food_requests")).rows[0].n, 0);
   assert.equal((await resolve("meal", { ...reply, retryKey: input.retryKey })).status, "conflict");
+});
+
+test("one Luna turn can return public pack photos without adding URLs to nutrition, retries or edit context", async t => {
+  const local = new PGlite();
+  t.after(() => local.close());
+  const url = "https://images.openfoodfacts.org/images/products/890/126/202/0015/front_en.17.200.jpg";
+  const food = { name: "Amul Cheese Slice", unit: "g", amount: 20, preparation: "as-sold",
+    per100: { calories: 311, protein: 20, carbs: 1.5, fat: 25, fiber: null } };
+  const input = { ...newMeal("1 Amul cheese slice"), consent: "luna-meal-v2", includeImageUrl: true,
+    retryKey: randomBytes(32).toString("hex") };
+  let calls = 0;
+  const resolve = await pilotResolver(local, plannerEnv, async (_url, init) => {
+    calls++;
+    const request = JSON.parse(init.body);
+    assert.equal(request.tools, undefined);
+    assert.ok(request.text.format.schema.properties.items.items.anyOf[0].required.includes("imageUrl"));
+    assert.match(request.instructions, /direct .*\.jpg/);
+    assert.ok(!request.input.includes(url));
+    return lunaResult({ intent: "eaten", items: calls === 1 ? [
+      { name: "Tea", unit: "kcal", amount: 50 }, { ...food, imageUrl: url },
+    ] : [{ ...food, imageUrl: "https://amul.com/product/pure-milk-cheese-slice" }] });
+  });
+  const result = await resolve("meal", input);
+  assert.deepEqual(result.imageUrls, [null, url]);
+  assert.deepEqual(result.nutrition.items[1], food);
+  assert.equal(result.remaining, 4);
+  const replay = await resolve("meal", input);
+  assert.deepEqual(replay.nutrition, result.nutrition);
+  assert.equal(replay.imageUrls, undefined);
+  assert.equal(calls, 1);
+  const edit = await resolve("meal", { ...input, action: "reply", requestId: randomUUID(), text: "Remove tea",
+    context: result.nutrition, retryKey: randomBytes(32).toString("hex"), replace: false });
+  assert.equal(edit.imageUrls, undefined);
+  assert.deepEqual(edit.nutrition.items, [food]);
+  assert.equal(edit.remaining, 4);
+  assert.equal(calls, 2);
+  assert.equal((await local.query("select count(*)::int as n from app_food_requests")).rows[0].n, 0);
 });
 
 test("a malformed direct response cannot debit a meal or fall back to another provider", async t => {

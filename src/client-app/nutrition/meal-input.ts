@@ -42,6 +42,7 @@ export const choices = {
 export type MealLine = {
   id: string;
   label: string;
+  imageUrl?: string;
   phrase?: string;
   reportedPortion?: string;
   unitHint?: string;

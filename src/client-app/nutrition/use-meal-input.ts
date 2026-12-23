@@ -209,7 +209,7 @@ export function useMealInput(description: string, editing?: MealLine[]) {
         return;
       }
       if (!response.nutrition) throw new Error("Missing meal nutrition.");
-      const nextDraft = nutritionDraft(response.nutrition);
+      const nextDraft = nutritionDraft(response.nutrition, response.imageUrls);
       if (!flow.current) {
         flow.current = requestId;
         setMealId(requestId);

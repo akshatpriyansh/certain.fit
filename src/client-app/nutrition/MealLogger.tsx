@@ -51,17 +51,17 @@ export function MealActions({ open, hidden }: { open: (mode: LoggerMode) => void
 }
 
 function IngredientIcon({ item }: { item: MealLine }) {
-  const { food } = item;
-  const [photo, setPhoto] = useState<{ food: Food; url: string; loaded: boolean }>();
+  const { food, imageUrl } = item;
+  const [photo, setPhoto] = useState<{ food: Food; imageUrl?: string; url: string; loaded: boolean }>();
   useEffect(() => {
     if (!food) return;
     let current = true;
-    void productThumbnail(food).then(url => {
-      if (current && url) setPhoto({ food, url, loaded: false });
+    void productThumbnail(food, imageUrl).then(url => {
+      if (current && url) setPhoto({ food, imageUrl, url, loaded: false });
     });
     return () => { current = false; };
-  }, [food]);
-  const thumbnail = photo?.food === food ? photo : undefined;
+  }, [food, imageUrl]);
+  const thumbnail = photo?.food === food && photo?.imageUrl === imageUrl ? photo : undefined;
   const name = food?.name ?? item.label;
   const plate = [/\b(goat|mutton|lamb|meat|chicken)\b/i, /\b(curd|dahi|yogh?urt)\b/i, /\boil\b/i, /\bonion\b/i, /\btomato\b/i]
     .findIndex(pattern => pattern.test(name));
@@ -69,7 +69,10 @@ function IngredientIcon({ item }: { item: MealLine }) {
     {!thumbnail?.loaded && (/\b(rice|chawal)\b|चावल/i.test(name) ? <i className="ml-rice" /> :
       plate === -1 ? <Leaf /> : <i style={{ backgroundPositionX: `${plate * 25}%` }} />)}
     {thumbnail && <img key={thumbnail.url} src={thumbnail.url} alt="" referrerPolicy="no-referrer" decoding="async"
-      onLoad={() => setPhoto(value => value === thumbnail ? { ...value, loaded: true } : value)}
+      onLoad={event => {
+        const { naturalWidth, naturalHeight } = event.currentTarget;
+        if (naturalWidth >= 32 && naturalHeight >= 32) setPhoto(value => value === thumbnail ? { ...value, loaded: true } : value);
+      }}
       onError={() => setPhoto(value => value === thumbnail ? undefined : value)} />}
   </span>;
 }

@@ -19,6 +19,7 @@ const receipt = balance.partial().extend({
   spans: z.array(span).min(1).max(40).optional(),
   choices: z.object({ field: z.enum(["none", "variety", "preparation"]), options: z.array(z.string()).max(3) }).optional(),
   nutrition: nutritionMeal.optional(),
+  imageUrls: z.array(z.string().max(512).nullable()).max(40).optional().catch(undefined),
 }).strict();
 export type MealAllowance = z.infer<typeof balance>;
 type Receipt = z.infer<typeof receipt>;
@@ -34,7 +35,7 @@ export function newTurn() {
 export async function plannerRequest(body: Request): Promise<Receipt> {
   const bridge = foodResolutionBridge();
   if (!bridge) throw new Error("Meal planning is unavailable.");
-  const payload = JSON.stringify("requestId" in body ? { ...body, consent: nutritionConsent } : body);
+  const payload = JSON.stringify("requestId" in body ? { ...body, consent: nutritionConsent, includeImageUrl: true } : body);
   return receipt.parse(JSON.parse(await bridge.postMessage({ action: "meal", payload })));
 }
 
@@ -56,8 +57,8 @@ export function plannerNotice(status: Receipt["status"]) {
   }
 }
 
-export function nutritionDraft(meal: NutritionMeal): MealDraft {
-  const rows = meal.items.map((item): MealLine => {
+export function nutritionDraft(meal: NutritionMeal, imageUrls?: (string | null)[]): MealDraft {
+  const rows = meal.items.map((item, index): MealLine => {
     const id = crypto.randomUUID();
     if (item.unit === "kcal") return { id, label: item.name, amount: "", unit: "g", previewCalories: item.amount };
     const { calories, protein, carbs, fat, fiber } = item.per100;
@@ -68,6 +69,7 @@ export function nutritionDraft(meal: NutritionMeal): MealDraft {
       discovery: { provider: "openai", method: "estimate", preparation: item.preparation, checkedAt: Date.now(), note: "Luna" },
     };
     return { id, label: food.name, amount: item.amount?.toString() ?? "", unit: item.unit, food,
+      imageUrl: imageUrls?.length === meal.items.length ? imageUrls[index] ?? undefined : undefined,
       state: item.preparation === "raw" ? "before" : item.preparation === "cooked" ? "after" : undefined };
   });
   return { rows, title: rows.slice(0, 2).map(row => row.label).join(" & ").slice(0, 100),

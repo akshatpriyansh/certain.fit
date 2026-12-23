@@ -2476,11 +2476,33 @@ test("barcode lookup validates GTIN digits and uses label units, not estimated n
   assert.throws(() => productFood("3017620422003", { product: { product_name: "No label" } }), /No usable nutrition label/);
 });
 
-test("product pictures distinguish the Borges variant and never submit a meal or private label", async t => {
+test("Luna uses only its supplied direct image, never a catalogue fallback or saved recipe URL", async t => {
   const { productThumbnail } = load("product-thumbnail");
-  const { nutritionDraft } = load("meal-planner");
-  const preview = name => nutritionDraft({ intent: "eaten", items: [{ name, unit: "g", amount: 100, preparation: "raw",
-    per100: { calories: 357, protein: 12.5, carbs: 72, fat: 1.5, fiber: 3 } }] }).rows[0].food;
+  const { nutritionDraft, nutritionContext } = load("meal-planner");
+  const item = { name: "Amul Cheese Slice", unit: "g", amount: 20, preparation: "as-sold",
+    per100: { calories: 311, protein: 20, carbs: 1.5, fat: 25, fiber: null } };
+  const url = "https://images.openfoodfacts.org/images/products/890/126/202/0015/front_en.17.200.jpg";
+  const network = t.mock.method(globalThis, "fetch", async () => { throw new Error("Unexpected lookup"); });
+  const meal = { intent: "eaten", items: [item] };
+  const draft = nutritionDraft(meal, [url]);
+  const [row] = draft.rows;
+  assert.equal(await productThumbnail(row.food, row.imageUrl), url);
+  assert.deepEqual(nutritionContext(draft), meal);
+  assert.ok(!JSON.stringify(recipeForMeal(draft, "slice", "")).includes(url));
+  assert.equal(nutritionDraft(meal, [url, null]).rows[0].imageUrl, undefined);
+  for (const value of [null, undefined, "", "https://amul.com/product/pure-milk-cheese-slice",
+    "https://127.0.0.1/pack.png", "http://cdn.grofers.com/pack.jpg", "data:image/png;base64,AAAA",
+    "https://cdn.grofers.com.other.test/pack.jpg", "https://cdn.grofers.com/pack.svg", `${url}?key=1`,
+    url.replace("front_en", "ingredients_en")]) {
+    assert.equal(await productThumbnail(row.food, value), undefined);
+  }
+  assert.equal(await productThumbnail({ ...row.food, name: "Borges Fusilli Durum Wheat Pasta" }), undefined);
+  assert.equal(network.mock.calls.length, 0);
+});
+
+test("non-AI product pictures distinguish the Borges variant and never submit a private label", async t => {
+  const { productThumbnail } = load("product-thumbnail");
+  const preview = name => ({ name, catalog: { method: "label_only" } });
   const network = t.mock.method(globalThis, "fetch", async () => { throw new Error("Unexpected lookup"); });
   const regular = preview("Borges Fusilli Durum Wheat Pasta");
   const before = structuredClone(regular);
@@ -2496,16 +2518,22 @@ test("product pictures distinguish the Borges variant and never submit a meal or
   assert.equal(network.mock.calls.length, 0);
 });
 
-test("one public brand query serves concurrent rows, but duplicate or mismatched packs keep their icons", async t => {
+test("one brand query ignores invalid barcodes but keeps distinct valid packs ambiguous", async t => {
   const { productThumbnail } = load("product-thumbnail");
   const url = "https://images.openfoodfacts.org/images/products/890/126/215/2242/front_en.28.200.jpg";
   const milk = { brands: ["xx:Amul"], product_name: "Kool Badam Flavour", code: "8901262152242", image_front_small_url: url };
-  const products = [milk, { ...milk, product_name: "Cheese Slices" },
-    { ...milk, product_name: "Cheese Slices", code: "8901262260954" },
+  const cheeseUrl = "https://images.openfoodfacts.org/images/products/890/126/202/0015/front_en.17.200.jpg";
+  const products = [milk,
+    { ...milk, product_name: "Amul Cheese Slices", code: "2000000136641",
+      image_front_small_url: "https://images.openfoodfacts.org/images/products/200/000/013/6641/front_en.4.200.jpg" },
+    { ...milk, product_name: "Cheese slices", code: "8901262020015", image_front_small_url: cheeseUrl },
+    { ...milk, product_name: "Kool Koko" },
+    { ...milk, product_name: "Kool Koko", code: "8901262260954" },
     { ...milk, brands: "Another", product_name: "Butter" }];
   const request = t.mock.method(globalThis, "fetch", async () => Response.json({ count: products.length, hits: products }));
   const lookup = name => productThumbnail({ name, catalog: { method: "label_only" } });
-  assert.deepEqual(await Promise.all([lookup("Amul Kool Badam Flavour"), lookup("Amul Cheese Slices")]), [url, undefined]);
+  assert.deepEqual(await Promise.all([lookup("Amul Kool Badam Flavour"), lookup("amul cheese slice")]), [url, cheeseUrl]);
+  assert.equal(await lookup("Amul Kool Koko"), undefined);
   assert.equal(await lookup("Amul Butter"), undefined);
   assert.equal(await lookup("Amul Kool"), undefined);
   assert.equal(request.mock.calls.length, 1);

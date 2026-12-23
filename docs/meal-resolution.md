@@ -22,17 +22,33 @@ uses only display metadata, never another Luna turn, a paid lookup, a
 member ID, a portion, or the submitted text. Keep image URLs out of meal
 receipts, nutrient profiles, saved recipes, sync payloads and events.
 
-1. Prefer a valid barcode. A fresh scan reuses the front photo metadata
+1. **Use Luna:** `includeImageUrl: true` asks for an optional `imageUrl`
+   on each measured item in the original nutrition response. Ask for an
+   existing, direct public front-of-pack image for that exact variant or
+   `null`, not a product page. The prompt may include reviewed public
+   photo references. Only Luna can select one. Never substitute another
+   URL, perform a second lookup, enable paid search or let an image failure
+   block nutrition. Older pages omit the capability and keep their original
+   response shape.
+2. The API returns approved direct HTTPS links as a display-only `imageUrls`
+   array in ingredient order, separate from `nutrition`. Missing or rejected
+   images, HTTP failures, inaccessible content and retries without a link
+   keep the standard icon. The key, follow-up context, diary and database
+   never need a photo URL. Test a meal with a calorie-only item before a
+   branded food to catch index shifts, and an edit removing the branded item.
+3. **Non-Luna products:** Prefer a valid barcode. A fresh scan reuses the front photo metadata
    from its label request. Only accept small Open Food Facts front images
    whose product path matches the GTIN. Never substitute a name match for
    a missing barcode picture.
-2. For named foods, use reviewed manufacturer links or retrieve a supported
+4. For named non-AI packages, use reviewed manufacturer links or retrieve a supported
    public brand's Indian listings from `search.openfoodfacts.org`. Match the
-   brand and full product name locally, and accept only one distinct barcode
-   on a complete page. Keep spelling corrections in Luna, not image search.
+   brand and full product name locally. Ignore invalid barcode checksums
+   before counting matches. Require one distinct valid barcode on a complete
+   page, even if only one of two valid packs has a photo. Keep spelling
+   corrections in Luna, not image search.
    Verify new manufacturer links on the exact product page; never trust a
    model-generated URL. Preserve variants such as whole wheat and tricolor.
-3. In-flight requests and public records are shared in memory. A match is
+5. In-flight catalogue requests and public records are shared in memory. A match is
    cached for 24 hours, empty results for one hour and a temporary failure
    for five minutes. The browser caches image bytes with the source's HTTP
    policy. Test the icon with slow, blocked and broken images. Replacing a

@@ -1,29 +1,14 @@
 import { z } from "zod";
-import { labelWords } from "../../../lib/food-label-search.js";
+import { borgesPacks, labelWords, publicPackImage } from "../../../lib/food-label-search.js";
 import { splitBrand, validBarcode } from "../../../lib/food-package.js";
 import { lunaCategory } from "../../../lib/luna-nutrition.js";
 import type { Food } from "./model";
-
-// Front images from https://borges1896.com/in-en/products/pasta-india/.
-// Match a complete variant, not just a pasta shape or a word in a recipe.
-const pasta = new Map([
-  ["spaghetti", "Spaghetti-Front-1-300x73.png"],
-  ["farfalle", "Farfelle-Front-300x262.png"],
-  ["fusilli", "DW-Fusilli-Front-300x262.png"],
-  ["penne rigate", "Penne-Rigate-300x262.png"],
-  ["whole wheat fusilli", "WW-Fusilli-Front-300x262.png"],
-  ["whole wheat penne rigate", "Penne-Rigate-Front-300x262.png"],
-  ["tricolor fusilli", "web_3D_PQ_F_PA_FS_TRI_BG_500G_FL_IND_SAP_8410179009889_ED3_1-300x262.png"],
-  ["mini fusilli for kids", "web_3D_F_P_MFS_BG_350G_IND_ENG_1-300x262.png"],
-  ["mini penne rigate for kids", "web_3D_F_P_MPR_BG_350G_IND_ENG_1-300x262.png"],
-]);
 
 function borgesImage(product: string) {
   const variant = product.replace(/\b(?:italian|pasta|raw|dry|uncooked)\b/g, " ")
     .replace(/\bdurum wheat(?: semolina)?\b/, " ").replace(/\btricolou?r\b/, "tricolor")
     .replace(/\s+/g, " ").trim();
-  const file = pasta.get(variant);
-  return file && `https://borges1896.com/app/uploads/${file}`;
+  return borgesPacks.get(variant);
 }
 
 const listing = z.object({
@@ -47,6 +32,7 @@ function frontImage(product: Listing, code: string) {
 function matchPhoto(products: Listing[], brand: string, product: string) {
   const matches = new Map<string, Listing>();
   for (const row of products) {
+    if (!validBarcode(row.code)) continue;
     const brands = Array.isArray(row.brands) ? row.brands : row.brands?.split(",");
     if (!brands?.some(value => labelWords(value.replace(/^xx:/, "")) === brand)) continue;
     const name = labelWords(row.product_name_en || row.product_name || "");
@@ -104,13 +90,14 @@ function listings(key: string, url: string, barcode: boolean) {
   return entry.request;
 }
 
-export async function productThumbnail(food: Food): Promise<string | undefined> {
+export async function productThumbnail(food: Food, imageUrl?: string): Promise<string | undefined> {
+  if (food.category === lunaCategory) return publicPackImage(imageUrl);
   const code = food.source === "barcode" ? food.sourceId : food.pack?.gtin ?? food.catalog?.gtin;
   if (code && validBarcode(code)) {
     const [row] = await listings(code, `https://world.openfoodfacts.org/api/v3/product/${code}?fields=${photoFields}`, true);
     return row && frontImage(row, code);
   }
-  if (food.category !== lunaCategory && food.catalog?.method !== "label_only" && food.discovery?.method !== "sourced") return;
+  if (food.catalog?.method !== "label_only" && food.discovery?.method !== "sourced") return;
   const name = labelWords(food.name);
   if (name.startsWith("borges ")) return borgesImage(name.slice(7));
   // Free-form "by <maker>" is valid for logging, not for sending to an external catalogue.

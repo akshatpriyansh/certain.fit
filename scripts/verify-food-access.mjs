@@ -19,7 +19,7 @@ export async function verifyOpenAIAccess(key, model, send = fetch, planner = fal
   const response = await send("https://api.openai.com/v1/responses/input_tokens", {
     method: "POST",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ model, ...(planner ? nutritionRequest({ action: "read", text: "100 g cooked rice" }) : { input: "Cooked rice" }) }),
+    body: JSON.stringify({ model, ...(planner ? nutritionRequest({ action: "read", text: "100 g cooked rice", includeImageUrl: true }) : { input: "Cooked rice" }) }),
     redirect: "error",
     signal: AbortSignal.timeout(15000),
   });
