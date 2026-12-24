@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Camera, ImageUp, Keyboard, LoaderCircle, ScanBarcode } from "lucide-react";
+import { observe, type MealFlow } from "../app-host";
 import { frameReader, readBarcodePhoto } from "./barcode-camera";
 import { lookupBarcode, validBarcode } from "./catalog";
 import type { Food } from "./model";
@@ -15,7 +16,8 @@ function cameraError(error: unknown) {
   return "Couldn’t start the scanner. Try again or enter the barcode.";
 }
 
-function LiveCamera({ onRead, onStop }: { onRead: (value: string) => void; onStop: (message?: string) => void }) {
+type ScanOutcome = "denied" | "unavailable" | "no_result" | "invalid";
+function LiveCamera({ onRead, onStop }: { onRead: (value: string) => void; onStop: (message?: string, outcome?: ScanOutcome) => void }) {
   const video = useRef<HTMLVideoElement>(null);
   const guide = useRef<HTMLDivElement>(null);
   const [ready, setReady] = useState(false);
@@ -47,7 +49,7 @@ function LiveCamera({ onRead, onStop }: { onRead: (value: string) => void; onSto
     async function start() {
       if (document.hidden) { interrupt(); return; }
       if (!navigator.mediaDevices?.getUserMedia) {
-        onStop("Live scanning isn’t available here. Enter the barcode or choose a saved image.");
+        onStop("Live scanning isn’t available here. Enter the barcode or choose a saved image.", "unavailable");
         return;
       }
       try {
@@ -83,14 +85,15 @@ function LiveCamera({ onRead, onStop }: { onRead: (value: string) => void; onSto
           } catch {
             if (stopped) return;
             stop();
-            onStop("Couldn’t read the camera feed. Try again or enter the barcode.");
+            onStop("Couldn’t read the camera feed. Try again or enter the barcode.", "unavailable");
           }
         }
         void scan();
       } catch (error) {
         if (stopped) return;
         stop();
-        onStop(cameraError(error));
+        const denied = error instanceof DOMException && ["NotAllowedError", "SecurityError"].includes(error.name);
+        onStop(cameraError(error), denied ? "denied" : "unavailable");
       }
     }
     document.addEventListener("visibilitychange", visibility);
@@ -120,8 +123,8 @@ function LiveCamera({ onRead, onStop }: { onRead: (value: string) => void; onSto
   </>;
 }
 
-export default function BarcodeLookup({ onFood, onManual, startLive }: {
-  onFood: (food: Food) => void; onManual: () => void; startLive: boolean;
+export default function BarcodeLookup({ onFood, onManual, startLive, flow }: {
+  onFood: (food: Food) => void; onManual: () => void; startLive: boolean; flow: MealFlow;
 }) {
   const [code, setCode] = useState("");
   const [mode, setMode] = useState<"camera" | "manual" | "photo" | "lookup">(startLive ? "camera" : "manual");
@@ -135,10 +138,11 @@ export default function BarcodeLookup({ onFood, onManual, startLive }: {
     request.current = undefined;
   }, []);
 
-  const manual = useCallback((message = "") => {
+  const manual = useCallback((message = "", outcome?: ScanOutcome) => {
+    if (outcome) observe("meal_result", { ...flow, method: "barcode", outcome });
     setError(message);
     setMode("manual");
-  }, []);
+  }, [flow]);
 
   const find = useCallback(async (input: string | File) => {
     if (request.current) return;
@@ -150,19 +154,19 @@ export default function BarcodeLookup({ onFood, onManual, startLive }: {
       let value: string;
       if (typeof input === "string") value = input;
       else {
-        if (input.size > 12 * 1024 * 1024) { manual("Choose a barcode image under 12 MB."); return; }
+        if (input.size > 12 * 1024 * 1024) { manual("Choose a barcode image under 12 MB.", "invalid"); return; }
         setMode("photo");
         try {
           value = await readBarcodePhoto(input);
         } catch {
-          if (!controller.signal.aborted) manual("No readable barcode in this image. Try the camera or enter the number.");
+          if (!controller.signal.aborted) manual("No readable barcode in this image. Try the camera or enter the number.", "no_result");
           return;
         }
       }
       if (controller.signal.aborted) return;
       setCode(value);
       if (!validBarcode(value)) {
-        manual("Enter the full EAN or UPC number. The final digit must match the package.");
+        manual("Enter the full EAN or UPC number. The final digit must match the package.", "invalid");
         return;
       }
       setMode("lookup");
@@ -171,9 +175,10 @@ export default function BarcodeLookup({ onFood, onManual, startLive }: {
       if (!controller.signal.aborted) onFoodRef.current(food);
     } catch (reason) {
       if (request.current !== controller) return;
-      if (controller.signal.aborted) manual("Barcode lookup timed out. Try again or use the package label.");
+      if (controller.signal.aborted) manual("Barcode lookup timed out. Try again or use the package label.", "unavailable");
       else manual(reason instanceof TypeError ? "Can’t reach Open Food Facts. Try again or use the package label." :
-        reason instanceof Error ? reason.message : "The barcode couldn’t be found.");
+        reason instanceof Error ? reason.message : "The barcode couldn’t be found.",
+        reason instanceof TypeError ? "unavailable" : "no_result");
     } finally {
       window.clearTimeout(timer);
       if (request.current === controller) request.current = undefined;

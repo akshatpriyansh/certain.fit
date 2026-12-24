@@ -1,4 +1,5 @@
 import { programmeWorkouts } from "../content";
+import type { MealChange } from "../app-host";
 import type { Diary, DiaryEntry, PlanDay } from "./model";
 
 type Activity = NonNullable<Diary["activity"]>;
@@ -23,7 +24,9 @@ function assigned(plan?: PlanDay): Pending["schedule"] {
 
 // Keep the outbox and diary in one localStorage write. Only a superseded, unacknowledged
 // entry needs its own snapshot; the current version is already in the day's entries.
-export function stageDiaryChanges(previous: Diary, next: Diary): Diary {
+export type MealMutation = { day: string; id: string; flow: MealChange };
+
+export function stageDiaryChanges(previous: Diary, next: Diary, mutation?: MealMutation): Diary {
   if (previous.days === next.days && previous.plan === next.plan) return next;
   const state = copyState(previous);
   const start = state.pending.length;
@@ -55,6 +58,11 @@ export function stageDiaryChanges(previous: Diary, next: Diary): Diary {
       }
       if (entry) queue(state, day, id, old ? "edit" : "create");
       else if (old) queue(state, day, id, "remove", old.name);
+      // One swap can remove several entries. Only its primary mutation carries the receipt correlation.
+      if (mutation?.day === day && mutation.id === id) {
+        const { action_id, surface } = mutation.flow;
+        state.pending[state.pending.length - 1].observation = { action_id, surface };
+      }
     }
   }
   return state.pending.length === start ? next : { ...next, activity: state };
@@ -123,13 +131,19 @@ export function diaryBatch(diary: Diary) {
   return { changes };
 }
 
-export function confirmDiary(diary: Diary, sent: ReturnType<typeof diaryBatch>, receipt: unknown): Diary {
+export function confirmDiary(diary: Diary, sent: ReturnType<typeof diaryBatch>, receipt: unknown,
+  confirmations?: Pending["observation"][]): Diary {
   const accepted = receipt && typeof receipt === "object" && "accepted" in receipt ? receipt.accepted : null;
   if (!Array.isArray(accepted) || accepted.length !== sent.changes.length ||
       sent.changes.some((change, i) => change.mutation_id !== accepted[i])) {
     throw new Error("Incomplete diary receipt.");
   }
   if (!diary.activity) return diary;
-  const pending = diary.activity.pending.filter(item => !accepted.includes(item.mutation_id));
+  const pending = diary.activity.pending.filter(item => {
+    if (!accepted.includes(item.mutation_id)) return true;
+    if (item.observation && item.action !== "import" && !item.schedule) confirmations?.push(item.observation);
+    return false;
+  });
+  if (pending.length === diary.activity.pending.length) return diary;
   return { ...diary, activity: { ...diary.activity, pending } };
 }

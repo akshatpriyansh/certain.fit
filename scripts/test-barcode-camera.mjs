@@ -18,7 +18,7 @@ let browser;
 before(async () => { browser = await chromium.launch({ channel: "chrome" }); });
 after(async () => browser?.close());
 
-async function scanner(t, { portrait = false, denied = false, fromMeal = false, delayed = false, lookup, photoMode } = {}) {
+async function diary(t, { portrait = false, denied = false, delayed = false, lookup, photoMode } = {}) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, serviceWorkers: "block" });
   t.after(() => page.close());
   page.setDefaultTimeout(8000);
@@ -46,7 +46,10 @@ async function scanner(t, { portrait = false, denied = false, fromMeal = false, 
     return route.abort();
   });
   await page.addInitScript(({ portrait, denied, delayed, invalid, other }) => {
-    window.webkit = { messageHandlers: { certainDiary: { postMessage() {} } } };
+    window.observations = [];
+    window.webkit = { messageHandlers: { certainDiary: { postMessage(message) {
+      if (message.action === "event") window.observations.push(message);
+    } } } };
     if (portrait) Object.defineProperty(window, "BarcodeDetector", { value: undefined });
     window.cameras = [];
     window.framesRead = 0;
@@ -85,12 +88,51 @@ async function scanner(t, { portrait = false, denied = false, fromMeal = false, 
     };
   }, { portrait, denied, delayed, invalid, other });
   await page.goto(`${origin}/app/nutrition?native=1`);
-  if (fromMeal) {
-    await page.locator(".ml-actions").getByText("Log meal").click();
-    await page.getByRole("button", { name: "Scan barcode", exact: true }).click();
-  } else await page.locator(".ml-actions").getByText("Scan", { exact: true }).click();
+  assert.deepEqual(await page.evaluate(() => window.observations), []);
   return { page, requests, errors };
 }
+
+async function scanner(t, options = {}) {
+  const { page, requests, errors } = await diary(t, options);
+  if (options.fromMeal) {
+    await page.locator(".ml-actions").getByText("Log meal").click();
+    await page.getByRole("button", { name: "Scan barcode", exact: true }).click();
+  } else await page.locator(".ml-actions").getByRole("button", { name: "Scan", exact: true }).click();
+  return { page, requests, errors };
+}
+
+test("a parked diary accepts the current Home plan immediately, links undo and refuses stale versions", async t => {
+  const { page, errors } = await diary(t);
+  await page.waitForFunction(() => typeof window.__certainHomeMeal === "function");
+  const result = await page.evaluate(() => {
+    const now = new Date();
+    const day = new Date(+now - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+    const meal = { meal_id: "lunch", name: "PRIVATE", slot: "Lunch", links: [],
+      totals: { kcal: 402, protein_g: 20, carbs_g: 40, fat_g: 18 } };
+    const plan = { version: 8, nutritionPlan: { start_date: day, end_date: day, diet_version: 3, days: [{ date: day, meals: [meal] }] } };
+    window.webkit.messageHandlers.certainDiaryActivity = {
+      postMessage: async raw => JSON.stringify({ accepted: JSON.parse(raw).changes.map(c => c.mutation_id) }),
+    };
+    window.__certainCoachNutritionPlan = plan;
+    window.dispatchEvent(new CustomEvent("certain:coach-nutrition-plan", { detail: plan }));
+    const request = { day, mealID: "lunch", planVersion: 8, dietVersion: 3, entryID: crypto.randomUUID().toUpperCase(), action: "log" };
+    const log = window.__certainHomeMeal(request);
+    const undo = window.__certainHomeMeal({ ...request, action: "undo" });
+    const stale = window.__certainHomeMeal({ ...request, dietVersion: 1, entryID: crypto.randomUUID() });
+    return { log, undo, stale, events: window.observations, count: JSON.parse(localStorage.getItem("certain:nutrition:v1")).days[day].entries.length };
+  });
+  assert.equal(result.log.saved, true);
+  assert.equal(result.undo.saved, true);
+  assert.equal(result.stale.saved, false);
+  assert.equal(result.count, 0);
+  assert.deepEqual(result.events.map(e => e.eventName), ["usage.meal_requested", "usage.meal_saved",
+    "usage.meal_requested", "usage.meal_removed", "usage.meal_requested", "usage.meal_failed"]);
+  assert.equal(result.events[3].payload.parent_id, result.events[1].payload.action_id);
+  assert.notEqual(result.events[3].payload.action_id, result.events[1].payload.action_id);
+  assert.ok(result.events.every(e => e.payload.surface === "home_shortcut"));
+  assert.doesNotMatch(JSON.stringify(result.events), /PRIVATE/);
+  assert.deepEqual(errors, []);
+});
 
 for (const portrait of [false, true]) {
   test(`live ${portrait ? "portrait ZXing" : "landscape"} feed reads only a valid in-frame code and opens Review once`, async t => {
@@ -136,6 +178,8 @@ test("a late camera permission grant cannot restart a dismissed scanner", async 
   await page.locator(".nt-camera video").waitFor({ state: "detached" });
   await page.evaluate(() => window.grant());
   await page.waitForFunction(() => window.cameras[0].readyState === "ended");
+  assert.deepEqual(await page.evaluate(() => window.observations.map(m => m.eventName)),
+    ["usage.meal_logger_opened", "usage.meal_exited"]);
   assert.deepEqual(requests, []);
   assert.deepEqual(errors, []);
 });
@@ -146,6 +190,12 @@ test("denied camera access offers a working number fallback without a photo", as
   await page.getByLabel("Barcode number").fill(code);
   await page.getByRole("button", { name: "Look up barcode" }).click();
   await page.locator('.ml-dialog[data-mode="Review"]').waitFor();
+  const events = await page.evaluate(() => window.observations);
+  assert.deepEqual(events.map(e => e.eventName), ["usage.meal_logger_opened", "usage.meal_result",
+    "usage.meal_result", "usage.meal_reviewed"]);
+  assert.deepEqual(events.slice(1, 3).map(e => e.payload.outcome), ["denied", "matched"]);
+  assert.equal(new Set(events.map(e => e.payload.action_id)).size, 1);
+  assert.doesNotMatch(JSON.stringify(events), /3017620422003|Hazelnut|https:|calories/);
   assert.deepEqual(requests, [`/api/v3/product/${code}`]);
   assert.deepEqual(errors, []);
 });
@@ -161,6 +211,38 @@ test("a missing product keeps the scanned number and lets the member scan again"
   await page.getByRole("button", { name: "Scan again" }).click();
   await page.waitForFunction(() => window.cameras.length === 2);
   assert.deepEqual(requests, [`/api/v3/product/${code}`]);
+  assert.deepEqual(errors, []);
+});
+
+test("a reviewed scan is not a save, and only a matching diary receipt confirms it", async t => {
+  const { page, errors } = await scanner(t);
+  await page.waitForFunction(() => window.framesRead > 0);
+  await page.evaluate(pattern => { window.bars = pattern; }, valid);
+  const review = page.locator('.ml-dialog[data-mode="Review"]');
+  await review.locator(".ml-market-options button").filter({ hasText: "15 g" }).click();
+  const names = () => page.evaluate(() => window.observations.map(e => e.eventName));
+  const reviewStages = ["usage.meal_logger_opened", "usage.meal_result", "usage.meal_reviewed", "usage.meal_corrected"];
+  assert.deepEqual(await names(), reviewStages);
+  await page.evaluate(() => {
+    window.webkit.messageHandlers.certainDiaryActivity = {
+      postMessage: raw => new Promise(resolve => {
+        const accepted = JSON.parse(raw).changes.map(c => c.mutation_id);
+        window.confirmEntries = () => resolve(JSON.stringify({ accepted }));
+      }),
+    };
+  });
+  await review.getByRole("button", { name: "Save", exact: true }).click();
+  await page.waitForFunction(() => Boolean(window.confirmEntries));
+  const savedStages = [...reviewStages, "usage.meal_requested", "usage.meal_saved"];
+  assert.deepEqual(await names(), savedStages);
+  await page.evaluate(() => window.confirmEntries());
+  await page.waitForFunction(() => window.observations.some(m => m.eventName === "usage.meal_confirmed"));
+  const events = await page.evaluate(() => window.observations);
+  assert.deepEqual(events.map(e => e.eventName), [...savedStages, "usage.meal_confirmed"]);
+  assert.equal(new Set(events.map(e => e.payload.action_id)).size, 1);
+  assert.ok(events.every(e => /^[\w-]{8}$/.test(e.payload.web_build)));
+  assert.ok(Number.isInteger(events.find(e => e.eventName === "usage.meal_saved").payload.elapsed_ms));
+  assert.doesNotMatch(JSON.stringify(events), /3017620422003|Hazelnut|https:|calories/);
   assert.deepEqual(errors, []);
 });
 

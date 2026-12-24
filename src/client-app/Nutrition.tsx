@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { flushSync } from "react-dom";
 import { ArrowDownRight, ArrowUpRight, BookOpen, CalendarDays, Check, ChefHat, ChevronLeft, ChevronRight, Clock, Coffee, Copy, ExternalLink, Leaf, Play, Plus, Share2, ShoppingBag, SlidersHorizontal, Soup, Sun, Undo2, Utensils } from "lucide-react";
 import { useLocation, useSearchParams } from "react-router-dom";
@@ -6,7 +6,8 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { loadCatalog, watchCatalog } from "./nutrition/catalog-cache";
 import { rememberFood, savePersonalRecipe } from "./nutrition/food-library";
 import { resumeDiscoveries } from "./nutrition/food-resolution";
-import { type DiaryDestination, diaryActivityBridge, foodLibraryBridge, listenForDiaryDestination, listenForHomeMeals, memberFeatures, nativePlan, openMealFeedback, publishNativeEvent, publishNativeTargets } from "./app-host";
+import { type DiaryDestination, type MealChange, type MealFlow, type MealSurface, diaryActivityBridge, foodLibraryBridge, listenForDiaryDestination, listenForHomeMeals, memberFeatures, nativePlan, observe, openMealFeedback, publishNativeEvent, publishNativeTargets } from "./app-host";
+import { shareShoppingList } from "./nutrition/shopping-share";
 import bowlImage from "./nutrition/assets/meal-bowl.webp";
 import {
   approxWeightMass, buildWeeklyShoppingList, classifyMealLink, cleanIngredientName, diaryEntryGroups, flattenMealIngredients,
@@ -136,7 +137,8 @@ function NutritionSummary({ totals, empty, targets, onDetails }: {
   );
 }
 
-function NutrientBreakdown({ diary, day, totals }: { diary: Diary; day: string; totals: NutrientTotals }) {
+function NutrientBreakdown({ diary, day, totals, visit }: { diary: Diary; day: string; totals: NutrientTotals; visit: string }) {
+  const expanded = useRef(false);
   const { completedDays, metrics } = nutrientTrends(diary.days, day > dayKey() ? dayKey() : day);
   const lows = metrics.filter((metric) => metric.low);
   const anyAverage = metrics.some((metric) => metric.average !== undefined);
@@ -156,7 +158,12 @@ function NutrientBreakdown({ diary, day, totals }: { diary: Diary; day: string; 
             : <p className="nt-muted">Log food on at least {minimumCompleteDays} days to see trends. We skip days with missing values for that nutrient.</p>}
         <div className="nt-trend-list">
           {metrics.map((metric) => (
-            <details className="nt-disclosure" key={metric.key}>
+            <details className="nt-disclosure" key={metric.key} onToggle={event => {
+              if (!expanded.current && event.currentTarget.open) {
+                expanded.current = true;
+                observe("nutrient_detail", { surface: "nutrition", section: "nutrients", action_id: visit });
+              }
+            }}>
               <summary>
                 <span>{nutrientInfo[metric.key].label}{metric.low && <small className="nt-low">Low in log</small>}</span>
                 <span>{metric.average === undefined ? "Not enough data" : `${number(metric.average, 2)} ${nutrientInfo[metric.key].unit}/day`} <ChevronRight size={15} aria-hidden="true" /></span>
@@ -216,7 +223,7 @@ function EmbeddedMealLink({ link, meal, day }: { link: CoachMealLink; meal: Coac
   const notifyLinkOpened = (mode: "inline_embed" | "external") => {
     publishNativeEvent(
       "nutrition.recipe_link_opened",
-      { day, slot: meal.slot, meal_name: meal.name, url: info.url, host: info.host, mode },
+      { day, slot: meal.slot, mode, surface: memberFeatures().mealSheet ? "home_sheet" : "diary" },
       "coach_meal",
       meal.meal_id,
     );
@@ -509,7 +516,11 @@ function CoachMealModal({
               key={tab}
               type="button"
               aria-pressed={modalTab === tab}
-              onClick={() => setModalTab(tab)}
+              onClick={() => {
+                if (modalTab !== tab) observe("meal_detail", { surface: nativeSheet ? "home_sheet" : "diary",
+                  section: tab === "Recipe" ? "recipe" : "ingredients" });
+                setModalTab(tab);
+              }}
             >
               {tab}
             </button>
@@ -641,10 +652,12 @@ function WeeklyShoppingPanel({
   coachPlan,
   diary,
   day,
+  visit,
 }: {
   coachPlan: CoachNutritionEnvelope | null;
   diary: Diary;
   day: string;
+  visit: string;
 }) {
   const coachShopping = buildWeeklyShoppingList(coachPlan, day);
 
@@ -709,35 +722,27 @@ function WeeklyShoppingPanel({
   }, [storageKey]);
 
   function toggleItem(key: string) {
-    setCheckedKeys((prev) => {
-      const next = prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key];
-      try {
-        localStorage.setItem(storageKey, JSON.stringify(next));
-      } catch {
-        // Ignore storage quota errors
-      }
-      return next;
-    });
+    const checked = checkedKeys.includes(key);
+    const next = checked ? checkedKeys.filter(k => k !== key) : [...checkedKeys, key];
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(next));
+    } catch {
+      setCopiedNotice("Couldn’t save the shopping list. Check storage permissions or available space.");
+      return;
+    }
+    setCheckedKeys(next);
+    observe("shopping_item", { surface: "shopping", action: checked ? "uncheck" : "check", action_id: visit });
   }
 
   async function shareOrCopyList() {
     const header = `Kitchen List (${formatDay(monday)} – ${formatDay(sunday)})`;
     const lines = items.map((it) => `${checkedKeys.includes(it.key) ? "✓" : "•"} ${it.name}: ${it.quantityLabel}`);
     const text = `${header}\n${lines.join("\n")}`;
-    publishNativeEvent("nutrition.shopping_list_shared", { monday, items_count: items.length }, "shopping_list", monday);
-    if (typeof navigator !== "undefined" && navigator.share) {
-      try {
-        await navigator.share({ title: header, text });
-        return;
-      } catch {
-        // User cancelled share sheet or unavailable
-      }
-    }
-    if (typeof navigator !== "undefined" && navigator.clipboard) {
-      await navigator.clipboard.writeText(text);
-      setCopiedNotice("Copied weekly list to clipboard.");
-      setTimeout(() => setCopiedNotice(""), 2500);
-    }
+    const outcome = await shareShoppingList(header, text, navigator);
+    setCopiedNotice(outcome === "copied" ? "Copied weekly list to clipboard." :
+      outcome === "failed" ? "Couldn’t share this list. Please try again." :
+        outcome === "unavailable" ? "Sharing is unavailable on this device." : "");
+    if (outcome === "copied") setTimeout(() => setCopiedNotice(""), 2500);
   }
 
   const doneCount = items.filter((i) => checkedKeys.includes(i.key)).length;
@@ -795,11 +800,19 @@ function WeeklyShoppingPanel({
   );
 }
 
+function plannedFlow(change: PlannedMealChange, surface: MealSurface): MealChange {
+  const undo = change.action === "undo";
+  return { action_id: undo ? crypto.randomUUID() : change.entryID, parent_id: undo ? change.entryID : undefined,
+    surface, method: "planned", action: change.action };
+}
+
 function savePlannedMeal(changeDiary: ChangeDiary, day: string, meal: CoachPlanMeal,
-  plan: CoachNutritionEnvelope, change: PlannedMealChange) {
-  const error = changeDiary(current => changePlannedMeal(current, day, meal, plan, change));
+  plan: CoachNutritionEnvelope, change: PlannedMealChange, surface: MealSurface) {
+  const error = changeDiary(current => changePlannedMeal(current, day, meal, plan, change), {
+    day, id: change.entryID, flow: plannedFlow(change, surface),
+  });
   if (!error) publishNativeEvent(change.action === "undo" ? "nutrition.meal_uncompleted" : "nutrition.meal_completed",
-    { day, slot: meal.slot, meal_name: meal.name, kcal: meal.totals.kcal }, "coach_meal", meal.meal_id);
+    { day, slot: meal.slot, surface, action: change.action }, "coach_meal", meal.meal_id);
   return error;
 }
 
@@ -821,7 +834,8 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
   const [params, setParams] = useSearchParams();
   const location = useLocation();
   const [view, setView] = useState<Panel>("Diary");
-  const [picker, setPicker] = useState<{ slot: MealSlot; mode: LoggerMode; offplanTag?: string; entry?: DiaryEntry }>();
+  const [sectionVisit, setSectionVisit] = useState<string>();
+  const [picker, setPicker] = useState<{ slot: MealSlot; mode: LoggerMode; flow: MealFlow; offplanTag?: string; entry?: DiaryEntry }>();
   const [selection, setSelection] = useState<MealSelection>();
   const [features, setFeatures] = useState(memberFeatures);
   const [destination, setDestination] = useState<DiaryDestination>();
@@ -852,9 +866,14 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
     const meal = request.day === dayKey() && plan && plan.version === request.planVersion && plan.dietVersion === request.dietVersion
       && coachPlan?.version === request.planVersion && coachPlan.dietVersion === request.dietVersion
       ? resolveCoachNutritionDay(plan, request.day)?.meals.find(row => row.meal_id === request.mealID) : undefined;
-    if (!meal) return { saved: false, error: "This meal is no longer on today’s plan. Review it in Nutrition." };
+    if (!meal) {
+      const flow = plannedFlow(request, "home_shortcut");
+      observe("meal_requested", flow);
+      observe("meal_failed", { ...flow, outcome: "invalid" });
+      return { saved: false, error: "This meal is no longer on today’s plan. Review it in Nutrition." };
+    }
     // A parked WebView may not get another render frame until Nutrition is opened.
-    const error = flushSync(() => savePlannedMeal(changeDiary, request.day, meal, plan, request));
+    const error = flushSync(() => savePlannedMeal(changeDiary, request.day, meal, plan, request, "home_shortcut"));
     return error ? { saved: false, error } : { saved: true };
   }), [changeDiary, coachPlan]);
   const [error, setError] = useState("");
@@ -879,6 +898,14 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
     ? resolveCoachNutritionDay(coachPlan, destination.day)?.meals.find(meal => meal.meal_id === destination.mealID)
     : undefined;
   const requestedID = requestedMeal?.meal_id;
+  const surface = features.mealSheet ? "home_sheet" : "diary";
+  const lastOpened = useRef<DiaryDestination>();
+  useEffect(() => {
+    if (!requestedMeal || !destination || lastOpened.current === destination || picker || editingTargets) return;
+    lastOpened.current = destination;
+    publishNativeEvent("nutrition.meal_opened", { day: destination.day, slot: requestedMeal.slot, surface },
+      "coach_meal", requestedMeal.meal_id);
+  }, [destination, requestedMeal, surface, picker, editingTargets]);
   const samePlan = selection?.kind !== "entry" && selection?.version === coachPlan?.version;
   const modalMeal = features.mealSheet ? requestedMeal :
     selection?.kind === "plan" && samePlan ? coachDay?.meals.find(meal => meal.meal_id === selection.id) : undefined;
@@ -923,34 +950,44 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
   function openMeal(meal: CoachPlanMeal) {
     setError("");
     setSelection({ kind: "plan", day, version: coachPlan?.version, id: meal.meal_id });
-    publishNativeEvent("nutrition.meal_opened", { day, slot: meal.slot, meal_name: meal.name }, "coach_meal", meal.meal_id);
+    publishNativeEvent("nutrition.meal_opened", { day, slot: meal.slot, surface }, "coach_meal", meal.meal_id);
+  }
+
+  function startLogger(mode: LoggerMode, slot: MealSlot, entry?: DiaryEntry, offplanTag?: string) {
+    const flow: MealFlow = { action_id: crypto.randomUUID(), surface,
+      method: entry ? "edit" : mode === "Recipes" ? "recipe" : mode === "Scan" ? "scan" : "describe" };
+    observe("meal_logger_opened", { ...flow, action: entry ? "edit" : offplanTag ? "swap" : "log" });
+    setPicker({ slot, mode, flow, entry, offplanTag });
   }
 
   function openLogger(mode: LoggerMode, slot = defaultPickerSlot) {
     setSelection(undefined);
     setError("");
-    setPicker({ slot, mode });
+    startLogger(mode, slot);
   }
 
   function openLoggedMeal(item: DiaryEntry, confirmDelete = false) {
     setError("");
+    if (!confirmDelete) observe("meal_detail", { surface });
     setSelection({ kind: "entry", day, id: item.id, confirmDelete });
   }
 
   function editLoggedMeal(item: DiaryEntry) {
     setError("");
     if (selection?.kind === "entry" && selection.confirmDelete) openLoggedMeal(item);
-    setPicker({ mode: "Describe", entry: item, slot: item.slot });
+    startLogger("Describe", item.slot, item);
   }
 
   function deleteLoggedMeal(item: DiaryEntry) {
-    const result = changeDiary(current => reviseEntry(current, day, item, null));
+    const result = changeDiary(current => reviseEntry(current, day, item, null), {
+      day, id: item.id, flow: { action_id: crypto.randomUUID(), surface, method: "edit", action: "remove" },
+    });
     setError(result ?? "");
     if (result) return;
     closeMeal();
     setStatus(`${item.name} deleted.`);
     publishNativeEvent("nutrition.diary_food_removed",
-      { day, slot: item.slot, name: item.name, calories: Math.round(item.nutrients.calories) }, "diary_entry", item.id);
+      { day, slot: item.slot, surface }, "diary_entry", item.id);
   }
 
   function togglePlannedMeal(meal: CoachPlanMeal) {
@@ -959,7 +996,7 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
     const change: PlannedMealChange = loggedEntry ? { action: "undo", entryID: loggedEntry.id }
       : swaps.length ? { action: "replace", entryID: crypto.randomUUID(), swapIDs: swaps.map(entry => entry.id) }
         : { action: "log", entryID: crypto.randomUUID() };
-    const err = savePlannedMeal(changeDiary, day, meal, coachPlan, change);
+    const err = savePlannedMeal(changeDiary, day, meal, coachPlan, change, surface);
     setError(err ?? "");
     if (err) return;
     closeMeal();
@@ -984,10 +1021,22 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
     setStatus("");
   }
 
-  function saveMeal(entry: MealEntry, keep: boolean, stayInReview: boolean) {
+  function showSection(next: Panel) {
+    if (next === view) return;
+    const visit = crypto.randomUUID();
+    observe("nutrition_section", { surface: "nutrition", action_id: visit,
+      section: next === "Diary" ? "diary" : next === "Shopping" ? "shopping" : "nutrients" });
+    setSectionVisit(visit);
+    setView(next);
+  }
+
+  function saveMeal(entry: MealEntry, keep: boolean, stayInReview: boolean, flow: MealFlow) {
     const { offplanTag, entry: editing } = picker;
     const replacing = coachDay?.meals.find(meal => `offplan:${meal.meal_id}` === offplanTag);
-    if (offplanTag && (!replacing || !modalMeal)) return "Your plan changed. Reopen the meal before adding a swap.";
+    if (offplanTag && (!replacing || !modalMeal)) {
+      observe("meal_failed", { ...flow, action: "swap", outcome: "invalid" });
+      return "Your plan changed. Reopen the meal before adding a swap.";
+    }
     const { meal: recipe } = entry;
     const taggedEntry: DiaryEntry = offplanTag
       ? { ...entry, plannedMeal: offplanTag.slice(0, 70), ...mealAttribution(coachPlan) }
@@ -1011,24 +1060,15 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
         };
       }
       return withEntry(base, day, taggedEntry);
-    });
+    }, { day, id: editing?.id ?? taggedEntry.id, flow: { ...flow, action: editing ? "edit" : offplanTag ? "swap" : "log" } });
     if (!result) {
       if (!stayInReview) setView("Diary");
       setStatus(`${taggedEntry.slot} ${editing ? "updated" : "saved"} · ${number(taggedEntry.nutrients.calories, 0)} kcal${keep ? " · Saved to Recipes" : ""}`);
-      if (keep) publishNativeEvent("nutrition.recipe_saved", { servings: recipe.servings }, "recipe", recipe.id);
+      if (keep) publishNativeEvent("nutrition.recipe_saved", { servings: recipe.servings, surface,
+        action: diary.recipes.some(r => r.id === recipe.id) ? "edit" : "create" }, "recipe", recipe.id);
       publishNativeEvent(
         offplanTag ? "nutrition.offplan_swap_logged" : editing ? "nutrition.diary_food_edited" : "nutrition.diary_food_added",
-        {
-          day,
-          slot: taggedEntry.slot,
-          name: taggedEntry.name,
-          portion: taggedEntry.portion,
-          calories: Math.round(taggedEntry.nutrients.calories || 0),
-          ...Object.fromEntries(macros.flatMap(key => {
-            const amount = taggedEntry.nutrients[key];
-            return amount === undefined ? [] : [[`${key}_g`, Math.round(amount * 10) / 10]];
-          })),
-        },
+        { day, slot: taggedEntry.slot, surface },
         offplanTag ? "coach_meal" : "diary_entry",
         editing?.id ?? taggedEntry.id,
       );
@@ -1080,10 +1120,13 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
           swappedEntries={data.entries.filter(entry => matchesSwap(entry, modalMeal))}
           onClose={closeMeal}
           error={error}
-          onFeedback={features.mealFeedback ? () => openMealFeedback(day, modalMeal.meal_id) : undefined}
+          onFeedback={features.mealFeedback ? () => {
+            observe("meal_feedback", { surface });
+            openMealFeedback(day, modalMeal.meal_id);
+          } : undefined}
           onToggleAteAsPlanned={() => togglePlannedMeal(modalMeal)}
           onSwapOffPlan={() => {
-            setPicker({ slot: modalMeal.slot, mode: "Describe", offplanTag: `offplan:${modalMeal.meal_id}` });
+            startLogger("Describe", modalMeal.slot, undefined, `offplan:${modalMeal.meal_id}`);
           }}
           onEditSwap={editLoggedMeal}
           onRemoveSwap={deleteLoggedMeal}
@@ -1091,12 +1134,13 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
       )}
 
       {picker && <MealLogger catalog={catalog} recipes={diary.recipes} days={diary.days} initialMode={picker.mode} initialSlot={picker.slot}
-        date={day === today ? "Today" : formatDay(day)} existing={picker.entry?.meal}
+        date={day === today ? "Today" : formatDay(day)} existing={picker.entry?.meal} flow={picker.flow}
         slots={picker.offplanTag || picker.entry?.plannedMeal ? [picker.slot] : activeSlots}
         close={() => setPicker(undefined)} save={saveMeal}
         saveRecipe={(recipe) => {
           const err = changeDiary((current) => savePersonalRecipe(current, recipe));
-          if (!err) publishNativeEvent("nutrition.recipe_saved", { name: recipe.name, servings: recipe.servings }, "recipe", recipe.id);
+          if (!err) publishNativeEvent("nutrition.recipe_saved", { servings: recipe.servings, surface: "library",
+            action: diary.recipes.some(r => r.id === recipe.id) ? "edit" : "create" }, "recipe", recipe.id);
           return err;
         }} />}
     </>
@@ -1131,13 +1175,13 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
 
       <div className="nt-switch nt-switch-three" role="group" aria-label="Nutrition view">
         {(["Diary", "Shopping", "Nutrients"] as const).map((item) => (
-          <button key={item} type="button" aria-pressed={view === item} onClick={() => setView(item)}>{item}</button>
+          <button key={item} type="button" aria-pressed={view === item} onClick={() => showSection(item)}>{item}</button>
         ))}
       </div>
       {view === "Diary" && <NutritionSummary totals={totals} empty={!data.entries.length}
-        targets={diary.targets} onDetails={() => setView("Nutrients")} />}
+        targets={diary.targets} onDetails={() => showSection("Nutrients")} />}
       {view === "Diary" && alertCount > 0 && (
-        <button type="button" className="nt-trend-alert" onClick={() => setView("Nutrients")}>
+        <button type="button" className="nt-trend-alert" onClick={() => showSection("Nutrients")}>
           <ArrowDownRight size={17} aria-hidden="true" />
           {alertCount} {alertCount === 1 ? "nutrient" : "nutrients"} trending low in your log
           <ChevronRight className="nt-alert-arrow" size={16} aria-hidden="true" />
@@ -1150,11 +1194,11 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
       {error && <p className="nt-error" role="alert">{error}</p>}
 
       {view === "Shopping" ? (
-        <WeeklyShoppingPanel coachPlan={coachPlan} diary={diary} day={day} />
+        <WeeklyShoppingPanel coachPlan={coachPlan} diary={diary} day={day} visit={sectionVisit} />
       ) : view === "Nutrients" ? (
         <>
           <p className="nt-muted">From logged meals only. Planned food is not counted until you log it.</p>
-          <NutrientBreakdown diary={diary} day={day} totals={totals} />
+          <NutrientBreakdown diary={diary} day={day} totals={totals} visit={sectionVisit} />
         </>
       ) : <>
         {coachPlan && !coachDay && <p className="nt-muted">No coach meals scheduled for this date.</p>}
@@ -1218,11 +1262,16 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
       {mealDialogs}
       {editingTargets && <TargetsEditor targets={diary.targets} editable={canEditTargets} close={() => setEditingTargets(false)}
         save={(targets) => {
-          const err = changeDiary((current) => ({ ...current, targets: { ...current.targets, fiber: targets.fiber,
-            ...(canEditTargets && { calories: targets.calories, protein: targets.protein }) } }));
+          let changed: string[] = [];
+          const err = changeDiary(current => {
+            const next = { ...current.targets, fiber: targets.fiber,
+              ...(canEditTargets && { calories: targets.calories, protein: targets.protein }) };
+            changed = (["calories", "protein", "fiber"] as const).filter(k => current.targets[k] !== next[k]);
+            return changed.length ? { ...current, targets: next } : current;
+          });
           if (!err && canEditTargets) publishNativeTargets(targets.calories, targets.protein);
-          if (!err) publishNativeEvent("nutrition.diary_targets_edited", { calories: targets.calories, protein: targets.protein,
-            fat: targets.fat ?? null, carbs: targets.carbs ?? null, fiber: targets.fiber ?? null }, "targets", day);
+          if (!err && changed.length) publishNativeEvent("nutrition.diary_targets_edited",
+            { changed_fields: changed, surface: "diary", action_id: crypto.randomUUID() }, "targets", day);
           return err;
         }} />}
     </div>

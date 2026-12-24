@@ -68,6 +68,26 @@ test("diary receipts survive an offline edit and deletion without replacing the 
   assert.deepEqual(latest.days[day].entries, []);
 });
 
+test("an offline meal swap links one validated receipt, never the old entry, import, or replay", () => {
+  const { stageDiaryChanges, diaryBatch, confirmDiary } = load("diary-activity");
+  const day = "2026-12-10";
+  const first = { id: "old", slot: "Snack", name: "Food", portion: "1", nutrients: { calories: 30 } };
+  const next = { ...first, id: "new" };
+  const flow = { action_id: crypto.randomUUID(), method: "planned", action: "replace", surface: "home_sheet" };
+  const staged = stageDiaryChanges(withEntry(emptyDiary, day, first), withEntry(emptyDiary, day, next),
+    { day, id: next.id, flow });
+  const reopened = diarySchema.parse(JSON.parse(JSON.stringify(staged)));
+  const sent = diaryBatch(reopened), confirmed = [];
+  assert.deepEqual(sent.changes.map(c => c.action), ["import", "remove", "create"]);
+  assert.doesNotMatch(JSON.stringify(sent), /observation|action_id|home_sheet/);
+  assert.throws(() => confirmDiary(reopened, sent, { accepted: [] }, confirmed), /receipt/);
+  assert.equal(confirmed.length, 0);
+  const receipt = { accepted: sent.changes.map(c => c.mutation_id) };
+  const saved = confirmDiary(reopened, sent, receipt, confirmed);
+  confirmDiary(saved, sent, receipt, confirmed);
+  assert.deepEqual(confirmed, [{ action_id: flow.action_id, surface: "home_sheet" }]);
+});
+
 test("diary imports are paged, day-scoped and preserve missing nutrient coverage without inventing ingredients", () => {
   const { stageDiaryImport, diaryBatch, confirmDiary } = load("diary-activity");
   const entry = { id: "meal", slot: "Snack", name: "Food", portion: "1", nutrients: { calories: 30, partial: ["protein"] } };
@@ -119,6 +139,37 @@ test("only a current diary reply handler replaces the old add/edit signals; open
   delete handlers.certainDiary;
   assert.equal(diaryActivityBridge(), undefined);
   assert.deepEqual(messages.map(m => m.eventName), ["nutrition.diary_food_added","nutrition.meal_opened"]);
+});
+
+test("only explicit share or copy completions count, even with a bridge attached after prewarming", async t => {
+  const handlers = {}, messages = [];
+  globalThis.window = { location: { search: "?native=1" }, webkit: { messageHandlers: handlers } };
+  t.after(() => { delete globalThis.window; modules.delete("../app-host"); modules.delete("shopping-share"); });
+  const { shareShoppingList } = load("shopping-share");
+  const { observe } = load("../app-host");
+  handlers.certainDiary = { postMessage: m => messages.push(m) };
+  assert.equal(messages.length, 0);
+  let copies = 0;
+  const clipboard = { writeText: async () => { copies++; } };
+  const share = host => shareShoppingList("PRIVATE", "PRIVATE", host);
+  assert.equal(await share({ clipboard, share: async () => { throw new DOMException("Cancelled", "AbortError"); } }), "cancelled");
+  assert.equal(await share({ clipboard, share: async () => { throw new Error("PRIVATE"); } }), "failed");
+  assert.equal(copies, 0);
+  assert.equal(await share({ clipboard }), "copied");
+  assert.equal(copies, 1);
+  assert.equal(await share({ share: async () => {} }), "shared");
+  assert.equal(await share({}), "unavailable");
+  for (let i = 0; i < 10; i += 2) {
+    assert.equal(messages[i].eventName, "usage.shopping_share_requested");
+    assert.equal(messages[i+1].eventName, "usage.shopping_share_result");
+    assert.equal(messages[i].payload.action_id, messages[i+1].payload.action_id);
+  }
+  assert.equal(new Set(messages.map(m => m.payload.action_id)).size, 5);
+  observe("meal_result", { surface: "diary", method: "PRIVATE", text: "PRIVATE", outcome: "ready" });
+  assert.doesNotMatch(JSON.stringify(messages), /PRIVATE/);
+  delete handlers.certainDiary;
+  observe("meal_reviewed", { surface: "diary" });
+  assert.equal(messages.length, 11);
 });
 
 test("Mac meal preflight is loopback-only and never replaces an active WebKit handler", async t => {

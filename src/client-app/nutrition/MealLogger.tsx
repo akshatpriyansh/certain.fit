@@ -4,7 +4,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { planningPrefix } from "../../../lib/meal-guard.js";
 import { lunaCategory } from "../../../lib/luna-nutrition.js";
 import { amountFromServing } from "../../../lib/food-package.js";
-import { foodResolutionBridge, pilotFoodBridge, pilotLunaDiagnostics, setDiarySheetVisible } from "../app-host";
+import { foodResolutionBridge, observe, pilotFoodBridge, pilotLunaDiagnostics, setDiarySheetVisible, type MealFlow, type MealMethod } from "../app-host";
 import BarcodeLookup from "./BarcodeLookup";
 import LabelScanner from "./LabelScanner";
 import { CatalogDetails, FoodSearch, ManualFood, RecipeBuilder, RecipeIcon, RecipeVideo, type Catalog } from "./FoodPicker";
@@ -38,8 +38,9 @@ type Props = {
   slots: MealSlot[];
   date: string;
   existing?: Recipe;
+  flow: MealFlow;
   close: () => void;
-  save: (entry: MealEntry, keep: boolean, stayInReview: boolean) => string | null;
+  save: (entry: MealEntry, keep: boolean, stayInReview: boolean, flow: MealFlow) => string | null;
   saveRecipe: (recipe: Recipe) => string | null;
 };
 
@@ -510,7 +511,11 @@ function useMealViewport(dialog: HTMLDivElement | null) {
   }, [dialog]);
 }
 
-export default function MealLogger({ catalog, recipes, days, initialMode, initialSlot, slots, date, existing, close, save, saveRecipe }: Props) {
+const inputMethods: Partial<Record<Panel, MealMethod>> = {
+  Scan: "barcode", Manual: "manual", Search: "search", Label: "label", Recipes: "recipe", Describe: "describe",
+};
+
+export default function MealLogger({ catalog, recipes, days, initialMode, initialSlot, slots, date, existing, flow, close: dismiss, save, saveRecipe }: Props) {
   const usual = useMemo(() => guide.usualChoices(days), [days]);
   const mealFoods = useMemo(() => pilot ? [...catalog.foods, ...pilot.packages] : catalog.foods, [catalog.foods]);
   const searchCatalog = useMemo(() => pilot ? { ...catalog, foods: [...pilot.references, ...mealFoods] } : catalog, [catalog, mealFoods]);
@@ -552,18 +557,33 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
   const clarification = useRef<HTMLTextAreaElement>(null);
   const originalWeight = useRef<MealDraft>();
   const submitted = useRef(false);
+  const [source, setSource] = useState(flow.method);
+  const method = draft.lunaIntent ? "luna" : template ? "recipe" : source;
+  const reviewed = useRef(false);
+  const closed = useRef(false);
   const [saved, setSaved] = useState(false);
   const lookupBusy = useRef(false);
   const canDispatch = useRef(false);
   const [resolving, setResolving] = useState(false);
   const [checkingMeal, setCheckingMeal] = useState(false);
   const inReview = mode === "Review";
+  useEffect(() => {
+    if (!inReview || reviewed.current) return;
+    reviewed.current = true;
+    observe("meal_reviewed", { ...flow, method, outcome: previewOnly ? "preview" : "ready" });
+  }, [flow, inReview, method, previewOnly]);
+  function close() {
+    if (closed.current) return;
+    closed.current = true;
+    if (!submitted.current) observe(mode === "Discard" ? "meal_discarded" : "meal_exited", { ...flow, method });
+    dismiss();
+  }
   const describing = mode === "Describe";
   const composing = describing && !listed;
   const preparing = describing && listed && checkingMeal;
   const matchingPacks = describing && listed && !preparing && draft.rows.some(row => !!row.counted && !row.food);
   const input = useMealInput(composing ? description.trim() : describing || inReview ? edit.trim() : "",
-    composing ? undefined : draft.rows);
+    composing ? undefined : draft.rows, flow);
   const { credits, mealId } = input;
   const offerLuna = composing && credits && !mealId && (credits.remaining > 0 || input.retryFirst);
   const entryHint = offerLuna ? "" : credits && !mealId ?
@@ -701,6 +721,7 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
     }
   }
   function open(panel: Panel) {
+    if (inputMethods[panel]) observe("meal_method", { ...flow, method: inputMethods[panel] });
     if (panel === "Scan") setStartLive(true);
     else if (mode === "Scan") setStartLive(false);
     setError("");
@@ -728,6 +749,7 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
     setPath([...path.filter(panel => panel === "Describe" || panel === "Recipes"), "Review"]);
   }
   function update(next: MealDraft, note: string) {
+    observe("meal_corrected", { ...flow, method, action: "edit" });
     setHistory(prior => [...prior.slice(-19), draft]);
     setChange(note);
     setDraft(next);
@@ -735,6 +757,7 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
     setError("");
   }
   function undo() {
+    observe("meal_corrected", { ...flow, method, action: "undo" });
     const prior = history[history.length - 1];
     setDraft({ ...prior, rows: prior.rows.map(row =>
       row.lookup?.status === "pending" ? { ...row, lookup: undefined } : row) });
@@ -743,6 +766,11 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
     setError("");
   }
   function useFood(food: Food) {
+    const selected = inputMethods[mode];
+    if (selected) {
+      if (!draft.rows.length) setSource(selected);
+      observe("meal_result", { ...flow, method: selected, outcome: "matched" });
+    }
     const replacement = replaceLineFood(line, food);
     if (!line) replacement.attached = true;
     if (!path.includes("Review")) {
@@ -801,6 +829,7 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
   }
   function weight(index: number, amount: string, weighed = false) {
     if (originalWeight.current) {
+      observe("meal_corrected", { ...flow, method, action: "edit" });
       const before = originalWeight.current;
       setHistory(prior => [...prior.slice(-19), before]);
       originalWeight.current = undefined;
@@ -841,9 +870,12 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
     }
     notes.current?.blur();
     setError("");
+    const requested = allowLuna ? "luna" : "describe";
+    observe("meal_method", { ...flow, method: requested });
     const result = await input.screen(text, mealId ? priorDescription.current : undefined, allowLuna, !!mealId);
-    if (!result) return;
+    if (!result || closed.current) return;
     if (result.intent === "nutrition") {
+      observe("meal_result", { ...flow, method: "luna", outcome: "ready" });
       priorDescription.current = undefined;
       setListed(true);
       setAttempted(false);
@@ -852,7 +884,12 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
     }
     try {
       const { draft: meal, message } = screenMeal(text, result, priorDescription.current, false, guide);
-      if (!meal) { setError(message); notes.current?.focus(); return; }
+      if (!meal) {
+        observe("meal_result", { ...flow, method: requested, outcome: "no_result" });
+        setError(message); notes.current?.focus(); return;
+      }
+      setSource("describe");
+      observe("meal_result", { ...flow, method: "describe", outcome: "ready" });
       priorDescription.current = undefined;
       setDraft(meal);
       setFocusedRow(meal.rows.find(r => questions(r).length)?.id);
@@ -862,6 +899,7 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
       setJump(n => n + 1);
       return meal;
     } catch (reason) {
+      observe("meal_result", { ...flow, method: requested, outcome: "invalid" });
       setError(reason instanceof Error ? reason.message : "Check the ingredients and try again.");
       notes.current?.focus();
     }
@@ -922,6 +960,7 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
           setJump(n => n + 1);
         }
       } else {
+        observe("meal_corrected", { ...flow, method, action: "edit" });
         setDraft(next);
         setJump(n => n + 1);
       }
@@ -961,7 +1000,10 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
     const field = reply ? (inReview ? followUp.current : clarification.current) : notes.current;
     if (!field) return;
     setError("");
+    if (!listening) observe("meal_method", { ...flow, method: "dictation" });
     const text = await input.dictate(field);
+    if (listening || closed.current) return;
+    observe("meal_result", { ...flow, method: "dictation", outcome: text ? "ready" : "unavailable" });
     if (!text) return;
     const combined = [field.value.trim(), text].filter(Boolean).join(", ");
     if (reply) setEdit(combined);
@@ -998,7 +1040,7 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
   function confirm() {
     if (previewOnly || !ready || !preview?.entry || (existing && hasPreviewCalories) || submitted.current || busy || edit.trim()) return;
     submitted.current = true;
-    const problem = save(preview.entry, keep && !needsLabel && !hasPreviewCalories, !!draft.lunaIntent);
+    const problem = save(preview.entry, keep && !needsLabel && !hasPreviewCalories, !!draft.lunaIntent, { ...flow, method });
     if (problem) { submitted.current = false; setError(problem); }
     else if (draft.lunaIntent) {
       input.finishMeal();
@@ -1187,11 +1229,11 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
       </div>}
       {mode === "Label" && <div className="ml-scroll nt-stack ml-label-entry" onPointerDown={keepKeyboard}>
         <DialogTitle>Scan nutrition label</DialogTitle>
-        <LabelScanner initialName={manualName} onFood={useFood} />
+        <LabelScanner initialName={manualName} onFood={useFood} flow={flow} />
       </div>}
       {mode === "Scan" && <div className="ml-scroll nt-stack">
         <DialogTitle>Scan a barcode</DialogTitle>
-        <BarcodeLookup startLive={startLive} onFood={useFood} onManual={() => { setManualName(""); open("Manual"); }} />
+        <BarcodeLookup startLive={startLive} onFood={useFood} flow={flow} onManual={() => { setManualName(""); open("Manual"); }} />
         {input.support.scanLabel && <button className="ml-link" onClick={() => scanLabel()}><Camera />Scan nutrition label instead</button>}
         <button className="ml-link" onClick={() => { setLine(undefined); open("Search"); }}><Search />Find ingredient</button>
       </div>}

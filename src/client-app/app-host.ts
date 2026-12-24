@@ -1,4 +1,5 @@
 import type { NutrientTotals } from "./nutrition/model";
+import { usagePayload } from "../../lib/product-usage.js";
 
 type NativeMessageBridge = { postMessage: (message: unknown) => void };
 type FoodLibraryBridge = { postMessage: (batch: string) => Promise<string> };
@@ -234,4 +235,42 @@ export function publishNativeEvent(
     entityId: entityId ?? null,
     payload,
   });
+}
+
+export type MealMethod = "describe" | "luna" | "dictation" | "recipe" | "scan" | "barcode" | "label" | "search" | "manual" | "planned" | "edit";
+export type MealSurface = "diary" | "home_sheet" | "home_shortcut" | "programme";
+export type MealFlow = { action_id: string; surface: MealSurface; method: MealMethod };
+export type MealChange = MealFlow & { action: "log" | "edit" | "swap" | "replace" | "undo" | "remove"; parent_id?: string };
+type WebSignal = "meal_logger_opened" | "meal_method" | "meal_result" | "meal_reviewed" | "meal_corrected" |
+  "meal_discarded" | "meal_exited" | "meal_feedback" | "meal_detail" | "meal_requested" | "meal_saved" |
+  "meal_removed" | "meal_failed" | "meal_confirmed" | "nutrition_section" | "nutrient_detail" | "shopping_item" |
+  "shopping_share_requested" | "shopping_share_result" | "programme_action";
+type WebObservation = {
+  surface: MealSurface | "shopping" | "nutrition";
+  action_id?: string;
+  parent_id?: string;
+  elapsed_ms?: number;
+  method?: MealMethod;
+  action?: MealChange["action"] | "open" | "check" | "uncheck" | "save" | "export" | "import" | "day" | "week" | "select";
+  outcome?: "shared" | "copied" | "cancelled" | "failed" | "unavailable" | "invalid" | "no_result" | "matched" |
+    "preview" | "ready" | "saved" | "confirmed" | "pending" | "denied" | "rejected" | "limited";
+  section?: "shopping" | "diary" | "nutrients" | "ingredients" | "recipe";
+};
+
+export function observe(signal: WebSignal, fields: WebObservation) {
+  if (!isEmbeddedClient || !getBridge()) return;
+  const name = `usage.${signal}`;
+  const script = typeof document !== "undefined" && document.querySelector('script[type="module"][src^="/assets/app-"]');
+  const webBuild = script && /^\/assets\/app-([a-zA-Z0-9_-]{8})\.js$/.exec(script.getAttribute("src"))?.[1];
+  const payload = usagePayload(name, { ...fields, schema: 1, producer: "web", web_build: webBuild,
+    action_id: fields.action_id ?? crypto.randomUUID() });
+  if (!payload) {
+    console.warn("Invalid diary observation.");
+    return;
+  }
+  try {
+    publishNativeEvent(name, payload, "feature");
+  } catch {
+    console.warn("Diary observation could not reach the native queue.");
+  }
 }

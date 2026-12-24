@@ -195,6 +195,9 @@ export const diarySchema = z.object({
     pending: z.array(z.object({
       mutation_id: z.string().uuid(), at: z.number().int().safe().positive(), day: dateKey, id,
       action: z.enum(["import","create","edit","remove"]), snapshot: entrySchema.optional(),
+      observation: z.object({
+        action_id: z.string().uuid(), surface: z.enum(["diary", "home_sheet", "home_shortcut", "programme"]),
+      }).optional(),
       removedName: name.optional(),
       schedule: z.object({ name: z.string().trim().min(1).max(100), scheduled: z.enum(["push","pull","legs","custom"]) }).optional(),
     })),

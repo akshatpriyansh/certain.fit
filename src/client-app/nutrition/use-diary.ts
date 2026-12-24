@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { diaryActivityBridge, foodLibraryBridge, isEmbeddedClient } from "../app-host";
-import { confirmDiary, diaryBatch, stageDiaryChanges, stageDiaryImport } from "./diary-activity";
+import { diaryActivityBridge, foodLibraryBridge, isEmbeddedClient, observe, type MealFlow } from "../app-host";
+import { confirmDiary, diaryBatch, stageDiaryChanges, stageDiaryImport, type MealMutation } from "./diary-activity";
 import { libraryBatch, mergeLibrary, queueSavedRecipes } from "./food-library";
 import { diarySchema, emptyDiary, type Diary } from "./model";
 
@@ -32,15 +32,21 @@ export function useDiary() {
     return () => window.removeEventListener("storage", refresh);
   }, []);
 
-  const change = useCallback((update: (current: Diary) => Diary | string): string | null => {
+  const change = useCallback<ChangeDiary>((update, mutation) => {
+    const failed = (error: string) => {
+      if (mutation) observe("meal_failed", mutation.flow);
+      return error;
+    };
+    if (mutation) observe("meal_requested", mutation.flow);
+    const started = mutation && performance.now();
     const latest = restore();
-    if (latest.error) return latest.error;
+    if (latest.error) return failed(latest.error);
     const next = update(latest.diary);
-    if (typeof next === "string") return next;
+    if (typeof next === "string") return failed(next);
     if (next === latest.diary) return null;
-    const staged = diaryActivityBridge() ? stageDiaryChanges(latest.diary, next) : next;
+    const staged = diaryActivityBridge() ? stageDiaryChanges(latest.diary, next, mutation) : next;
     const result = diarySchema.safeParse(staged);
-    if (!result.success) return "This change exceeds the diary's limits. Check the portions and the number of items.";
+    if (!result.success) return failed("This change exceeds the diary's limits. Check the portions and the number of items.");
     try {
       const serialized = JSON.stringify(result.data);
       if (serialized === JSON.stringify(latest.diary)) return null;
@@ -50,17 +56,22 @@ export function useDiary() {
       if (next.foodLibrary !== latest.diary.foodLibrary && next.foodLibrary?.pending.length) {
         window.dispatchEvent(new Event(libraryChanged));
       }
-      return null;
     } catch {
-      return "Couldn't save to this browser. Check storage permissions or available space.";
+      return failed("Couldn't save to this browser. Check storage permissions or available space.");
     }
+    if (mutation) {
+      const removing = mutation.flow.action === "undo" || mutation.flow.action === "remove";
+      if (removing) observe("meal_removed", mutation.flow);
+      else observe("meal_saved", { ...mutation.flow, elapsed_ms: Math.round(performance.now() - started) });
+    }
+    return null;
   }, []);
 
   const activityError = useAccountSync(change, entriesChanged);
   return { diary: saved.diary, storageError: saved.error, activityError, change };
 }
 
-export type ChangeDiary = (update: (current: Diary) => Diary | string) => string | null;
+export type ChangeDiary = (update: (current: Diary) => Diary | string, mutation?: MealMutation) => string | null;
 
 function useAccountSync(change: ChangeDiary, eventName: typeof entriesChanged | typeof libraryChanged) {
   const [issue, setIssue] = useState("");
@@ -87,8 +98,10 @@ function useAccountSync(change: ChangeDiary, eventName: typeof entriesChanged | 
           const sent = diaryBatch(diary);
           const receipt: unknown = JSON.parse(await host.postMessage(JSON.stringify(sent)));
           if (stopped) return;
-          const failure = change(current => confirmDiary(current, sent, receipt));
+          const confirmed: Pick<MealFlow, "action_id" | "surface">[] = [];
+          const failure = change(current => confirmDiary(current, sent, receipt, confirmed));
           if (failure) throw new Error(failure);
+          for (const flow of confirmed) observe("meal_confirmed", flow);
           continue;
         }
         const state = diary.foodLibrary;

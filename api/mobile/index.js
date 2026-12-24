@@ -5,6 +5,7 @@ import { voiceStorage } from "../../lib/coaching-voice.js";
 import { confirmsHabitBatch, habitBatch } from "../../lib/habits.js";
 import { confirmsFoodLibrary, foodLibraryBatch } from "../../lib/food-library.js";
 import { activityBatch, confirmsActivity } from "../../lib/member-activity.js";
+import { usagePayload } from "../../lib/product-usage.js";
 import { resolutionRequest } from "../../lib/food-resolution.js";
 import { foodService, runFoodJobs } from "../../lib/food-provider.js";
 import { hostedLunaDiagnostics } from "../../lib/luna-diagnostics.js";
@@ -448,7 +449,8 @@ function normalizeEventRow(workosUserId, raw, fallbackBuild = null) {
 
   const rawUuid = String(raw.event_uuid || raw.id || "").trim().toLowerCase();
   const eventUuid = UUID_V4_RE.test(rawUuid) ? rawUuid : crypto.randomUUID();
-  const category = String(raw.category || eventName.split(".")[0] || "general")
+  const usage = eventName.startsWith("usage.");
+  const category = String(usage ? "usage" : raw.category || eventName.split(".")[0] || "general")
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9_-]/g, "_")
@@ -459,13 +461,31 @@ function normalizeEventRow(workosUserId, raw, fallbackBuild = null) {
     : null;
 
   let safePayload = {};
-  if (raw.payload && typeof raw.payload === "object" && !Array.isArray(raw.payload)) {
+  if (usage) {
+    safePayload = usagePayload(eventName, raw.payload);
+    if (!safePayload || !UUID_V4_RE.test(rawUuid)) {
+      throw Object.assign(new Error("Invalid feature observation."), { status: 400 });
+    }
+  } else if (raw.payload && typeof raw.payload === "object" && !Array.isArray(raw.payload)) {
     const serialized = JSON.stringify(raw.payload);
     if (serialized.length <= 16_000) {
       safePayload = JSON.parse(serialized);
     } else {
       safePayload = { truncated: true };
     }
+  }
+
+  if (eventName === "measurement.logged") delete safePayload.note;
+  if (eventName === "nutrition.recipe_link_opened") delete safePayload.url;
+  if (eventName === "settings.param_changed" && safePayload.changes?.user_name) {
+    safePayload.changes.user_name = { to: true };
+  }
+  if (eventName === "profile.preferences_updated") {
+    if (Object.hasOwn(safePayload.after || {}, "name") && safePayload.before?.name === safePayload.after.name) {
+      delete safePayload.after.name;
+    }
+    if (Object.hasOwn(safePayload.before || {}, "name")) delete safePayload.before.name;
+    if (Object.hasOwn(safePayload.after || {}, "name")) safePayload.after.name = true;
   }
 
   let clientTs = new Date().toISOString();
@@ -485,11 +505,11 @@ function normalizeEventRow(workosUserId, raw, fallbackBuild = null) {
     workos_user_id: workosUserId,
     event_name: eventName,
     category,
-    entity_type: entityType,
-    entity_id: entityId,
+    entity_type: usage ? "feature" : entityType,
+    entity_id: usage ? null : entityId,
     payload: safePayload,
     client_ts: clientTs,
-    app_build: appBuild,
+    app_build: usage && !/^\d{1,9}$/.test(appBuild || "") ? null : appBuild,
   };
 }
 
@@ -879,6 +899,8 @@ export default async function handler(req, res) {
         payload: {
           previous_calories: existingRow?.calorie_target ?? existingPlan?.macro_targets?.calories ?? null,
           previous_protein_g: existingRow?.protein_target ?? existingPlan?.macro_targets?.protein_g ?? null,
+          previous_carbs_g: existingPlan?.macro_targets?.carbs_g ?? null,
+          previous_fat_g: existingPlan?.macro_targets?.fat_g ?? null,
           macro_targets: macroTargetsPayload,
           step_target: patch.step_target ?? existingRow?.step_target ?? null,
           target_weight_kg: patch.target_weight_kg ?? existingRow?.target_weight_kg ?? null,

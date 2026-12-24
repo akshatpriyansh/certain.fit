@@ -101,6 +101,68 @@ Session and measurement removals use explicit `workout.deleted` and
 `measurement.deleted` events with the original `entity_id`. Never infer a
 deletion from a shorter window.
 
+### Feature observations and coach notifications
+
+Use the existing signed-in `POST /api/mobile/events` batch. `usage.*` is the
+quiet channel, **not** a second notification or a saved member record.
+The event name is stable; the payload carries the schema version. Example:
+
+```json
+{"events":[{"event_uuid":"31d50b88-245a-46b3-9c76-b51337b44895",
+  "event_name":"usage.meal_reviewed","category":"usage","entity_type":"feature",
+  "client_ts":"2026-12-18T06:15:00Z","app_build":"71",
+  "payload":{"schema":1,"producer":"web","surface":"diary","method":"luna",
+    "outcome":"preview","action_id":"cd668686-b753-4fb1-9e1c-1c9301cb284f"}}]}
+```
+
+1. Keep `event_uuid` unique **per observation** and unchanged on retry.
+   `action_id` is a random correlation UUID shared by stages of the same
+   action within one account. It is not the WorkOS subject, a lookup
+   credential, a recipe title, or an identifier shared across people.
+   Use the authenticated owner only. Reject unsupported signals, schema
+   versions, producers, missing surfaces and invalid UUIDs before writing
+   the batch. The [v1 projection](../lib/product-usage.js) drops unapproved
+   fields, entity references and arbitrary strings. Never include a name,
+   coaching message, medical or body value, habit cue, ingredient, barcode,
+   meal description, audio, transcript, path, URL or provider response.
+   Only `guide_opened`, `coach_composed` and `meal_removed` may carry a
+   UUID `parent_id` for the originating workout, quick update or planned
+   log. `web_build` is the eight-character Vite app entry fingerprint
+   when available, not a URL, Git SHA or the iOS bundle's `app_build`.
+   Compare it with `dist/app.html` from the exact release.
+2. `observe` looks up the current `certainDiary` handler at call time. Do not
+   capture it during module load. A prewarm, background sync, credit check,
+   screen refresh, demo, timer tick or cancelled prompt is not a save.
+   The standalone diary has no authenticated queue: do **not** add a
+   visitor identifier or a second public endpoint. Test the parked diary,
+   `home_shortcut`, `home_sheet`, `diary` and `programme` separately.
+3. A meal logger visit can reach input, review, correction, discard or
+   exit. Only the actual storage write produces `meal_saved` or
+   `meal_removed`. `meal_failed` is not success. One primary diary mutation
+   carries the optional observation ID and surface in its **local** pending
+   record. Never send that field to `/sync/activity`. Only after verifying
+   the ordered receipt and saving the shorter queue emit `meal_confirmed`.
+   Replays, imports and additional removals in a swap must not produce
+   extra confirmations. Preserve the normal section 27 record for Coach;
+   never add usage stages to the number of diary entries. For `meal_saved`,
+   `elapsed_ms` measures the local change only (integer, 0–60,000), not
+   time spent composing, WebKit prewarm, network latency or delivery.
+4. `shopping_share_requested` is intent. Record one `shopping_share_result`:
+   `shared`, `copied`, `cancelled`, `failed` or `unavailable`. A cancelled
+   share must not copy the list. `shared` means the share API resolved,
+   not that someone received or read it. Earlier
+   `nutrition.shopping_list_shared` events are requests only.
+5. Rehearse with `npm run build`, `npm run test:nutrition` and
+   `node --test scripts/test-coaching.mjs scripts/test-coach-store.mjs scripts/test-barcode-camera.mjs`
+   using Chrome and synthetic fixtures. A malformed observation must
+   never enter the iOS queue; a rejected or partial receipt must not
+   acknowledge a batch. When adding a signal, update the iOS allowlist,
+   this API projection and the Coach projection in lockstep. Activate
+   the private Coach reader first so old hosts that label diary events
+   `nutrition` still suppress `usage.*` by **name**, then the hosted
+   endpoint and diary, then iOS. Keep queued v1 events readable during
+   rollback. No DDL or replay of sections 26/27 is required.
+
 ### Member activity history
 
 This is a separate, automatic upload, not an extension to the rolling telemetry
@@ -177,7 +239,14 @@ the existing section 27 writer; no new route or database change is needed.
    failed reply as a toggle. If the view or capability isn't available,
    check Nutrition rather than inferring that a meal was eaten.
 2. Resolve the selected date and publication again before writing. A
-   matching diet version can survive a change outside the meal calendar.
+   plan event and a Home command can arrive in the same JavaScript turn.
+   Install the plan listener in a layout effect, reread the current plan
+   after registering, and commit external updates synchronously. A parked
+   view may not get a render frame before the next tap. A current command
+   must work immediately, but a mismatched date, publication, diet version
+   or meal ID must still fail. Exercise the parked-diary case in
+   `node --test scripts/test-barcode-camera.mjs` against a fresh `dist`.
+   A matching diet version can survive a change outside the meal calendar.
    A conflicting version keeps the old entry in the totals and **Other
    entries**; it must not check off the new meal. A swap can be replaced
    only through the explicit sheet action. The local diary and outbox

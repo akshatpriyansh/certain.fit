@@ -269,6 +269,39 @@ test("partial activity writes preserve absent sections and only confirm a suppli
   assert.equal(writes.length, 3);
 });
 
+test("feature observations keep only approved fields, authenticated owner and stable retry identity", async t => {
+  const writes = [];
+  const call = fixture(t, (url, method, body, headers) => {
+    if (url.pathname.endsWith("/app_clients")) return [{ workos_user_id: owner }];
+    assert.equal(url.pathname, "/rest/v1/app_events");
+    assert.equal(url.searchParams.get("on_conflict"), "event_uuid");
+    assert.match(headers.Prefer, /ignore-duplicates/);
+    writes.push(body);
+    return [];
+  });
+  const flow = randomUUID(), id = randomUUID();
+  const approved = { schema: 1, producer: "web", action_id: flow, surface: "home_sheet", method: "luna", outcome: "preview" };
+  const item = { event_uuid: id, event_name: "usage.meal_reviewed", category: "PRIVATE", app_build: "PRIVATE",
+    entity_type: "PRIVATE", entity_id: "PRIVATE", workos_user_id: "PRIVATE",
+    payload: { ...approved, note: "PRIVATE", barcode: "PRIVATE", action: "PRIVATE", url: "PRIVATE", weight: 70, step: -1 } };
+  assert.equal((await call("events", item, "POST", { authorization: undefined })).status, 401);
+  for (const malformed of [{ event_name: "usage.unknown" }, { event_uuid: "PRIVATE" },
+    { payload: { ...approved, surface: "PRIVATE" } }, { payload: { ...approved, schema: 2 } }]) {
+    assert.equal((await call("events", { events: [item, { ...item, ...malformed }] })).status, 400);
+  }
+  assert.equal(writes.length, 0);
+  for (let i = 0; i < 2; i++) {
+    assert.deepEqual((await call("events", { events: [item] })).data, { saved: true, accepted: 1 });
+    const [row] = writes[i];
+    assert.deepEqual(row.payload, approved);
+    assert.equal(row.event_uuid, id);
+    assert.equal(row.category, "usage");
+    assert.equal(row.workos_user_id, owner);
+    assert.equal(row.entity_id, null);
+    assert.doesNotMatch(JSON.stringify(row), /PRIVATE/);
+  }
+});
+
 test("profile retries keep their audit identity and an unconfirmed write has no receipt", async t => {
   const edit = { mutation_id: randomUUID(), target_weight_kg: 74 };
   const client = { workos_user_id: owner, tier: "free" };

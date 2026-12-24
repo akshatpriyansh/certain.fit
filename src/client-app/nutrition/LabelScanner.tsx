@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { Camera, ImageUp } from "lucide-react";
-import { mealInputBridge } from "../app-host";
+import { mealInputBridge, observe, type MealFlow } from "../app-host";
 import { ManualFood } from "./FoodPicker";
 import { readNutritionLabel, type LabelReading } from "./nutrition-label";
 import type { Food } from "./model";
 
-export default function LabelScanner({ initialName, onFood }: {
-  initialName: string; onFood: (food: Food) => void;
+export default function LabelScanner({ initialName, onFood, flow }: {
+  initialName: string; onFood: (food: Food) => void; flow: MealFlow;
 }) {
   const [reading, setReading] = useState<LabelReading>();
   const [photo, setPhoto] = useState("");
@@ -51,6 +51,7 @@ export default function LabelScanner({ initialName, onFood }: {
       if (active.current === id) setReading(readNutritionLabel(lines));
     } catch (reason) {
       if (active.current === id) {
+        observe("meal_result", { ...flow, method: "label", outcome: "no_result" });
         setError(reason instanceof Error ? reason.message : "Couldn’t read the label. Retake the photo or enter it manually.");
       }
     } finally {

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { ArrowLeft, ClipboardList, Dumbbell, House, Utensils } from "lucide-react";
 import { Link, NavLink, Outlet, Route, Routes, useLocation } from "react-router-dom";
 import type { HabitId } from "./content";
@@ -83,7 +84,7 @@ export default function ClientApp() {
   const [closingMeal, setClosingMeal] = useState(false);
   const didSeedTargets = useRef(false);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!isEmbeddedClient) return;
     // The signed-in app already caches the plan. Never resurrect a previous account's browser copy.
     try {
@@ -92,9 +93,12 @@ export default function ClientApp() {
       setBridgeError("Couldn't clear the old plan cache. Check device storage.");
     }
     const onPlanEvent = (event: Event) => {
-      setCoachPlan(parseCoachNutritionPlan((event as CustomEvent<unknown>).detail));
+      // A parked WKWebView can receive a Home command before its next render frame.
+      const plan = parseCoachNutritionPlan((event as CustomEvent<unknown>).detail);
+      flushSync(() => setCoachPlan(plan));
     };
     window.addEventListener("certain:coach-nutrition-plan", onPlanEvent);
+    setCoachPlan(parseCoachNutritionPlan(nativePlan()));
     return () => window.removeEventListener("certain:coach-nutrition-plan", onPlanEvent);
   }, []);
 

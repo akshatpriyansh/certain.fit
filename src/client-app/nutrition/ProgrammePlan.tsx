@@ -3,7 +3,7 @@ import { ArrowDownToLine, ArrowUpFromLine, ChevronLeft, ChevronRight, ClipboardL
 import { Link, useNavigate } from "react-router-dom";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { isProgrammeWorkoutId, programme, programmeWorkouts } from "../content";
-import { isEmbeddedClient, openNativeDiary, publishNativeCoachWeek, shareNativePlan } from "../app-host";
+import { isEmbeddedClient, observe, openNativeDiary, publishNativeCoachWeek, shareNativePlan } from "../app-host";
 import { MealSelect } from "./FoodPicker";
 import {
   dayKey, daysFrom, formatDay, makeRecipeEntry, number, planForDay, programmeWeekSchema, recipeNutrients, savedRoutineName, withEntry, withImportedProgramme, workoutLinks,
@@ -45,6 +45,7 @@ function SessionEditor({ diary, changeDiary, date, close, showExamples = true }:
     const routineName = custom ? savedRoutineName(form.routineName ?? null) : undefined;
     if (custom && !routineName) { setError("Enter the name of the saved workout in Certain."); return; }
     const result = changeDiary((current) => ({ ...current, plan: { ...current.plan, [date]: { ...form, routineName } } }));
+    if (!showExamples) observe("programme_action", { surface: "programme", action: "save", outcome: result ? "failed" : "saved" });
     if (result) setError(result);
     else close();
   }
@@ -153,6 +154,7 @@ export default function ProgrammePlan({ diary, changeDiary, showExamples = true 
   }
 
   function moveWeek(direction: number) {
+    if (!showExamples) observe("programme_action", { surface: "programme", action: "week" });
     setMonday(daysFrom(monday, 7 * direction));
     setDate(daysFrom(date, 7 * direction));
     setError("");
@@ -165,6 +167,7 @@ export default function ProgrammePlan({ diary, changeDiary, showExamples = true 
     if (!data.success) { setError("Can't export this week because the plan is invalid."); return; }
     const filename = `certain-programme-${monday}.json`;
     const text = JSON.stringify(data.data, null, 2);
+    if (!showExamples) observe("programme_action", { surface: "programme", action: "export", outcome: "pending" });
     if (!shareNativePlan(filename, text)) {
       const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
       const link = document.createElement("a");
@@ -194,6 +197,7 @@ export default function ProgrammePlan({ diary, changeDiary, showExamples = true 
   function importWeek() {
     if (!incoming) return;
     const result = changeDiary((value) => withImportedProgramme(value, incoming));
+    if (!showExamples) observe("programme_action", { surface: "programme", action: "import", outcome: result ? "failed" : "saved" });
     if (result) setError(result);
     else {
       setMonday(incoming.monday);
@@ -209,7 +213,9 @@ export default function ProgrammePlan({ diary, changeDiary, showExamples = true 
     if (!meal) { setError("This meal is no longer in the plan."); return; }
     const entry = { ...makeRecipeEntry(meal.recipe, meal.servings, meal.slot), plannedMeal: meal.id };
     const result = changeDiary((value) => value.days[date]?.entries.some((logged) => logged.plannedMeal === id)
-      ? value : withEntry(value, date, entry));
+      ? value : withEntry(value, date, entry), showExamples ? undefined : {
+        day: date, id: entry.id, flow: { action_id: crypto.randomUUID(), method: "planned", action: "log", surface: "programme" },
+      });
     if (result) setError(result);
     else showDiary(meal.recipe.name);
   }
@@ -229,7 +235,10 @@ export default function ProgrammePlan({ diary, changeDiary, showExamples = true 
             const plan = planForDay(diary, day, showExamples ? exampleMovement(day) : null);
             const hasPlan = plan.movement || plan.routineName || plan.meals.length || plan.directive || plan.movementNote;
             return <button type="button" key={day} aria-label={formatDay(day, { weekday: "long", day: "numeric", month: "long" })}
-              aria-pressed={day === date} aria-current={day === dayKey() ? "date" : undefined} onClick={() => { setDate(day); setError(""); setStatus(""); }}>
+              aria-pressed={day === date} aria-current={day === dayKey() ? "date" : undefined} onClick={() => {
+                if (day !== date && !showExamples) observe("programme_action", { surface: "programme", action: "day" });
+                setDate(day); setError(""); setStatus("");
+              }}>
               <span>{formatDay(day, { weekday: "short" }).slice(0, 3)}</span>
               <strong>{Number(day.slice(-2))}</strong>
               <i className={hasPlan ? "nt-day-planned" : undefined} aria-hidden="true" />

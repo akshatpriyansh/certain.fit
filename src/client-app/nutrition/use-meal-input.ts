@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { z } from "zod";
-import { foodResolutionBridge, mealInputBridge, pilotFoodBridge } from "../app-host";
+import { foodResolutionBridge, mealInputBridge, observe, pilotFoodBridge, type MealFlow } from "../app-host";
 import type { MealDraft, MealLine } from "./meal-input";
 import { beforeModel, readScreen, type Screen } from "./meal-preflight";
 import { allowanceOf, newTurn, nutritionContext, nutritionDraft, plannerNotice, plannerRequest, type MealAllowance } from "./meal-planner";
@@ -10,7 +10,7 @@ const capabilities = z.object({ preflight: z.boolean().default(false), mealPlann
 const unavailable = { preflight: false, mealPlanner: false, dictate: false, scanLabel: false };
 const preflightNotice = "Apple Intelligence couldn’t read this. Try the full product name or log without AI. No credit used for this check.";
 
-export function useMealInput(description: string, editing?: MealLine[]) {
+export function useMealInput(description: string, editing: MealLine[] | undefined, observation: MealFlow) {
   const items = useMemo(() => editing?.map(row => row.label) ?? [], [editing]);
   const [support, setSupport] = useState(unavailable);
   const [state, setState] = useState<"idle" | "interpreting" | "listening" | "transcribing">("idle");
@@ -191,17 +191,24 @@ export function useMealInput(description: string, editing?: MealLine[]) {
       if (!result) return;
       if (!allowLuna) return credits && (result.intent === "food" || result.intent === "typed") ? { intent: "unavailable" } : result;
       if (result.intent !== "food" && result.intent !== "typed") {
+        observe("meal_result", { ...observation, method: "luna", outcome: result.intent === "unavailable" ? "unavailable" : "invalid" });
         setNotice(result.intent === "unavailable" ? preflightNotice :
           result.intent === "sensitive" ? "Leave out personal or medical details. Enter just the foods and portions." :
             result.intent === "unclear" ? "Which food or drink? Include its name and portion." :
               "Use this field only to log food or change your meal.");
         return;
       }
-      if (!credits) { setNotice("AI credits couldn’t be checked. Retry or log without AI."); return; }
+      if (!credits) {
+        observe("meal_result", { ...observation, method: "luna", outcome: "unavailable" });
+        setNotice("AI credits couldn’t be checked. Retry or log without AI."); return;
+      }
       const context = flow.current && draft ? nutritionContext(draft) : undefined;
       if (flow.current && !context) { setNotice("Reopen this meal before making a change."); return; }
       const key = JSON.stringify([flow.current, text, context, replace]);
-      if (!flow.current && !credits.remaining && retry.current?.key !== key) { setNotice(plannerNotice("limit")); return; }
+      if (!flow.current && !credits.remaining && retry.current?.key !== key) {
+        observe("meal_result", { ...observation, method: "luna", outcome: "limited" });
+        setNotice(plannerNotice("limit")); return;
+      }
       setState("interpreting");
       const { requestId, retryKey } = retry.current?.key === key ? retry.current : newTurn();
       retry.current = { key, requestId, retryKey };
@@ -213,6 +220,8 @@ export function useMealInput(description: string, editing?: MealLine[]) {
       if (next && response.status !== "pending") setCredits(next);
       if (response.status !== "pending") retry.current = undefined;
       if (response.status !== "ok") {
+        observe("meal_result", { ...observation, method: "luna", outcome: response.status === "pending" ? "pending" :
+          response.status === "limit" ? "limited" : response.status === "unavailable" ? "unavailable" : "no_result" });
         const declined = !flow.current && ["unclear", "unavailable", "rejected"].includes(response.status);
         setNotice(plannerNotice(response.status) + (declined ? " No meal credit used." : ""));
         return;
@@ -225,7 +234,10 @@ export function useMealInput(description: string, editing?: MealLine[]) {
       }
       return { intent: "nutrition", draft: nextDraft };
     } catch {
-      if (alive.current) setNotice("The meal response couldn’t be confirmed. Retry the same text or log manually.");
+      if (alive.current) {
+        observe("meal_result", { ...observation, method: "luna", outcome: "failed" });
+        setNotice("The meal response couldn’t be confirmed. Retry the same text or log manually.");
+      }
     } finally {
       validating.current = false;
       if (alive.current) setState("idle");
