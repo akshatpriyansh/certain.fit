@@ -1,18 +1,5 @@
 .nt-page:has(.ml-actions) { padding-bottom: 76px; }
 .nt-page:has(.ml-actions) .nt-page-head { margin-bottom: 4px; }
-.nt-page:has(.ml-actions) .nt-summary {
-  background-image: linear-gradient(115deg, color-mix(in srgb, var(--nt-orange) 8%, transparent), transparent 72%);
-  padding: 16px; gap: 11px 16px;
-}
-.nt-page:has(.ml-actions) .nt-calorie-ring { grid-row: auto; }
-.nt-page:has(.ml-actions) .nt-macros { grid-column: 1/-1; gap: 15px; }
-.nt-page:has(.ml-actions) .nt-macros > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px; }
-.nt-page:has(.ml-actions) .nt-macros dt { width: 100%; font-size: 12px; font-weight: 600; }
-.nt-page:has(.ml-actions) .nt-macros .nt-muted { width: 100%; font-size: 11px; }
-.nt-page:has(.ml-actions) .nt-macros progress { width: 100%; }
-.nt-page:has(.ml-actions) .nt-summary-main > div:last-child { flex-direction: column; }
-.nt-page:has(.ml-actions) .nt-summary h2 { font-size: 21px; }
-.nt-page:has(.ml-actions) .nt-diary-toolbar h2 { font: 600 24px "Certain Newsreader", Georgia, serif; }
 .ml-actions {
   position: fixed; bottom: 0; left: calc((100% + var(--ca-rail-width)) / 2);
   transform: translateX(-50%); z-index: 4; width: min(640px, calc(100% - var(--ca-rail-width) - 32px));
@@ -35,6 +22,11 @@
   background: color-mix(in srgb, var(--nt-orange) 14%, var(--nt-surface));
   color: var(--certain-ios-bright, #ff924e); border-radius: 14px;
 }
+.nt-page > .ml-actions { grid-template-columns: 1fr 48px 48px; gap: 9px; }
+.nt-page > .ml-actions button { min-height: 48px; background: var(--nt-surface); border: 1px solid var(--nt-line); border-radius: 15px; }
+.nt-page > .ml-actions button:first-child { background: var(--nt-orange); color: var(--nt-on-accent); border-color: transparent; }
+.nt-page > .ml-actions button span { display: none; }
+.nt-page > .ml-actions svg { color: inherit; }
 .nt-dialog.nt-food-picker.ml-dialog {
   --surface-raised: var(--certain-ios-raised, #242424);
   --canvas: var(--certain-ios-canvas, #0b0a09);
@@ -254,8 +246,6 @@
   .ml-lines .ml-glyph:is([data-pack], :has(.ml-photo-link)) { flex-basis: 44px; height: 54px; }
   .ml-glyph i { width: 28px; height: 28px; }
   .ml-between { gap: 6px; }
-  .nt-page:has(.ml-actions) .nt-summary h2 { font-size: 17px; }
-  .nt-page:has(.ml-actions) .nt-macros { gap: 6px; }
 }
 .nt-dialog.ml-dialog[data-compact] .ml-header { min-height: 51px; padding-block: 4px; }
 .ml-dialog[data-compact] .ml-wave, .ml-dialog[data-compact] .ml-book, .ml-dialog[data-compact] .ml-heading,

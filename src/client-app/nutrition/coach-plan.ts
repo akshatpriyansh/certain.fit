@@ -1,4 +1,4 @@
-import { daysFrom, isDayKey, mealSlots, sumNutrients, youtubeVideoId, type DiaryEntry, type MealSlot, type Nutrients } from "./model";
+import { daysFrom, isDayKey, mealSlots, sumNutrients, youtubeVideoId, type Diary, type DiaryEntry, type MealSlot, type Nutrients } from "./model";
 import type { NativeDayNutritionSummary } from "../app-host";
 
 export type CoachMealLink = {
@@ -50,6 +50,8 @@ export type CoachMacroTotals = {
 
 export type CoachPlanMeal = {
   meal_id: string;
+  dietVersion?: number;
+  planVersion?: number;
   slot: MealSlot;
   name: string;
   time?: string | null;
@@ -363,7 +365,8 @@ export function resolveCoachNutritionDay(
   if (!envelope || !isDayKey(targetDayKey) || targetDayKey < envelope.startDate || targetDayKey > envelope.endDate) return null;
 
   const exact = envelope.days.find((d) => d.date === targetDayKey);
-  if (exact) return exact;
+  const version = { planVersion: envelope.version, dietVersion: envelope.dietVersion };
+  if (exact) return { ...exact, meals: exact.meals.map(meal => ({ ...meal, ...version })) };
   if (envelope.days.length && !envelope.repeats) return null;
 
   const diff = dayDiffUTC(envelope.startDate, targetDayKey);
@@ -387,6 +390,7 @@ export function resolveCoachNutritionDay(
       totals: tmpl.totals,
       meals: tmpl.meals.map((m, mIdx) => ({
         ...m,
+        ...version,
         meal_id: `${targetDayKey}-${m.slot.toLowerCase()}-${mIdx}`,
       })),
     };
@@ -485,8 +489,18 @@ export function makeCoachMealDiaryEntry(meal: CoachPlanMeal, plan?: CoachNutriti
   };
 }
 
+function samePublication(entry: DiaryEntry, meal: CoachPlanMeal) {
+  if (entry.coachDietVersion && meal.dietVersion) return entry.coachDietVersion === meal.dietVersion;
+  return !entry.coachPlanVersion || !meal.planVersion || entry.coachPlanVersion === meal.planVersion;
+}
+
+export function matchesSwap(entry: DiaryEntry, meal: CoachPlanMeal) {
+  return entry.plannedMeal === `offplan:${meal.meal_id}` && samePublication(entry, meal);
+}
+
 export function matchesPlannedMeal(entry: DiaryEntry, meal: CoachPlanMeal) {
   if (entry.plannedMeal !== meal.meal_id && entry.id !== `coach-${meal.meal_id}`) return false;
+  if (!samePublication(entry, meal)) return false;
   // Older publications used only date, slot and index. Check the saved food, not just the slot.
   const expected = coachMealToNutrients(meal);
   return entry.slot === meal.slot && entry.name === meal.name.slice(0, 200).trim() &&
@@ -495,8 +509,39 @@ export function matchesPlannedMeal(entry: DiaryEntry, meal: CoachPlanMeal) {
 
 export function mealLogState(entries: DiaryEntry[], meal: CoachPlanMeal) {
   if (entries.some(entry => matchesPlannedMeal(entry, meal))) return "Logged";
-  if (entries.some(entry => entry.plannedMeal === `offplan:${meal.meal_id}`)) return "Swapped";
+  if (entries.some(entry => matchesSwap(entry, meal))) return "Swapped";
   return "Planned";
+}
+
+export type PlannedMealChange =
+  | { action: "log"; entryID: string }
+  | { action: "undo"; entryID: string }
+  | { action: "replace"; entryID: string; swapIDs: string[] };
+
+// The sheet, diary and Home can all be open on the same account. Apply intent to
+// the latest stored day, never toggle based on an earlier render.
+export function changePlannedMeal(diary: Diary, day: string, meal: CoachPlanMeal,
+  plan: CoachNutritionEnvelope, change: PlannedMealChange): Diary | string {
+  const current = diary.days[day]?.entries ?? [];
+  const stale = "This meal has changed. Review it in your diary.";
+  const state = mealLogState(current, meal);
+  if (change.action === "undo") {
+    const saved = current.find(entry => entry.id === change.entryID);
+    if (!saved || !matchesPlannedMeal(saved, meal)) return stale;
+    const entries = current.filter(entry => entry !== saved);
+    return { ...diary, days: { ...diary.days, [day]: { complete: false, entries } } };
+  }
+  if (meal.meal_id.length > 70 || current.some(entry => entry.id === change.entryID)) return stale;
+  if (change.action === "log" && state !== "Planned") return stale;
+  let entries = current;
+  if (change.action === "replace") {
+    const swaps = current.filter(entry => matchesSwap(entry, meal));
+    if (state !== "Swapped" || swaps.length !== change.swapIDs.length ||
+        swaps.some(entry => !change.swapIDs.includes(entry.id))) return stale;
+    entries = current.filter(entry => !swaps.includes(entry));
+  }
+  const saved = { ...makeCoachMealDiaryEntry(meal, plan), id: change.entryID };
+  return { ...diary, days: { ...diary.days, [day]: { complete: false, entries: [...entries, saved] } } };
 }
 
 export function diaryEntryGroups(day: CoachScheduledDay | null, entries: DiaryEntry[]): { slot?: MealSlot; entries: DiaryEntry[] }[] {
@@ -504,7 +549,7 @@ export function diaryEntryGroups(day: CoachScheduledDay | null, entries: DiaryEn
     return mealSlots.map(slot => ({ slot, entries: entries.filter(entry => entry.slot === slot) }));
   }
   const other = entries.filter(entry => !day.meals.some(meal =>
-    matchesPlannedMeal(entry, meal) || entry.plannedMeal === `offplan:${meal.meal_id}`));
+    matchesPlannedMeal(entry, meal) || matchesSwap(entry, meal)));
   return other.length ? [{ entries: other }] : [];
 }
 
@@ -512,8 +557,11 @@ export function summarizeDiaryDay(dayKey: string, entries: DiaryEntry[], schedul
   const totals = sumNutrients(entries.map(entry => entry.nutrients));
   const meals = scheduled?.meals ?? [];
   const loggedMealIDs = meals.filter(meal => mealLogState(entries, meal) === "Logged").map(meal => meal.meal_id);
-  const swappedMealIDs = [...new Set(entries.flatMap(entry =>
-    entry.plannedMeal?.startsWith("offplan:") ? [entry.plannedMeal.slice(8)] : []))];
+  const swaps = entries.filter(entry => entry.plannedMeal?.startsWith("offplan:"));
+  const swappedMealIDs = [...new Set(swaps.filter(entry => {
+    const meal = meals.find(m => m.meal_id === entry.plannedMeal.slice(8));
+    return !meal || matchesSwap(entry, meal);
+  }).map(entry => entry.plannedMeal.slice(8)))];
   // Use the version saved at the tap. A later plan must not relabel an older diary entry.
   const mealEvidence = new Map<string, NonNullable<NativeDayNutritionSummary["mealEvidence"]>[number]>();
   for (const entry of entries) {
@@ -528,7 +576,7 @@ export function summarizeDiaryDay(dayKey: string, entries: DiaryEntry[], schedul
     ...totals, dayKey, entriesCount: entries.length,
     calories: Math.round(totals.calories),
     protein: entries.length && totals.protein === undefined ? undefined : Math.round(totals.protein ?? 0),
-    offplanMeals: swappedMealIDs.length, loggedMealIDs, swappedMealIDs, mealEvidence: [...mealEvidence.values()],
+    offplanMeals: new Set(swaps.map(entry => entry.plannedMeal)).size, loggedMealIDs, swappedMealIDs, mealEvidence: [...mealEvidence.values()],
   };
 }
 

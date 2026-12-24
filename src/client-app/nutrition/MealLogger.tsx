@@ -46,8 +46,8 @@ type Props = {
 export function MealActions({ open, hidden }: { open: (mode: LoggerMode) => void; hidden?: boolean }) {
   return <nav className="ml-actions" aria-label="Meal actions" hidden={hidden}>
     <button type="button" onClick={() => open("Describe")}><AudioLines />Log meal</button>
-    <button type="button" onClick={() => open("Recipes")}><BookOpen />Recipes</button>
-    <button type="button" onClick={() => open("Scan")}><Barcode />Scan</button>
+    <button type="button" aria-label="Recipes" title="Recipes" onClick={() => open("Recipes")}><BookOpen /><span>Recipes</span></button>
+    <button type="button" aria-label="Scan" title="Scan" onClick={() => open("Scan")}><Barcode /><span>Scan</span></button>
   </nav>;
 }
 

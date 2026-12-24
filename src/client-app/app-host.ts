@@ -20,6 +20,7 @@ type NativeWindow = Window & {
   __certainMemberFeatures?: { mealFeedback: boolean; managedTargets: boolean; mealSheet?: boolean };
   __certainCoachNutritionPlan?: unknown;
   __certainPendingDiaryDestination?: DiaryDestination;
+  __certainHomeMeal?: (request: HomeMealRequest) => HomeMealResult;
 };
 
 function getBridge(): NativeMessageBridge | undefined {
@@ -105,6 +106,27 @@ export function openNativeDiary(day: string) {
 }
 
 export type DiaryDestination = { day: string; mealID?: string; planVersion?: number };
+
+export type HomeMealRequest = {
+  day: string; mealID: string; planVersion: number; dietVersion?: number;
+  action: "log" | "undo"; entryID: string;
+};
+export type HomeMealResult = { saved: true } | { saved: false; error: string };
+
+export function listenForHomeMeals(save: (request: HomeMealRequest) => HomeMealResult) {
+  if (!isEmbeddedClient || memberFeatures().mealSheet) return;
+  const host = window as NativeWindow;
+  host.__certainHomeMeal = request => {
+    if (!getBridge() || memberFeatures().mealSheet || !request ||
+        !["log", "undo"].includes(request.action) || typeof request.mealID !== "string" ||
+        typeof request.entryID !== "string" || !/^[\da-f-]{36}$/i.test(request.entryID) ||
+        !Number.isSafeInteger(request.planVersion)) {
+      return { saved: false, error: "Reopen this meal in Nutrition." };
+    }
+    return save(request);
+  };
+  return () => { delete host.__certainHomeMeal; };
+}
 
 export function listenForDiaryDestination(open: (destination: DiaryDestination) => void) {
   function receive(event: Event) {

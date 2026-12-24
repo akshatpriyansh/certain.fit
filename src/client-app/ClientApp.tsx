@@ -121,7 +121,7 @@ export default function ClientApp() {
             current.targets.fat === next.fat &&
             current.targets.carbs === next.carbs
           ) return current;
-          return { ...current, targets: next };
+          return { ...current, targets: { ...next, fiber: current.targets.fiber } };
         });
         setBridgeError(error);
       }

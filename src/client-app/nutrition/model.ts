@@ -217,6 +217,7 @@ export const diarySchema = z.object({
     protein: z.number().int().min(1).max(1000),
     fat: z.number().int().min(1).max(600).optional(),
     carbs: z.number().int().min(0).max(2000).optional(),
+    fiber: z.number().int().min(1).max(100).optional(),
   }),
 });
 export type Diary = z.infer<typeof diarySchema>;

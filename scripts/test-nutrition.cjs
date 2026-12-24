@@ -205,6 +205,75 @@ test("only the dedicated Home meal sheet can ask the current native host to dism
   assert.deepEqual(messages, [{ action: "closeHomeMeal" }]);
 });
 
+test("Home and the diary share a single versioned write, never toggling a newer meal or swap", () => {
+  const { changePlannedMeal, summarizeDiaryDay } = load("coach-plan");
+  const { stageDiaryChanges } = load("diary-activity");
+  const date = "2026-12-24";
+  const plan = { version: 8, dietVersion: 3 };
+  const meal = { meal_id: "lunch", name: "Lunch", slot: "Lunch", links: [],
+    totals: { kcal: 402, protein_g: 20, carbs_g: 40, fat_g: 18, fiber_g: 6 } };
+  const log = { action: "log", entryID: crypto.randomUUID() };
+  const write = (current, change) => changePlannedMeal(current, date, meal, plan, change);
+  const logged = diarySchema.parse(stageDiaryChanges(emptyDiary, write(emptyDiary, log)));
+  assert.equal(logged.activity.pending.length, 1);
+  const saved = logged.days[date].entries[0];
+  const summary = summarizeDiaryDay(date, [saved], { meals: [meal] });
+  assert.equal(summary.fiber, 6);
+  assert.deepEqual(summary.mealEvidence, [{ mealID: "lunch", state: "logged", planVersion: 8, dietVersion: 3 }]);
+  assert.equal(typeof write(logged, { ...log, entryID: crypto.randomUUID() }), "string");
+  const undo = { ...log, action: "undo" };
+  const removed = stageDiaryChanges(logged, write(logged, undo));
+  assert.deepEqual(removed.days[date].entries, []);
+  assert.deepEqual(removed.activity.pending.map(x => x.action), ["create", "remove"]);
+  const newer = write(removed, { ...log, entryID: crypto.randomUUID() });
+  assert.equal(typeof write(newer, undo), "string");
+  const swap = withEntry(emptyDiary, date, { ...saved, id: "swap", plannedMeal: "offplan:lunch" });
+  assert.equal(typeof write(swap, log), "string");
+  assert.equal(typeof write(swap, undo), "string");
+  assert.equal(typeof write(swap, { ...log, action: "replace", swapIDs: ["old"] }), "string");
+  assert.deepEqual(write(swap, { ...log, action: "replace", swapIDs: ["swap"] }).days[date].entries, [saved]);
+});
+
+test("a republished slot does not count or replace a prior diet’s log or swap", () => {
+  const { resolveCoachNutritionDay, makeCoachMealDiaryEntry, diaryEntryGroups, summarizeDiaryDay } = load("coach-plan");
+  const date = "2026-12-24";
+  const meal = { meal_id: "l", slot: "Lunch", name: "Rice", links: [],
+    totals: { kcal: 300, protein_g: 12, fat_g: 6, carbs_g: 45 } };
+  const plan = { version: 5, dietVersion: 3, startDate: date, endDate: date, days: [{ date, meals: [meal] }] };
+  const prior = makeCoachMealDiaryEntry(meal, plan);
+  const sameDiet = resolveCoachNutritionDay({ ...plan, version: 6 }, date);
+  const revised = resolveCoachNutritionDay({ ...plan, version: 7, dietVersion: 4 }, date);
+  assert.deepEqual(summarizeDiaryDay(date, [prior], sameDiet).loggedMealIDs, ["l"]);
+  for (const old of [prior, { ...prior, plannedMeal: "offplan:l", id: "swap" }]) {
+    const result = summarizeDiaryDay(date, [old], revised);
+    assert.deepEqual(result.loggedMealIDs, []);
+    assert.deepEqual(result.swappedMealIDs, []);
+    assert.equal(result.calories, 300);
+    assert.equal(result.mealEvidence[0].dietVersion, 3);
+    assert.deepEqual(diaryEntryGroups(revised, [old]), [{ entries: [old] }]);
+  }
+});
+
+test("a Home meal request needs a live diary, not a sheet or an invalid command", t => {
+  const host = { location: { search: "?native=1" }, webkit: { messageHandlers: { certainDiary: {} } } };
+  globalThis.window = host;
+  t.after(() => { delete globalThis.window; });
+  const { listenForHomeMeals } = load("../app-host");
+  let saves = 0;
+  const stop = listenForHomeMeals(() => { saves++; return { saved: true }; });
+  const command = { day: "2026-12-24", mealID: "lunch", planVersion: 3, entryID: crypto.randomUUID(), action: "log" };
+  assert.equal(host.__certainHomeMeal(command).saved, true);
+  assert.equal(host.__certainHomeMeal({ ...command, action: "replace" }).saved, false);
+  host.__certainMemberFeatures = { mealSheet: true };
+  assert.equal(host.__certainHomeMeal(command).saved, false);
+  delete host.__certainMemberFeatures;
+  delete host.webkit;
+  assert.equal(host.__certainHomeMeal(command).saved, false);
+  assert.equal(saves, 1);
+  stop();
+  assert.equal(host.__certainHomeMeal, undefined);
+});
+
 test("meal card artwork stays put all day and cycles through each theme without adjacent repeats", () => {
   for (const theme of ["ember", "glacier", "orchid", "grove", "crimson", "gold", "cobalt", "rose"]) {
     let previous;

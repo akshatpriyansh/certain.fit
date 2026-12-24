@@ -163,6 +163,38 @@ the same clean production commit. Restart the private Coach reader after
 installation. Release iOS last. During rollback keep section 27, the receipt
 route, account erasure, old summaries and pending queues.
 
+### Logging from Home or the diary
+
+Release the hosted diary **before** the matching iPhone build. This uses
+the existing section 27 writer; no new route or database change is needed.
+
+1. The meal name opens details as before. **Done** on Home calls
+   `window.__certainHomeMeal` on the account's prewarmed `/app/nutrition`
+   view, not the separate sheet. Use `action: "log"` or `"undo"`, local
+   `day`, `mealID`, `planVersion`, optional `dietVersion` and a new
+   `entryID` UUID for each log. Undo must reuse that UUID. Never retry a
+   failed reply as a toggle. If the view or capability isn't available,
+   check Nutrition rather than inferring that a meal was eaten.
+2. Resolve the selected date and publication again before writing. A
+   matching diet version can survive a change outside the meal calendar.
+   A conflicting version keeps the old entry in the totals and **Other
+   entries**; it must not check off the new meal. A swap can be replaced
+   only through the explicit sheet action. The local diary and outbox
+   are written together. `saved: true` means local persistence, not
+   delivery to a coach. Do not emit another event for the same log.
+3. Run `npm run test:nutrition`. With a fresh loopback fixture, run
+   `ClientTabsTests/testHomeDoneLogsIntoTheParkedDiaryAndUndoesOnlyThatMeal`
+   before opening Nutrition. Check that the protein bar updates on Home,
+   **Undo** restores the meal and logging again yields one item under
+   **Logged**. Repeat the existing sheet, feedback and swap tests on
+   separate fixtures. An older client must still open the diary and
+   see its own logs without implementing the Home shortcut.
+4. Verify a known fibre amount, a mixed diary (`≥`), a food with no
+   reported fibre (`—`) and a measured zero. The optional fibre target
+   belongs to the local diary. Changing or removing it must not overwrite
+   managed calorie or protein targets. Neither a calorie target nor a
+   fibre target is a prerequisite for completing the day.
+
 ### Logged nutrient totals
 
 `certainDiary` still posts whole-number `caloriesLogged` and `proteinLogged`

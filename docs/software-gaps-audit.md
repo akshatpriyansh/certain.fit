@@ -212,7 +212,9 @@ Supabase or SQLite migration on top of build 41.
    to exercise Programme, the expanded Home plan, nested feedback, and return to
    Home without logging. Check preset-only updates, microphone denial, pinned
    Progress after scrolling, and the daily-to-weekly tile swap. Confirm that
-   completed reviews disappear and the next meal remains above habits.
+   completed reviews disappear. In the one-at-a-time Home layout, habits
+   precede the next meal. Check [Done and Undo](member-api.md#logging-from-home-or-the-diary)
+   separately from the sheet.
 4. Verify the production diary assets and the non-sheet experience before uploading
    the beta. Keep the compatible web bridge available to installed builds if the
    beta is paused. A Home sheet must not take ownership of the Nutrition tab's
