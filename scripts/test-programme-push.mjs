@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import test from "node:test";
-import { authorizedWorker, deliverProgrammePushes, registerProgrammeDevice } from "../lib/programme-push.js";
+import { authorizedWorker, coachPayload, deliverProgrammePushes, registerProgrammeDevice } from "../lib/programme-push.js";
 
 test("device registration uses the authenticated owner and revocation also scopes to the binding", async () => {
   const calls = [];
@@ -10,10 +10,48 @@ test("device registration uses the authenticated owner and revocation also scope
     workos_user_id: "other-member" };
   assert.equal(await registerProgrammeDevice(rest, "user_coached", "PUT", device), true);
   assert.equal(calls[0][1].body.workos_user_id, "user_coached");
+  assert.equal(calls[0][1].body.announcement_enabled, false);
+  assert.equal(calls[0][1].body.private_enabled, false);
   assert.equal(await registerProgrammeDevice(rest, "user_coached", "DELETE", device), true);
   assert.match(calls[1][0], /workos_user_id=eq\.user_coached&binding=eq\.6f0b52fa/);
   assert.equal(await registerProgrammeDevice(rest, "user_coached", "PUT", { ...device, token: "%00" }), false);
   assert.equal(calls.length, 2);
+  const alerts = { programme: false, private: true, announcement: false };
+  assert.equal(await registerProgrammeDevice(rest, "user_coached", "PUT", { ...device, alerts }), true);
+  assert.equal(calls[2][1].body.private_enabled, true);
+  assert.equal(calls[2][1].body.programme_enabled, false);
+  assert.equal(await registerProgrammeDevice(rest, "user_coached", "PUT",
+    { ...device, alerts: { ...alerts, private: "false" } }), false);
+  assert.equal(calls.length, 3);
+});
+
+test("a private alert only carries the generic copy and a per-member opaque route", async () => {
+  const message = { message_id: crypto.randomUUID(), environment: "sandbox", token: "ab".repeat(32),
+    headline: "A group reminder", body: "See you on Sunday", kind: "announcement" };
+  const announcement = JSON.parse(coachPayload(message));
+  assert.equal(announcement.aps.alert.body, message.body);
+  assert.equal(announcement.aps.alert.subtitle, message.headline);
+  assert.match(announcement.aps.alert.title, /Announcement/);
+  const direct = { ...message, kind: "private", workos_user_id: "user_Other" };
+  const json = coachPayload(direct);
+  assert.doesNotMatch(json, /Sunday|group reminder|user_Other|abababab/);
+  assert.deepEqual(JSON.parse(json).aps.alert, { title: "Certain", body: "Your coach sent you a message." });
+  assert.equal(JSON.parse(json).message_id, message.message_id);
+  assert.equal(JSON.parse(json).certain_route, "coachMessage");
+  assert.throws(() => coachPayload({ ...direct, kind: "other" }));
+  const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const batch = crypto.randomUUID(), lease = crypto.randomUUID();
+  const result = await deliverProgrammePushes(async (path, { body }) => {
+    if (path === "rpc/claim_coach_messages") {
+      assert.deepEqual(body, { p_batch: batch });
+      return [{ ...direct, lease }];
+    }
+    assert.equal(path, "rpc/finish_coach_message");
+    assert.deepEqual(body, { p_id: direct.message_id, p_lease: lease, p_environment: "sandbox",
+      p_token: direct.token, p_result: "sent" });
+  }, null, { messageBatch: batch, env: { CERTAIN_APNS_TEAM_ID: "TEST", CERTAIN_APNS_KEY_ID: "TEST",
+    CERTAIN_APNS_PRIVATE_KEY: privateKey.export({ type: "pkcs8", format: "pem" }) }, send: async () => "sent" });
+  assert.equal(result.accepted, 1);
 });
 
 test("push worker authenticates and leaves jobs alone when no provider is configured", async () => {

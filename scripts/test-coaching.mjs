@@ -563,6 +563,27 @@ test("the hosted router checks the account tier and keeps setup, targets and lab
   assert.equal((await call("onboarding")).data.checklist.plan_ready, true);
 });
 
+test("coach messages are scoped by authenticated owner for Free and Premium, never by client parameters", async t => {
+  const item = { id: randomUUID(), kind: "private", body: "Example note", headline: "", created_at: new Date().toISOString() };
+  let reads = 0;
+  const call = fixture(t, (url, method) => {
+    assert.equal(method, "GET");
+    assert.equal(url.pathname, "/rest/v1/coach_messages");
+    assert.equal(url.searchParams.get("select"), "id,kind,headline,body,created_at");
+    assert.equal(url.searchParams.get("workos_user_id"), `eq.${owner}`);
+    if (reads++) assert.equal(url.searchParams.get("id"), `eq.${item.id}`);
+    return [item];
+  });
+  assert.equal((await call("coach-messages", undefined, "GET", { authorization: "" })).status, 401);
+  assert.equal((await call("coach-messages/dispatch", { batch: randomUUID() })).status, 403);
+  assert.equal((await call("coach-messages", { kind: "announcement" })).status, 405);
+  assert.equal((await call("coach-messages?id=not-an-id")).status, 400);
+  assert.deepEqual((await call("coach-messages?workos_user_id=other", undefined, "GET",
+    { "x-user-tier": "free" })).data.messages, [item]);
+  assert.deepEqual((await call(`coach-messages?id=${item.id}`)).data.messages, [item]);
+  assert.equal(reads, 2);
+});
+
 test("programme alerts are only returned to the opted-in, signed-in member", async t => {
   const previous = process.env.CERTAIN_PROGRAMME_ALERTS;
   process.env.CERTAIN_PROGRAMME_ALERTS = "1";

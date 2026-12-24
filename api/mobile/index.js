@@ -537,6 +537,8 @@ export default async function handler(req, res) {
       if (authorizedWorker(req.headers.authorization, process.env.CRON_SECRET)) {
         await deliverProgrammePushes((path, options) => sbRest(sb, path, options))
           .catch(() => console.error("Could not run the programme push retry queue."));
+        await deliverProgrammePushes((path, options) => sbRest(sb, path, options), null, { messageBatch: null })
+          .catch(() => console.error("Could not run the coach message retry queue."));
       }
       return res.status(200).json({ ok: true, supabase: "awake" });
     } catch {
@@ -555,17 +557,20 @@ export default async function handler(req, res) {
   const diagnostics = owner => hostedLunaDiagnostics(foodRest, owner, waitUntil);
   const runJobs = (owner, batch) => runFoodJobs(foodRest, owner, batch, process.env, fetch, diagnostics(owner));
   try {
-    if (route === "programme-push/dispatch") {
+    if (route === "programme-push/dispatch" || route === "coach-messages/dispatch") {
       if (req.method !== "POST" || !authorizedWorker(req.headers.authorization, process.env.CERTAIN_PUSH_DISPATCH_SECRET)) {
         return res.status(403).json({ error: "Worker authorization required." });
       }
-      const { revision } = parseJsonBody(req);
-      if (!Number.isSafeInteger(revision) || revision < 1) return res.status(400).json({ error: "Invalid release." });
+      const { revision, batch } = parseJsonBody(req);
+      const messages = route === "coach-messages/dispatch";
+      if (messages ? typeof batch !== "string" || !UUID_V4_RE.test(batch) : !Number.isSafeInteger(revision) || revision < 1) {
+        return res.status(400).json({ error: "Invalid dispatch reference." });
+      }
       try {
-        const status = await deliverProgrammePushes((path, options) => sbRest(sb, path, options), revision);
+        const status = await deliverProgrammePushes(foodRest, revision, messages ? { messageBatch: batch } : {});
         return res.status(status.configured ? 200 : 503).json(status);
       } catch {
-        console.error("Could not dispatch the programme push queue.");
+        console.error("Could not dispatch the notification queue.");
         return res.status(503).json({ error: "Notification delivery is unavailable." });
       }
     }
@@ -579,6 +584,16 @@ export default async function handler(req, res) {
     const identity = await verifyWorkOSAccessToken(req);
     const versioned = req.headers["x-certain-checkin-versions"] === "1";
     const memberState = (row, mutationID) => buildOnboardingState(sb, row, mutationID, versioned);
+
+    if (route === "coach-messages") {
+      if (req.method !== "GET") return res.status(405).json({ error: "Use GET." });
+      const id = urlObj.searchParams.get("id");
+      if (id !== null && !UUID_V4_RE.test(id)) return res.status(400).json({ error: "Invalid message." });
+      const uid = encodeURIComponent(identity.workosUserId);
+      const messages = await sbRest(sb, `coach_messages?workos_user_id=eq.${uid}` +
+        (id ? `&id=eq.${id}` : "") + "&select=id,kind,headline,body,created_at&order=created_at.desc,id.desc&limit=100");
+      return res.status(200).json({ messages });
+    }
 
     if (route === "programme-push/device") {
       if (!["PUT", "DELETE"].includes(req.method)) return res.status(405).json({ error: "Use PUT or DELETE." });
@@ -676,6 +691,7 @@ export default async function handler(req, res) {
     if (route === "onboarding" && req.method === "GET") {
       const clientRow = await ensureClientRow(sb, identity);
       const state = await memberState(clientRow);
+      if (req.headers["x-certain-coach-messages"] === "1") state.coach_messages_version = 1;
       if (req.headers["x-certain-programme-updates"] === "1" && process.env.CERTAIN_PROGRAMME_ALERTS === "1") {
         const uid = encodeURIComponent(identity.workosUserId);
         state.programme_updates = await sbRest(sb, `programme_alerts?workos_user_id=eq.${uid}` +

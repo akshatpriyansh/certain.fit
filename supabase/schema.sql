@@ -1650,3 +1650,4 @@ COMMIT;
 -- 25. Preserve hidden call attachments in backups. Apply coach-transcript-retention.sql once after section 24.
 -- 26. Automatic Coach updates. Apply coach-automatic.sql separately after section 25 and a verified restore.
 -- 27. Member diary and training history. Apply member-activity.sql separately after section 26 and a verified restore.
+-- 28. Coach announcements and private messages. Apply coach-messages.sql once after sections 18 and 27.

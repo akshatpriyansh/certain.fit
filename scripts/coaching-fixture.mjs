@@ -126,12 +126,23 @@ const server = createServer(async (req, res) => {
     res.end(JSON.stringify(body));
   };
   if (req.headers.authorization !== "Bearer uitest_token") return respond(403, { error: "Use the isolated UI test." });
+  if (req.url.split("?")[0] === "/api/mobile/coach-messages" && req.method === "GET") {
+    const id = new URL(req.url,"http://127.0.0.1").searchParams.get("id");
+    const messages = process.env.CERTAIN_MESSAGE_FIXTURE === "1" ? [
+      { id: "8a0a25c2-68e6-4ddd-992b-c9233042de2d", kind: "announcement", headline: "Sunday group walk",
+        body: "Meet at the park gate at 8 am this Sunday. Bring a friend if you’d like!", created_at: now.toISOString() },
+      { id: "7e049298-b789-4d9d-ae17-9f2ee07481f2", kind: "private", headline: "",
+        body: "Three walks this week, even with all the travel. Nicely done!", created_at: new Date(+now-60000).toISOString() },
+    ] : [];
+    return respond(200, { messages: messages.filter(m => !id || id === m.id) });
+  }
   if (req.url === "/api/mobile/onboarding") {
+    const messages = process.env.CERTAIN_MESSAGE_FIXTURE === "1" ? { coach_messages_version: 1 } : {};
     if (process.env.CERTAIN_FREE_FIXTURE === "1") {
-      return respond(200, { tier: "free", setup_completed_at: today, daily_checkins: checkins,
+      return respond(200, { ...messages, tier: "free", setup_completed_at: today, daily_checkins: checkins,
         weekly_checkins: [], checklist: { baseline_completed: true, plan_ready: false } });
     }
-    return respond(200, { tier: "paid", coaching_version: 1, setup_completed_at: today, plan,
+    return respond(200, { ...messages, tier: "paid", coaching_version: 1, setup_completed_at: today, plan,
       coach_directive: "Keep office lunches simple. Tell me if a morning feels rushed.",
       daily_checkins: checkins,
       weekly_checkins: week ? [week] : [], targets: { calories: 2100, protein: 100, fat: 80, carbs: 245, steps: 7500 },

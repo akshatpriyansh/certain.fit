@@ -28,6 +28,7 @@ subject determines the account; a request cannot select another member.
 | --- | --- | --- |
 | `GET /keepalive` | None | Check both `ok` and `supabase: "awake"`; HTTP 200 alone is insufficient. |
 | `GET /onboarding` | None | Current member state, including up to 90 daily weights and 52 weekly records. |
+| `GET /coach-messages` | Optional `id` (recipient message UUID). Both tiers. | `messages`: newest 100 or the single matching message. [Coach announcements and private messages](#coach-announcements-and-private-messages). |
 | `POST /onboarding/initial-profile` | `first_name`, `age`, `weight`; optional `last_name`, `gender`, `weight_unit`, `height_ft`, `height_in`, `mutation_id` | Member state. A starting weight is not a daily check-in. |
 | `POST /onboarding/baseline` | Selected baseline measurements, goal, dietary preference, restrictions, environment or medical context | Member state. Use `dietary_preference` and `food_restrictions` together for the new input format. |
 | `POST /onboarding/macro-targets` | `calorie_target`, `protein_target` or nested `macro_targets.calories`, `macro_targets.protein_g`; optional macro details, steps and goal | Member state. Managed Premium targets are protected. Refresh on conflict. |
@@ -567,6 +568,44 @@ Source: [mobile router](../api/mobile/index.js), [coaching](../lib/coaching.js),
 [database schema](../supabase/schema.sql). Update the corresponding contract
 and fixture together. Run `node --test scripts/test-coaching.mjs` and
 `npm run test:nutrition` before releasing a member sync change.
+## Coach announcements and private messages
+
+Section 28 is independent of programme publication and Premium replies. On
+`GET /onboarding` send `X-Certain-Coach-Messages: 1` to negotiate
+`coach_messages_version: 1`. Fetch `/coach-messages` with the signed-in
+member's WorkOS token. Each entry is `{id, kind, headline, body, created_at}`.
+The `id` is unique to that recipient, even for a broadcast. The response
+never includes another recipient, a batch, device tokens or the Coach
+roster. A missing or other-account `id` gives an empty list. There is no
+member send endpoint. Members can return to Updates when push is off.
+
+Use `PUT /programme-push/device` with the existing environment, binding
+and token, plus `alerts: {programme, announcement, private}` (all three
+booleans). Omitting `alerts` preserves the old programme-only contract.
+On sign-out or disabling every alert, revoke this binding with DELETE.
+Only recent devices enabled for the chosen type get a job. A new binding
+or disabling the type cancels its previous pending deliveries. The app
+stores read status in the signed-in account's protected local snapshot.
+
+`certain_route: "coachMessage"` and `message_id` open the matching
+authenticated message, never text copied from the push. An announcement
+can include a 54-character headline and up to 240 characters of text in
+the notification. A private message is for exactly one client, up to
+1,500 characters. The worker gets no private text from the claim, and
+always uses “Your coach sent you a message.” regardless of other fields.
+An announcement sent to one selected client is still an announcement.
+
+For rollout, back up and verify the combined practice, restore offline
+and rehearse `supabase/coach-messages.sql` after sections 18 and 27. Apply
+only that transaction, recheck the new backup, then release the web API
+and privacy page before Coach and iOS. Use `node --test
+scripts/test-coach-store.mjs scripts/test-programme-push.mjs
+scripts/test-coaching.mjs` with synthetic clients. The dedicated worker
+endpoint `POST /coach-messages/dispatch` accepts a batch UUID with the
+existing dispatch credential, not a body, token, audience or message.
+Never send a real alert as a deployment check. Cron also retries leased
+jobs. On restore keep both outboxes disconnected from live delivery.
+
 ## Coach programme notifications
 
 The CRM optionally uses `publish_coach_programme_alert` instead of the

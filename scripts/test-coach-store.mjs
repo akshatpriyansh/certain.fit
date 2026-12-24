@@ -141,3 +141,96 @@ test("Coach sees assigned app facts, commits private changes separately and foll
   assert.equal(await value("SELECT count(*)::int FROM public.app_activity_revisions WHERE workos_user_id='user_One'"), 0);
   await assert.rejects(pg.query("INSERT INTO public.app_clients(workos_user_id) VALUES ('user_One')"), { code: "PT410" });
 });
+
+test("an announcement fans out once per linked account, while private text never enters an APNs job", async t => {
+  const pg = await PGlite.create();
+  t.after(() => pg.close());
+  await pg.exec(`CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;
+    CREATE SCHEMA storage;
+    CREATE TABLE storage.buckets(id text PRIMARY KEY,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);`);
+  for (const name of ["schema", "programme-notifications", "coach-identity", "coach-roster-read", "coach-daily-read",
+    "weight-pilot", "coach-store", "coach-transcript-retention", "coach-automatic", "member-activity", "coach-messages"]) {
+    await pg.exec(readFileSync(new URL(`../supabase/${name}.sql`, import.meta.url), "utf8"));
+  }
+  const rows = async (sql, params = []) => (await pg.query(sql, params)).rows;
+  const value = async (sql, params) => Object.values((await rows(sql, params))[0])[0];
+  const changeRole = async role => pg.exec(`RESET ROLE; SET ROLE ${role}`);
+  await pg.exec(`INSERT INTO public.app_clients(workos_user_id) VALUES ('user_1'),('user_2'),('user_3'),('user_4');
+    INSERT INTO certain_private.coaches(workos_user_id,active) VALUES ('user_Coach',true);
+    INSERT INTO certain_private.clients(client_uid,legacy_client_id,client_code,workos_user_id,status,revision)
+      SELECT repeat(i::text,32),i,'C'||i,'user_'||i,'active',1 FROM generate_series(1,3) i;
+    INSERT INTO certain_private.user_coach(client_uid,coach_id)
+      SELECT client_uid,coach_id FROM certain_private.clients CROSS JOIN certain_private.coaches;
+    INSERT INTO certain_crm.clients(id,client_code,name,workos_user_id,start_date,created_at,updated_at,status)
+      SELECT i,'C'||i,'Member '||i,'user_'||i,'2026-12-01','now','now',CASE WHEN i=3 THEN 'archived' ELSE 'active' END
+      FROM generate_series(1,3) i;
+    INSERT INTO certain_crm.coach_clients(client_id,client_uid) SELECT i,repeat(i::text,32) FROM generate_series(1,3) i;
+    INSERT INTO certain_crm.practice(coach_id,source_sha256) SELECT coach_id,repeat('c',64) FROM certain_private.coaches;
+    INSERT INTO public.programme_push_devices(environment,token,binding,workos_user_id,announcement_enabled,private_enabled)
+      SELECT 'production',repeat(i::text,64),gen_random_uuid(),'user_'||i,i<>2,true FROM generate_series(1,4) i;
+    INSERT INTO public.programme_push_devices(environment,token,binding,workos_user_id)
+      VALUES('sandbox',repeat('a',64),gen_random_uuid(),'user_1')`);
+  const uid = i => String(i).repeat(32);
+  const publish = (kind, ids, everyone = false, batch = crypto.randomUUID(), headline = "") =>
+    value("SELECT certain_crm.send_coach_message($1,$2,$3,$4,$5,$6)", [
+      batch, kind, everyone, headline, kind === "private" ? "Personal words" : "See you at eight", `{${ids.map(uid)}}`,
+    ]);
+  const claim = batch => rows("SELECT * FROM public.claim_coach_messages($1)", [batch]);
+  const finish = (job, result) => rows("SELECT public.finish_coach_message($1,$2,$3,$4,$5)",
+    [job.message_id, job.environment, job.token, job.lease, result]);
+  for (const role of ["anon", "authenticated", "service_role"]) {
+    await changeRole(role);
+    await assert.rejects(publish("private", [1]), { code: "42501" });
+    if (role !== "service_role") {
+      await assert.rejects(claim(null), { code: "42501" });
+      await assert.rejects(rows("SELECT * FROM public.coach_messages"), { code: "42501" });
+    }
+  }
+  await changeRole("certain_coach");
+  assert.equal(await value("SELECT count(*)::int FROM certain_crm.message_recipients"), 2);
+  await assert.rejects(claim(null), { code: "42501" });
+  await assert.rejects(rows("SELECT * FROM public.coach_message_outbox"), { code: "42501" });
+  for (const args of [["private",[1,2]],["private",[1],true],["private",[1],false,crypto.randomUUID(),"Hidden"],
+    ["announcement",[1,1]],["announcement",[1,3]],["announcement",[4]],["announcement",[2],true],["announcement",[]]]) {
+    await assert.rejects(publish(...args), { code: "23514" });
+  }
+  assert.equal(await value("SELECT count(*)::int FROM certain_crm.sent_messages"), 0);
+  const group = await publish("announcement", [1,2], true, crypto.randomUUID(), "Group walk");
+  assert.equal(group.jobs, 1);
+  assert.equal(group.recipients, 2);
+  const direct = await publish("private", [2]);
+  assert.equal(direct.jobs, 1);
+  await assert.rejects(publish("private", [2], false, direct.batch), { code: "23514" });
+  assert.equal(await value("SELECT count(*)::int FROM certain_crm.due_message_batches"), 2);
+  await changeRole("service_role");
+  const [privateJob] = await claim(direct.batch);
+  assert.equal(privateJob.kind, "private");
+  assert.equal(privateJob.token, "2".repeat(64));
+  assert.equal(privateJob.body, null);
+  assert.equal(privateJob.headline, null);
+  assert.deepEqual(await claim(direct.batch), []);
+  await finish({ ...privateJob, lease: crypto.randomUUID() }, "sent");
+  await finish(privateJob, "retry");
+  assert.deepEqual(await claim(direct.batch), []);
+  const [announcement] = await claim(null);
+  assert.equal(announcement.headline, "Group walk");
+  assert.equal(announcement.body, "See you at eight");
+  assert.equal(announcement.token, "1".repeat(64));
+  await finish(announcement, "sent");
+  await pg.exec(`RESET ROLE; UPDATE public.coach_message_outbox SET next_at=now();
+    UPDATE public.programme_push_devices SET private_enabled=false WHERE workos_user_id='user_2';`);
+  assert.deepEqual(await claim(null), []);
+  assert.equal(await value("SELECT count(*)::int FROM certain_crm.sent_messages WHERE accepted"), 1);
+  const single = await publish("announcement", [1]);
+  assert.equal(single.jobs,1);
+  await pg.exec(`UPDATE public.programme_push_devices SET workos_user_id='user_4',binding=gen_random_uuid()
+      WHERE workos_user_id='user_1';`);
+  assert.deepEqual(await claim(single.batch), []);
+  assert.equal(await value("SELECT count(*)::int FROM public.coach_messages WHERE workos_user_id='user_4'"),0);
+  await pg.exec("DELETE FROM public.app_clients WHERE workos_user_id='user_2'");
+  assert.equal(await value("SELECT count(*)::int FROM public.coach_messages WHERE kind='private'"),0);
+  assert.equal(await value("SELECT count(*)::int FROM public.coach_messages WHERE batch_id=$1",[group.batch]),1);
+  await pg.exec("UPDATE certain_private.coaches SET active=false; SET ROLE certain_coach");
+  assert.equal(await value("SELECT count(*)::int FROM certain_crm.sent_messages"),0);
+  await assert.rejects(publish("private",[1]),{code:"23514"});
+});
