@@ -67,7 +67,7 @@ export function MealActions({ open, hidden, coachingOffer }: {
         <span className="ca-brand" aria-label="Certain Health">
           <span className="ca-brand-script">Certain</span><span className="ca-brand-sub">HEALTH</span>
         </span>
-        <span>Remove all guesswork and reach your goals faster.
+        <span>Lose fat without giving up your favourite foods.
           <strong>Explore coaching <ArrowRight aria-hidden="true" /></strong>
         </span>
       </button>
