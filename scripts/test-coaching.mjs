@@ -344,10 +344,42 @@ test("a member clearing their goal does not revive the earlier nested coach valu
   assert.equal(client.target_weight_origin, "member");
 });
 
+test("weekly photo signing checks the same membership as submission before transferring a picture", async t => {
+  let tier = "free";
+  let signed = 0;
+  const call = fixture(t, (url, method, body) => {
+    if (url.pathname.endsWith("/app_clients")) return [{ workos_user_id: owner, tier }];
+    if (url.pathname.includes("/upload/sign/checkin-photos/")) {
+      signed++;
+      return { url: "/upload/photo" };
+    }
+    if (url.pathname.endsWith("/app_weekly_checkins") && method === "POST") return [{ id: 1, ...body }];
+    return [];
+  });
+  const week = { week_start: "2026-12-21", uploaded_date: "2026-12-25" };
+  const image = { ...week, pose: "front", size_bytes: 1200 };
+  const sign = "checkins/photo-upload-url";
+  const refused = await call(sign, image);
+  assert.equal(refused.status, 403);
+  assert.equal(refused.data.upload_url, undefined);
+  assert.equal(signed, 0);
+  assert.equal((await call("checkins", week)).status, 403);
+  assert.equal((await call(sign, { ...image, photo_uuid: randomUUID() })).status, 200);
+
+  tier = "paid";
+  const upload = await call(sign, image);
+  assert.equal(upload.status, 200);
+  const saved = await call("checkins", { ...week, front_photo_path: upload.data.storage_path });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.data.weekly_checkin.front_photo_path, upload.data.storage_path);
+  assert.equal(saved.data.weekly_checkin.reflection, null);
+  assert.equal(signed, 2);
+});
+
 test("photo signing is stable, registration is replayable, and a receipt must match the stored photo", async t => {
   const events = new Map();
   const call = fixture(t, (url, method, body, headers) => {
-    if (url.pathname.endsWith("/app_clients")) return [{ workos_user_id: owner }];
+    if (url.pathname.endsWith("/app_clients")) return [{ workos_user_id: owner, tier: "paid" }];
     if (url.pathname.includes("/upload/sign/checkin-photos/")) {
       if (url.pathname.includes("/standalone_")) assert.equal(headers["x-upsert"], "true");
       return { url: "/upload/photo" };

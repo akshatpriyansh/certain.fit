@@ -1165,7 +1165,7 @@ export default async function handler(req, res) {
     // 9a. POST /api/mobile/checkins/photo-upload-url (Signed upload URL for compressed weekly Front/Side/Back photo)
     if (route === "checkins/photo-upload-url" && req.method === "POST") {
       const body = parseJsonBody(req);
-      await ensureClientRow(sb, identity, "workos_user_id");
+      const client = await ensureClientRow(sb, identity, "workos_user_id,tier");
 
       const pose = String(body.pose || "").trim().toLowerCase();
       if (!["front", "side", "back"].includes(pose)) {
@@ -1187,6 +1187,10 @@ export default async function handler(req, res) {
       const photoID = body.photo_uuid;
       if (photoID != null && (typeof photoID !== "string" || !UUID_V4_RE.test(photoID))) {
         return res.status(400).json({ error: "Invalid photo identifier." });
+      }
+      // A standalone library upload has its own UUID and registration endpoint.
+      if (photoID == null && client.tier !== "paid") {
+        return res.status(403).json({ error: "Check-ins require Premium coaching." });
       }
       const prefix = photoPrefix(identity.workosUserId);
       const storagePath = photoID

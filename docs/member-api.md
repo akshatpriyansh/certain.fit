@@ -564,7 +564,7 @@ native model, not an API key or a hosted setting.
 | `POST /reports/defer` | `deferred` boolean. Returns current state. |
 | `GET /reports/{id}/download-url` | Returns temporary `url` for the member's uploaded report. Do not log it. |
 | `DELETE` or legacy `POST /reports/{id}` | Remove the specified report and refresh member state. |
-| `POST /checkins/photo-upload-url` | `pose`, `size_bytes`, `content_type`, optional dates and stable `photo_uuid`. Use PNG/JPEG up to 2 MiB. Upload bytes before registering the path. |
+| `POST /checkins/photo-upload-url` | `pose`, `size_bytes`, `content_type`, optional dates. A weekly photo (no `photo_uuid`) requires the same paid membership as `POST /checkins` before signing. Standalone library uploads use their stable `photo_uuid` and `POST /photos`. Use PNG/JPEG up to 2 MiB. |
 | `POST /photos` | Register `storage_path`, original `photo_uuid`, `pose`, `captured_date` and optional `weight_kg`, `note`. Keep the same UUID across retries. |
 | `POST /photos/delete` | Exact `storage_path`, `pose` (`Front`, `Side`, `Back`) and UUID `mutation_id`. Check the removal receipt; do not re-upload a removed path. |
 
@@ -588,6 +588,21 @@ least one of `worked`, `obstacle` or `confidence` (`ready`, `unsure`,
   Send an editorial slug and `event_type` (`view`, `scroll`, `heartbeat`,
   `copy`, `share_click`, `cta_click`) or a batch of up to 25. Never send
   health or account information. This does not create a consultation lead.
+
+### Weekly reviews and photos
+
+Use `GET /onboarding` for the signed-in account's tier. A local Premium
+preview is not a coaching entitlement. Weekly photo preparation and the
+final save are separate requests. A 200 on signing or on the storage PUT
+does not confirm the check-in. Require `saved: true`, the requested
+`weekly_checkin.week_start` and the exact path for each uploaded pose.
+On 403 check the member's coaching access, not the size of the photo.
+On 409 refresh the week before editing. Do not replay the image on a timer.
+
+**Skip this week** is an account-scoped reminder preference on that iPhone.
+It does not send `/checkins`, `/coaching` or a photo, create a reflection,
+or remove a pending update. It expires at the next local Monday. A later
+real answer takes priority. Photo-only records remain distinct from answers.
 
 ## Retry and change policy
 
