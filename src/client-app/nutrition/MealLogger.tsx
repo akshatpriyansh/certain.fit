@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
-import { ArrowRight, ArrowUp, ArrowUpRight, AudioLines, Barcode, BookOpen, Camera, Check, CheckCircle2, ChevronDown, ChevronLeft, CircleHelp, Leaf, Mic, Minus, Pencil, Plus, Search, Sparkles, Square, Undo2 } from "lucide-react";
+import { ArrowRight, ArrowUp, ArrowUpRight, AudioLines, Barcode, BookOpen, Camera, Check, CheckCircle2, ChevronDown, ChevronLeft, CircleHelp, Leaf, Mic, Minus, Pencil, Plus, Search, Sparkles, Square, Undo2, X } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { planningPrefix } from "../../../lib/meal-guard.js";
 import { lunaCategory } from "../../../lib/luna-nutrition.js";
 import { amountFromServing } from "../../../lib/food-package.js";
-import { foodResolutionBridge, observe, pilotFoodBridge, pilotLunaDiagnostics, setDiarySheetVisible, type MealFlow, type MealMethod } from "../app-host";
+import { coachingOfferAction, foodResolutionBridge, observe, pilotFoodBridge, pilotLunaDiagnostics, setDiarySheetVisible, type MealFlow, type MealMethod } from "../app-host";
 import BarcodeLookup from "./BarcodeLookup";
 import LabelScanner from "./LabelScanner";
 import { CatalogDetails, FoodSearch, ManualFood, RecipeBuilder, RecipeIcon, RecipeVideo, type Catalog } from "./FoodPicker";
@@ -44,8 +44,37 @@ type Props = {
   saveRecipe: (recipe: Recipe) => string | null;
 };
 
-export function MealActions({ open, hidden }: { open: (mode: LoggerMode) => void; hidden?: boolean }) {
-  return <nav className="ml-actions" aria-label="Meal actions" hidden={hidden}>
+export function MealActions({ open, hidden, coachingOffer }: {
+  open: (mode: LoggerMode) => void; hidden?: boolean; coachingOffer?: boolean;
+}) {
+  const dock = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const element = dock.current;
+    const page = element?.closest<HTMLElement>(".nt-page");
+    if (!coachingOffer || !element || !page) return;
+    const resize = () => page.style.setProperty("--ml-dock-height", `${element.offsetHeight}px`);
+    const observer = new ResizeObserver(resize);
+    observer.observe(element);
+    resize();
+    return () => {
+      observer.disconnect();
+      page.style.removeProperty("--ml-dock-height");
+    };
+  }, [coachingOffer]);
+  return <nav ref={dock} className="ml-actions" aria-label="Meal actions" hidden={hidden}>
+    {coachingOffer && <div className="ml-coaching">
+      <button type="button" onClick={() => coachingOfferAction("explore")}>
+        <span className="ca-brand" aria-label="Certain Health">
+          <span className="ca-brand-script">Certain</span><span className="ca-brand-sub">HEALTH</span>
+        </span>
+        <span>Remove all guesswork and reach your goals faster.
+          <strong>Explore coaching <ArrowRight aria-hidden="true" /></strong>
+        </span>
+      </button>
+      <button type="button" aria-label="Hide coaching for today" onClick={() => coachingOfferAction("hide")}>
+        <X aria-hidden="true" />
+      </button>
+    </div>}
     <button type="button" onClick={() => open("Describe")}><AudioLines />Log meal</button>
     <button type="button" aria-label="Recipes" title="Recipes" onClick={() => open("Recipes")}><BookOpen /><span>Recipes</span></button>
     <button type="button" aria-label="Scan" title="Scan" onClick={() => open("Scan")}><Barcode /><span>Scan</span></button>

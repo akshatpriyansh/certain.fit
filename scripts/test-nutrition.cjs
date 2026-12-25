@@ -345,6 +345,27 @@ test("meal card artwork stays put all day and cycles through each theme without 
   assert.equal(mealCardTheme(""), "ember");
 });
 
+test("coaching needs an eligible tab diary and follows the live bridge without submitting a lead", t => {
+  const first = [], second = [];
+  const host = { location: { search: "?native=1" }, __certainMemberFeatures: { coachingOffer: true } };
+  globalThis.window = host;
+  t.after(() => { delete globalThis.window; });
+  const { memberFeatures, coachingOfferAction } = load("../app-host");
+  assert.equal(memberFeatures().coachingOffer, false);
+  host.webkit = { messageHandlers: { certainDiary: { postMessage: msg => first.push(msg) } } };
+  assert.equal(memberFeatures().coachingOffer, true);
+  coachingOfferAction("explore");
+  host.webkit.messageHandlers.certainDiary = { postMessage: msg => second.push(msg) };
+  coachingOfferAction("hide");
+  host.__certainMemberFeatures.mealSheet = true;
+  assert.equal(memberFeatures().coachingOffer, false);
+  coachingOfferAction("explore");
+  host.__certainMemberFeatures = {};
+  coachingOfferAction("explore");
+  assert.deepEqual(first, [{ action: "coachingOffer", intent: "explore" }]);
+  assert.deepEqual(second, [{ action: "coachingOffer", intent: "hide" }]);
+});
+
 test("only the tab diary reports visibility and resolves the current native handler on dismissal", t => {
   const shown = [], hidden = [];
   const host = { location: { search: "?native=1" }, __certainMemberFeatures: { mealSheet: true },

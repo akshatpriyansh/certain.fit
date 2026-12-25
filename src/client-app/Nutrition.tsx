@@ -1258,7 +1258,8 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
           {foodLibraryBridge() && " Your custom foods and recipes sync privately with your account."}</p>}
       </>}
 
-      <MealActions open={openLogger} hidden={!!picker} />
+      <MealActions open={openLogger} hidden={!!picker}
+        coachingOffer={features.coachingOffer && view === "Diary" && !picker && !modalMeal && !editingTargets} />
       {mealDialogs}
       {editingTargets && <TargetsEditor targets={diary.targets} editable={canEditTargets} close={() => setEditingTargets(false)}
         save={(targets) => {

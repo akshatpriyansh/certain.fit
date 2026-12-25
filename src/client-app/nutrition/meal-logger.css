@@ -1,4 +1,4 @@
-.nt-page:has(.ml-actions) { padding-bottom: 76px; }
+.nt-page:has(.ml-actions) { padding-bottom: calc(var(--ml-dock-height, 65px) + 11px); }
 .nt-page:has(.ml-actions) .nt-page-head { margin-bottom: 4px; }
 .ml-actions {
   position: fixed; bottom: 0; left: calc((100% + var(--ca-rail-width)) / 2);
@@ -18,15 +18,34 @@
 }
 .ml-actions svg, .ml-dialog button svg { width: 18px; height: 18px; flex: none; }
 .ml-actions svg, .ml-dialog .ml-link, .ml-kicker, .ml-keep svg { color: var(--certain-ios-bright, #ff924e); }
-.ml-actions button:first-child, .ml-dialog .ml-mic {
+.ml-actions > button:first-of-type, .ml-dialog .ml-mic {
   background: color-mix(in srgb, var(--nt-orange) 14%, var(--nt-surface));
   color: var(--certain-ios-bright, #ff924e); border-radius: 14px;
 }
 .nt-page > .ml-actions { grid-template-columns: 1fr 48px 48px; gap: 9px; }
-.nt-page > .ml-actions button { min-height: 48px; background: var(--nt-surface); border: 1px solid var(--nt-line); border-radius: 15px; }
-.nt-page > .ml-actions button:first-child { background: var(--nt-orange); color: var(--nt-on-accent); border-color: transparent; }
-.nt-page > .ml-actions button span { display: none; }
+.nt-page > .ml-actions > button { min-height: 48px; background: var(--nt-surface); border: 1px solid var(--nt-line); border-radius: 15px; }
+.nt-page > .ml-actions > button:first-of-type { background: var(--nt-orange); color: var(--nt-on-accent); border-color: transparent; }
+.nt-page > .ml-actions > button span { display: none; }
 .nt-page > .ml-actions svg { color: inherit; }
+.ml-coaching {
+  --offer-ink: var(--certain-ios-companion, var(--nt-orange));
+  --offer-edge: color-mix(in srgb, var(--offer-ink) 40%, var(--nt-line));
+  grid-column: 1 / -1; display: flex; align-items: center; border: 1px solid var(--offer-edge); border-radius: 16px;
+  background: linear-gradient(145deg, color-mix(in srgb, var(--offer-ink) 7%, var(--nt-surface)), var(--nt-surface));
+}
+.ml-actions .ml-coaching button:first-child {
+  flex: 1; min-width: 0; justify-content: flex-start; padding: 8px 0 8px 9px; gap: 10px;
+  text-align: left; font-size: .85rem; line-height: 1.25; letter-spacing: normal; text-wrap: pretty;
+}
+.ml-coaching .ca-brand {
+  align-items: center; justify-content: center; min-height: 43px; min-width: 58px;
+  border: 1px solid var(--offer-edge); border-radius: 11px; background: var(--ca-bg);
+}
+.ml-coaching .ca-brand-script { font: 600 15px/1 "Certain Newsreader", Georgia, serif; letter-spacing: -.04em; }
+.ml-coaching .ca-brand-sub { margin-top: 1px; font-size: 5px; }
+.ml-coaching strong { display: flex; align-items: center; gap: 4px; color: var(--offer-ink); margin-top: 3px; }
+.ml-actions .ml-coaching strong svg { width: 15px; height: 15px; }
+.ml-coaching button:last-child { flex: none; width: 44px; color: var(--nt-muted); }
 .nt-dialog.nt-food-picker.ml-dialog {
   --surface-raised: var(--certain-ios-raised, #242424);
   --canvas: var(--certain-ios-canvas, #0b0a09);

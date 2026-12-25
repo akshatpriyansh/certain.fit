@@ -18,7 +18,7 @@ type NativeWindow = Window & {
   webkit?: { messageHandlers?: { certainDiary?: NativeMessageBridge; certainFoodLibrary?: FoodLibraryBridge;
     certainDiaryActivity?: FoodLibraryBridge;
     certainMealInput?: MealInputBridge; certainFoodResolution?: FoodResolutionBridge } };
-  __certainMemberFeatures?: { mealFeedback: boolean; managedTargets: boolean; mealSheet?: boolean };
+  __certainMemberFeatures?: { mealFeedback: boolean; managedTargets: boolean; mealSheet?: boolean; coachingOffer?: boolean };
   __certainCoachNutritionPlan?: unknown;
   __certainPendingDiaryDestination?: DiaryDestination;
   __certainHomeMeal?: (request: HomeMealRequest) => HomeMealResult;
@@ -161,8 +161,13 @@ export function memberFeatures() {
   return {
     mealFeedback: Boolean(getBridge() && features?.mealFeedback),
     mealSheet: Boolean(getBridge() && features?.mealSheet),
+    coachingOffer: Boolean(getBridge() && features?.coachingOffer === true && !features.mealSheet),
     managedTargets: Boolean(features?.managedTargets),
   };
+}
+
+export function coachingOfferAction(intent: "explore" | "hide") {
+  if (memberFeatures().coachingOffer) getBridge()?.postMessage({ action: "coachingOffer", intent });
 }
 
 export function closeNativeMealSheet() {

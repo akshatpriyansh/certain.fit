@@ -163,6 +163,36 @@ The event name is stable; the payload carries the schema version. Example:
    endpoint and diary, then iOS. Keep queued v1 events readable during
    rollback. No DDL or replay of sections 26/27 is required.
 
+### Free coaching preview in the embedded diary
+
+This is a presentation capability, not a tier lookup or a new member API.
+Deploy the hosted diary before the iOS build. Older apps, prewarmed pages
+without an attached tab, standalone browsers and Home meal sheets must not
+show the invitation. Do not infer eligibility from the absence of a plan.
+
+1. The attached iOS Nutrition tab sets `coachingOffer: true` in
+   `window.__certainMemberFeatures` only when the active Free member can open
+   the preview. Refresh on `certain:member-features`; keep the existing
+   `certainDiary` handler registered while parked and resolve it anew on
+   each tap. A change to Premium or dismissal must not reload the diary.
+2. Only the Diary view offers **Explore coaching**, above the existing
+   **Log meal / Recipes / Scan** row. The bridge carries only
+   `{ action: "coachingOffer", intent: "explore" | "hide" }`. Neither intent
+   creates a consultation. The sheet opens on the source topic. Examples
+   are local samples, not changes to a plan, log, report or workout.
+   Dismissal is scoped to that account, tab and local day.
+3. `offer_shown` means the preview opened, `offer_selected` means the
+   consultation form opened, and only **Submit Consultation Request**
+   can POST to `/api/mobile/leads/consultation`. The existing confirmed or
+   failed observation shares the offer action ID. No new analytics fields,
+   database migration, permission or public lead endpoint are needed.
+4. Run `npm run test:nutrition`. With a local production build and a fresh
+   `CERTAIN_FREE_FIXTURE=1` instance of `node scripts/coaching-fixture.mjs`,
+   use `ClientTabsTests/testFreeCoachingPreviewsKeepLoggingAndConsultationSeparate`.
+   Check the compact and full-width layouts and that the final meal can scroll
+   clear of the dock. Run `testPremiumHasNoContextualCoachingOffer` with a
+   fresh default fixture. Never submit a smoke-test lead to production.
+
 ### Member activity history
 
 This is a separate, automatic upload, not an extension to the rolling telemetry

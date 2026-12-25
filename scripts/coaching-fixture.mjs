@@ -120,6 +120,7 @@ async function mealFixture() {
   });
 }
 const planner = process.env.CERTAIN_PLANNER_FIXTURE === "1" ? await mealFixture() : null;
+let consultationSaved = false;
 const server = createServer(async (req, res) => {
   const respond = (status, body) => {
     res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
@@ -135,6 +136,19 @@ const server = createServer(async (req, res) => {
         body: "Three walks this week, even with all the travel. Nicely done!", created_at: new Date(+now-60000).toISOString() },
     ] : [];
     return respond(200, { messages: messages.filter(m => !id || id === m.id) });
+  }
+  if (req.url === "/api/mobile/leads/consultation" && req.method === "POST" && process.env.CERTAIN_FREE_FIXTURE === "1") {
+    let data = "";
+    for await (const chunk of req) data += chunk;
+    try {
+      const { email, goal } = JSON.parse(data);
+      if (!email?.trim() || !goal?.trim()) return respond(400, { error: "Incomplete consultation." });
+    } catch {
+      return respond(400, { error: "Invalid consultation." });
+    }
+    if (consultationSaved) return respond(409, { error: "More than one request in this test." });
+    consultationSaved = true;
+    return respond(200, { saved: true });
   }
   if (req.url === "/api/mobile/onboarding") {
     const messages = process.env.CERTAIN_MESSAGE_FIXTURE === "1" ? { coach_messages_version: 1 } : {};
