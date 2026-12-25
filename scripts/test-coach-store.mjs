@@ -149,7 +149,8 @@ test("an announcement fans out once per linked account, while private text never
     CREATE SCHEMA storage;
     CREATE TABLE storage.buckets(id text PRIMARY KEY,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);`);
   for (const name of ["schema", "programme-notifications", "coach-identity", "coach-roster-read", "coach-daily-read",
-    "weight-pilot", "coach-store", "coach-transcript-retention", "coach-automatic", "member-activity", "coach-messages"]) {
+    "weight-pilot", "coach-store", "coach-transcript-retention", "coach-automatic", "member-activity", "coach-messages",
+    "coach-awards"]) {
     await pg.exec(readFileSync(new URL(`../supabase/${name}.sql`, import.meta.url), "utf8"));
   }
   const rows = async (sql, params = []) => (await pg.query(sql, params)).rows;
@@ -176,12 +177,27 @@ test("an announcement fans out once per linked account, while private text never
       batch, kind, everyone, headline, kind === "private" ? "Personal words" : "See you at eight", `{${ids.map(uid)}}`,
     ]);
   const claim = batch => rows("SELECT * FROM public.claim_coach_messages($1)", [batch]);
+  const award = (i, medal = "comeback", batch = crypto.randomUUID()) =>
+    value("SELECT certain_crm.send_coach_award($1,$2,$3,$4,$5)", [batch,uid(i),"Comeback","I noticed.",medal]);
+  const open = (i, id) => value("SELECT public.open_coach_award($1,$2)", [`user_${i}`,id]);
+  const earned = (i, key) => value("SELECT public.open_earned_award($1,$2)", [`user_${i}`,key]);
+  const weekly = (day, logged, target) =>
+    value("SELECT public.sync_weekly_award('user_2',$1,$2,$3)", [day,logged,target]);
+  const history = i => rows(`SELECT source,code,local_day,title,logged,target,quantity::int,opened_at IS NOT NULL AS opened
+    FROM certain_crm.client_awards WHERE client_id=$1 ORDER BY source,code`, [i]);
   const finish = (job, result) => rows("SELECT public.finish_coach_message($1,$2,$3,$4,$5)",
     [job.message_id, job.environment, job.token, job.lease, result]);
   for (const role of ["anon", "authenticated", "service_role"]) {
     await changeRole(role);
     await assert.rejects(publish("private", [1]), { code: "42501" });
+    await assert.rejects(award(1), { code: "42501" });
+    await assert.rejects(history(1), { code: "42501" });
     if (role !== "service_role") {
+      await assert.rejects(earned(1,"habit:first:2026-12-01"), { code: "42501" });
+      await assert.rejects(weekly(null,null,null), { code: "42501" });
+      await assert.rejects(rows("SELECT * FROM public.awards"), { code: "42501" });
+      await assert.rejects(rows("SELECT * FROM public.coach_award_feed"), { code: "42501" });
+      await assert.rejects(open(1,crypto.randomUUID()), { code: "42501" });
       await assert.rejects(claim(null), { code: "42501" });
       await assert.rejects(rows("SELECT * FROM public.coach_messages"), { code: "42501" });
     }
@@ -217,6 +233,79 @@ test("an announcement fans out once per linked account, while private text never
   assert.equal(announcement.body, "See you at eight");
   assert.equal(announcement.token, "1".repeat(64));
   await finish(announcement, "sent");
+  await changeRole("certain_coach");
+  await assert.rejects(open(1, privateJob.message_id), { code: "42501" });
+  await assert.rejects(earned(1,"habit:first:2026-12-01"), { code: "42501" });
+  await assert.rejects(weekly(null,null,null), { code: "42501" });
+  await assert.rejects(rows("SELECT * FROM public.awards"), { code: "42501" });
+  await assert.rejects(rows("SELECT * FROM public.coach_award_feed"), { code: "42501" });
+  await assert.rejects(award(3), { code: "23514" });
+  await assert.rejects(award(4), { code: "23514" });
+  await assert.rejects(award(2, "unknown"), { code: "23514" });
+  const medal = await award(2);
+  assert.equal(medal.jobs, 1);
+  assert.deepEqual(await history(1), []);
+  assert.deepEqual((await history(2)).map(a => [a.source,a.title,a.opened]), [["coach","Comeback",false]]);
+  await assert.rejects(award(2, "comeback", medal.batch), { code: "23514" });
+  assert.equal(await value("SELECT count(*)::int FROM certain_crm.sent_messages WHERE kind='award'"), 1);
+  await changeRole("service_role");
+  const [job] = await claim(medal.batch);
+  assert.equal(job.kind, "award");
+  assert.equal(job.token, privateJob.token);
+  assert.equal(job.headline, null);
+  assert.equal(job.body, null);
+  assert.equal(await open(1, job.message_id), null);
+  assert.equal(await open(2, privateJob.message_id), null);
+  const received = await open(2, job.message_id);
+  assert.equal(received.changed, true);
+  assert.deepEqual(await open(2, job.message_id), { ...received, changed: false });
+  assert.deepEqual(await rows(`SELECT id,award_title,award_medal,award_opened_at IS NOT NULL AS opened
+    FROM public.coach_award_feed WHERE workos_user_id='user_2' AND award_title IS NOT NULL`),
+    [{ id:job.message_id,award_title:"Comeback",award_medal:"comeback",opened:true }]);
+  assert.deepEqual(await claim(medal.batch), []);
+  const workout = crypto.randomUUID(), key = `workout:${workout}`;
+  const seen = await earned(2, key);
+  assert.deepEqual(await earned(2, key), { ...seen, changed:false });
+  await earned(1,"habit:first:2026-12-14");
+  const week = "habit:week:2026-12-18:4:5";
+  const firstOpen = await earned(2,week);
+  assert.equal(await weekly("2026-12-18",4,5), true);
+  await assert.rejects(weekly("2026-12-17",2,5), { code:"23514" });
+  assert.equal(await weekly("2026-12-17",3,3), true);
+  assert.equal(await weekly(null,null,null), true);
+  assert.equal(await value("SELECT count(*)::int FROM public.awards WHERE earned_on IS NOT NULL"), 0);
+  assert.equal(await weekly("2026-12-18",4,5), true);
+  assert.deepEqual(await earned(2,week), { ...firstOpen, changed:false });
+  await changeRole("certain_coach");
+  assert.deepEqual((await history(2)).map(a => [a.code,a.opened]), [["comeback",true]]);
+  await pg.exec(`RESET ROLE;
+    INSERT INTO public.app_habits(workos_user_id,habit_key,title,category,started_on)
+      VALUES ('user_2','starter:Movement','Private habit','Movement','2026-12-14'),
+             ('user_2','starter:Training','Personal','Training','2026-12-14');
+    INSERT INTO public.app_habit_days(habit_id,day,kind,value,stamp)
+      SELECT id,'2026-12-14'::date + n,'day','done',1 FROM public.app_habits CROSS JOIN unnest(ARRAY[0,1,2,4]) AS n
+      WHERE workos_user_id='user_2' AND (habit_key='starter:Movement' OR n=0);
+    INSERT INTO public.app_client_telemetry(workos_user_id,workouts_json) VALUES
+      ('user_2',
+       '[{"id":"${workout}","name":"Old","dayKey":"2026-12-17","prs":5},{"id":"legacy","name":"Legacy","dayKey":"2026-11-01","prs":1}]');`);
+  const change = async (action, data, at) => value("SELECT public.record_member_activity('user_2',$1,'test')",
+    [JSON.stringify([{ mutation_id:crypto.randomUUID(), kind:"workout", id:workout, action, day:"2026-12-17", at, data }])]);
+  await change("create",{ name:"Upper",state:"finished",prs:2 },100);
+  await changeRole("certain_coach");
+  const all = await history(2);
+  assert.equal(all.length,6);
+  assert.deepEqual(all.filter(a=>a.source==="habit").map(a=>[a.code,a.local_day,a.opened]),[
+    ["first","2026-12-14",false],["run","2026-12-16",false],["week","2026-12-18",true],
+  ]);
+  assert.deepEqual(all.filter(a=>a.source==="workout").map(a=>[a.title,a.quantity,a.opened]).sort(),
+    [["Legacy",1,false],["Upper",2,true]]);
+  assert.deepEqual(await history(1),[]);
+  await pg.exec(`RESET ROLE; UPDATE public.app_habit_days SET value='undone' WHERE day='2026-12-15'`);
+  await change("remove",{ name:"Upper" },101);
+  await changeRole("certain_coach");
+  assert.deepEqual((await history(2)).map(a=>a.code),["comeback","first","pr"]);
+  await changeRole("service_role");
+  await finish(job, "retry");
   await pg.exec(`RESET ROLE; UPDATE public.coach_message_outbox SET next_at=now();
     UPDATE public.programme_push_devices SET private_enabled=false WHERE workos_user_id='user_2';`);
   assert.deepEqual(await claim(null), []);
@@ -228,6 +317,8 @@ test("an announcement fans out once per linked account, while private text never
   assert.deepEqual(await claim(single.batch), []);
   assert.equal(await value("SELECT count(*)::int FROM public.coach_messages WHERE workos_user_id='user_4'"),0);
   await pg.exec("DELETE FROM public.app_clients WHERE workos_user_id='user_2'");
+  assert.equal(await value("SELECT count(*)::int FROM public.awards WHERE workos_user_id='user_2'"),0);
+  assert.deepEqual(await history(2),[]);
   assert.equal(await value("SELECT count(*)::int FROM public.coach_messages WHERE kind='private'"),0);
   assert.equal(await value("SELECT count(*)::int FROM public.coach_messages WHERE batch_id=$1",[group.batch]),1);
   await pg.exec("UPDATE certain_private.coaches SET active=false; SET ROLE certain_coach");

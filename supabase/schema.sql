@@ -1651,3 +1651,4 @@ COMMIT;
 -- 26. Automatic Coach updates. Apply coach-automatic.sql separately after section 25 and a verified restore.
 -- 27. Member diary and training history. Apply member-activity.sql separately after section 26 and a verified restore.
 -- 28. Coach announcements and private messages. Apply coach-messages.sql once after sections 18 and 27.
+-- 31. Coach awards and per-member opening receipts. Apply coach-awards.sql once after section 28.

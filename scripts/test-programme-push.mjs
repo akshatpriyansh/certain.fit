@@ -38,6 +38,11 @@ test("a private alert only carries the generic copy and a per-member opaque rout
   assert.deepEqual(JSON.parse(json).aps.alert, { title: "Certain", body: "Your coach sent you a message." });
   assert.equal(JSON.parse(json).message_id, message.message_id);
   assert.equal(JSON.parse(json).certain_route, "coachMessage");
+  const award = JSON.parse(coachPayload({ ...direct, kind: "award", award_title: "My comeback" }));
+  assert.equal(award.aps.alert.body, "You just earned recognition from your coach!");
+  assert.equal(award.certain_route, "coachMessage");
+  assert.equal(award.message_id, message.message_id);
+  assert.doesNotMatch(JSON.stringify(award), /Sunday|group reminder|user_Other|abababab|comeback/);
   assert.throws(() => coachPayload({ ...direct, kind: "other" }));
   const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
   const batch = crypto.randomUUID(), lease = crypto.randomUUID();

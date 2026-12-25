@@ -649,6 +649,107 @@ test("coach messages are scoped by authenticated owner for Free and Premium, nev
   assert.equal(reads, 2);
 });
 
+test("negotiated awards retain a separate owner-scoped history and exact push lookups", async t => {
+  const headers = { "x-certain-coach-awards": "1" };
+  const stamp = "2026-12-25T12:01:12.123456+00:00";
+  const award = { id: randomUUID(), kind: "private", body: "Well done", headline: "", created_at: stamp,
+    award_medal: "consistency", award_title: "Keep showing up", award_opened_at: null };
+  const call = fixture(t, (url, method) => {
+    assert.equal(method, "GET");
+    assert.equal(url.pathname, "/rest/v1/coach_award_feed");
+    assert.equal(url.searchParams.get("workos_user_id"), `eq.${owner}`);
+    assert.match(url.searchParams.get("select"), /award_medal,award_opened_at/);
+    if (url.searchParams.get("id")) {
+      assert.equal(url.searchParams.get("id"), `eq.${award.id}`);
+      return [award];
+    }
+    if (url.searchParams.get("award_title") === "is.null") return [];
+    assert.equal(url.searchParams.get("award_title"), "not.is.null");
+    if (url.searchParams.has("or")) {
+      assert.equal(url.searchParams.get("or"), `(created_at.lt.${stamp},and(created_at.eq.${stamp},id.lt.${award.id}))`);
+      return [];
+    }
+    return Array.from({ length: 51 }, (_,i) => i === 49 ? award : { ...award, id: randomUUID() });
+  });
+  const read = query => call(`coach-messages${query}`, undefined, "GET", headers);
+  const first = await read("");
+  assert.equal(first.data.awards.length, 50);
+  assert.match(first.data.next_award, /^[\w-]+$/);
+  assert.deepEqual((await read(`?before_award=${encodeURIComponent(first.data.next_award)}`)).data,
+    { messages: [], awards: [], next_award: null });
+  assert.deepEqual((await read(`?id=${award.id}`)).data.messages, [award]);
+  assert.equal((await read("?before_award=bad")).status, 400);
+});
+
+test("opening one award writes a scoped receipt, never the title, words or ID to analytics", async t => {
+  const id = randomUUID(), opened_at = new Date().toISOString();
+  let writes = 0, audits = 0;
+  const call = fixture(t, (url, method, body) => {
+    assert.equal(method,"POST");
+    if (url.pathname.endsWith("/app_events")) {
+      audits++;
+      assert.equal(body[0].event_name, "coaching.award_opened");
+      assert.equal(body[0].entity_id, null);
+      assert.deepEqual(body[0].payload, {});
+      return [];
+    }
+    assert.equal(url.pathname, "/rest/v1/rpc/open_coach_award");
+    assert.equal(body.p_owner, owner);
+    return body.p_id === id ? { id, opened_at, changed: ++writes === 1 } : null;
+  });
+  assert.equal((await call("coach-awards/open", { id }, "POST", { authorization: "" })).status, 401);
+  assert.equal((await call("coach-awards/open", { id, workos_user_id:"other" })).status, 400);
+  assert.equal((await call("coach-awards/open", { id:randomUUID() })).status, 404);
+  for (let i=0; i<2; i++) assert.deepEqual((await call("coach-awards/open", { id })).data, { id, opened_at });
+  assert.equal(audits, 1);
+});
+
+test("earned opens accept only validated milestone or session keys; no other owner or free text", async t => {
+  const received = [], opened_at = new Date().toISOString();
+  const call = fixture(t, (url, method, body) => {
+    assert.equal(method, "POST");
+    assert.equal(url.pathname, "/rest/v1/rpc/open_earned_award");
+    assert.equal(body.p_owner, owner);
+    received.push(body.p_key);
+    return { id: body.p_key, opened_at, changed: false };
+  });
+  const valid = ["habit:first:2025-12-01","habit:run:2025-12-03","habit:week:2025-12-04:4:5",`workout:${randomUUID()}`];
+  for (const id of valid) assert.deepEqual((await call("coach-awards/open",{ id })).data, { id, opened_at });
+  for (const id of ["habit:first:2025-02-30","habit:first:2025-12-01:1:1","habit:week:2025-12-04",
+    "habit:week:2025-12-04:3:5","habit:run:3000-01-03","habit:cue:2025-12-01","workout:unknown"]) {
+    assert.equal((await call("coach-awards/open",{ id })).status,400);
+  }
+  assert.deepEqual(received,valid);
+});
+
+test("weekly award is optional, bounded, correctable and never accepts a private cue", async t => {
+  const writes = [], scores = [];
+  const call = fixture(t, (url, method, body) => {
+    if (url.pathname.endsWith("/app_clients")) return [{ workos_user_id: owner }];
+    if (url.pathname.endsWith("/rpc/sync_weekly_award")) {
+      assert.equal(method, "POST");
+      scores.push(body);
+      return true;
+    }
+    assert.equal(url.pathname, "/rest/v1/app_client_telemetry");
+    assert.equal(body.workos_user_id,owner);
+    writes.push(body);
+    return null;
+  });
+  const award = { day:"2025-12-04",logged:4,target:5 };
+  for (const weekly_award of [award,null]) assert.equal((await call("sync/telemetry",{weekly_award},"PATCH")).status,200);
+  for (const weekly_award of [{...award,cue:"Private"}, {...award,logged:5}, {...award,target:9}, {...award,day:"2026-02-31"}]) {
+    assert.equal((await call("sync/telemetry",{weekly_award},"PATCH")).status,400);
+  }
+  assert.equal((await call("sync/telemetry",{summary:{steps_today:6}})).status,200);
+  assert.deepEqual(scores, [
+    { p_owner:owner,p_day:award.day,p_logged:4,p_target:5 },
+    { p_owner:owner,p_day:null,p_logged:null,p_target:null },
+  ]);
+  assert.equal(writes.length,1);
+  assert.ok(!Object.hasOwn(writes[0],"weekly_award"));
+});
+
 test("programme alerts are only returned to the opted-in, signed-in member", async t => {
   const previous = process.env.CERTAIN_PROGRAMME_ALERTS;
   process.env.CERTAIN_PROGRAMME_ALERTS = "1";

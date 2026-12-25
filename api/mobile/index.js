@@ -438,6 +438,49 @@ function parseJsonBody(req) {
 
 const UUID_V4_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+const awardFields = "id,kind,headline,body,created_at,award_title,award_medal,award_opened_at";
+
+function weeklyAward(value) {
+  if (value === null) return null;
+  const { day: earned, logged, target } = value ?? {};
+  if (day(earned) > new Date(Date.now() + 86400000).toISOString().slice(0,10) ||
+      !Number.isInteger(target) || target < 1 || target > 7 ||
+      !Number.isInteger(logged) || logged !== Math.ceil(target * 4 / 5) || Object.keys(value).length !== 3) {
+    throw Object.assign(new Error("Invalid weekly milestone."), { status: 400 });
+  }
+  return { day: earned, logged, target };
+}
+
+function earnedKey(key) {
+  if (typeof key !== "string") return false;
+  if (key.startsWith("workout:")) return UUID_V4_RE.test(key.slice(8)) && key === key.toLowerCase();
+  const match = /^habit:(first|run|week):(\d{4}-\d\d-\d\d)(?::([1-7]):([1-7]))?$/.exec(key);
+  if (!match || (match[1] === "week") !== Boolean(match[3])) return false;
+  if (match[1] === "week") weeklyAward({ day: match[2], logged: Number(match[3]), target: Number(match[4]) });
+  return day(match[2]) <= new Date(Date.now() + 86400000).toISOString().slice(0,10);
+}
+
+async function awardPage(sb, uid, cursor) {
+  let before = "";
+  if (cursor !== null) {
+    if (!/^[\w-]{1,100}$/.test(cursor)) throw Object.assign(new Error("Invalid award cursor."), { status: 400 });
+    const [stamp, id, ...extra] = Buffer.from(cursor, "base64url").toString("utf8").split("~");
+    if (extra.length || !UUID_V4_RE.test(id) ||
+        !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|[+-]\d\d:\d\d)$/.test(stamp) ||
+        !Number.isFinite(Date.parse(stamp))) {
+      throw Object.assign(new Error("Invalid award cursor."), { status: 400 });
+    }
+    // Keep Postgres' full timestamp precision when two awards land within the same millisecond.
+    const time = encodeURIComponent(stamp);
+    before = `&or=(created_at.lt.${time},and(created_at.eq.${time},id.lt.${id}))`;
+  }
+  const rows = await sbRest(sb, `coach_award_feed?workos_user_id=eq.${uid}&award_title=not.is.null${before}` +
+    `&select=${awardFields}&order=created_at.desc,id.desc&limit=51`);
+  const awards = rows.slice(0, 50);
+  const last = awards.at(-1);
+  return { awards, next_award: rows.length > 50 ? Buffer.from(`${last.created_at}~${last.id}`).toString("base64url") : null };
+}
+
 function normalizeEventRow(workosUserId, raw, fallbackBuild = null) {
   if (!raw || typeof raw !== "object") return null;
   const eventName = String(raw.event_name || raw.name || "")
@@ -610,9 +653,40 @@ export default async function handler(req, res) {
       const id = urlObj.searchParams.get("id");
       if (id !== null && !UUID_V4_RE.test(id)) return res.status(400).json({ error: "Invalid message." });
       const uid = encodeURIComponent(identity.workosUserId);
-      const messages = await sbRest(sb, `coach_messages?workos_user_id=eq.${uid}` +
-        (id ? `&id=eq.${id}` : "") + "&select=id,kind,headline,body,created_at&order=created_at.desc,id.desc&limit=100");
-      return res.status(200).json({ messages });
+      const awards = req.headers["x-certain-coach-awards"] === "1";
+      const cursor = urlObj.searchParams.get("before_award");
+      if (cursor !== null) {
+        if (!awards || id) return res.status(400).json({ error: "Invalid award page." });
+        return res.status(200).json({ messages: [], ...await awardPage(sb, uid, cursor) });
+      }
+      const columns = awards ? awardFields : "id,kind,headline,body,created_at";
+      const [messages, archive] = await Promise.all([
+        sbRest(sb, `${awards ? "coach_award_feed" : "coach_messages"}?workos_user_id=eq.${uid}` +
+          (id ? `&id=eq.${id}` : awards ? "&award_title=is.null" : "") +
+          `&select=${columns}&order=created_at.desc,id.desc&limit=100`),
+        awards && !id ? awardPage(sb, uid, null) : null,
+      ]);
+      return res.status(200).json({ messages, ...archive });
+    }
+
+    if (route === "coach-awards/open") {
+      if (req.method !== "POST") return res.status(405).json({ error: "Use POST." });
+      const body = parseJsonBody(req);
+      const earned = earnedKey(body?.id);
+      if (typeof body?.id !== "string" || (!earned && !UUID_V4_RE.test(body.id)) || Object.keys(body).length !== 1) {
+        return res.status(400).json({ error: "Supply one award ID." });
+      }
+      const receipt = await sbRest(sb, earned ? "rpc/open_earned_award" : "rpc/open_coach_award", {
+        method: "POST", body: { p_owner: identity.workosUserId, [earned ? "p_key" : "p_id"]: body.id },
+      });
+      if (!receipt) return res.status(404).json({ error: "Award unavailable." });
+      if (receipt.id !== body.id.toLowerCase() || !Number.isFinite(Date.parse(receipt.opened_at))) {
+        return res.status(502).json({ error: "Award opening was not confirmed." });
+      }
+      if (receipt.changed) {
+        await recordServerAuditEvent(sb, identity.workosUserId, { event_name: "coaching.award_opened" });
+      }
+      return res.status(200).json({ id: receipt.id, opened_at: receipt.opened_at });
     }
 
     if (route === "programme-push/device") {
@@ -1468,6 +1542,7 @@ export default async function handler(req, res) {
         workos_user_id: identity.workosUserId,
         updated_at: new Date().toISOString(),
       };
+      const milestone = Object.hasOwn(body, "weekly_award") ? weeklyAward(body.weekly_award) : undefined;
       if (Object.hasOwn(body, "summary")) {
         if (!body.summary || typeof body.summary !== "object" || Array.isArray(body.summary)) {
           return res.status(400).json({ error: "Invalid activity summary." });
@@ -1507,14 +1582,24 @@ export default async function handler(req, res) {
         }
         payload.backup_snapshot = body.backup_snapshot;
       }
-      if (Object.keys(payload).length === 2) return res.status(400).json({ error: "No activity changes." });
+      const telemetry = Object.keys(payload).length > 2;
+      if (!telemetry && milestone === undefined) return res.status(400).json({ error: "No activity changes." });
 
       await ensureClientRow(sb, identity, "workos_user_id");
-      await sbRest(sb, "app_client_telemetry?on_conflict=workos_user_id", {
-        method: "POST",
-        headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
-        body: payload,
-      });
+      if (telemetry) {
+        await sbRest(sb, "app_client_telemetry?on_conflict=workos_user_id", {
+          method: "POST",
+          headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+          body: payload,
+        });
+      }
+      if (milestone !== undefined) {
+        const confirmed = await sbRest(sb, "rpc/sync_weekly_award", {
+          method: "POST", body: { p_owner: identity.workosUserId, p_day: milestone?.day ?? null,
+            p_logged: milestone?.logged ?? null, p_target: milestone?.target ?? null },
+        });
+        if (confirmed !== true) return res.status(502).json({ error: "Milestone sync was not confirmed." });
+      }
 
       return res.status(200).json({ synced: true, partial_updates: true, activity_version: 2,
         backup_saved: Object.hasOwn(payload, "backup_snapshot"), updated_at: payload.updated_at });

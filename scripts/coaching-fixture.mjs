@@ -121,6 +121,12 @@ async function mealFixture() {
 }
 const planner = process.env.CERTAIN_PLANNER_FIXTURE === "1" ? await mealFixture() : null;
 let consultationSaved = false;
+const award = process.env.CERTAIN_AWARD_FIXTURE === "1" ? {
+  id: "997f704b-756c-4a72-b534-4085b0d6be51", kind: "private", headline: "",
+  award_title: "The Comeback Award", award_medal: "comeback", award_opened_at: null,
+  body: "You made time for all three sessions after two weeks away. I noticed.", created_at: now.toISOString(),
+} : null;
+const earnedOpens = new Map();
 const server = createServer(async (req, res) => {
   const respond = (status, body) => {
     res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
@@ -135,7 +141,21 @@ const server = createServer(async (req, res) => {
       { id: "7e049298-b789-4d9d-ae17-9f2ee07481f2", kind: "private", headline: "",
         body: "Three walks this week, even with all the travel. Nicely done!", created_at: new Date(+now-60000).toISOString() },
     ] : [];
-    return respond(200, { messages: messages.filter(m => !id || id === m.id) });
+    const awards = award && req.headers["x-certain-coach-awards"] === "1" ? [award] : [];
+    return respond(200, { messages: id ? [...messages, ...awards].filter(m => id === m.id) : messages,
+      awards: id ? [] : awards, next_award: null });
+  }
+  if (req.url === "/api/mobile/coach-awards/open" && req.method === "POST" && award) {
+    let data = "";
+    for await (const chunk of req) data += chunk;
+    const { id } = JSON.parse(data);
+    if (/^(workout:|habit:)/.test(id)) {
+      if (!earnedOpens.has(id)) earnedOpens.set(id, new Date().toISOString());
+      return respond(200, { id, opened_at: earnedOpens.get(id) });
+    }
+    if (id !== award.id) return respond(404, { error: "Award unavailable." });
+    award.award_opened_at ??= new Date().toISOString();
+    return respond(200, { id: award.id, opened_at: award.award_opened_at });
   }
   if (req.url === "/api/mobile/leads/consultation" && req.method === "POST" && process.env.CERTAIN_FREE_FIXTURE === "1") {
     let data = "";
@@ -151,7 +171,7 @@ const server = createServer(async (req, res) => {
     return respond(200, { saved: true });
   }
   if (req.url === "/api/mobile/onboarding") {
-    const messages = process.env.CERTAIN_MESSAGE_FIXTURE === "1" ? { coach_messages_version: 1 } : {};
+    const messages = award || process.env.CERTAIN_MESSAGE_FIXTURE === "1" ? { coach_messages_version: 1 } : {};
     if (process.env.CERTAIN_FREE_FIXTURE === "1") {
       return respond(200, { ...messages, tier: "free", setup_completed_at: today, daily_checkins: checkins,
         weekly_checkins: [], checklist: { baseline_completed: true, plan_ready: false } });

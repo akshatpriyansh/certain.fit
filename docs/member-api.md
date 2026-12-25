@@ -29,6 +29,7 @@ subject determines the account; a request cannot select another member.
 | `GET /keepalive` | None | Check both `ok` and `supabase: "awake"`; HTTP 200 alone is insufficient. |
 | `GET /onboarding` | None | Current member state, including up to 90 daily weights and 52 weekly records. |
 | `GET /coach-messages` | Optional `id` (recipient message UUID). Both tiers. | `messages`: newest 100 or the single matching message. [Coach announcements and private messages](#coach-announcements-and-private-messages). |
+| `POST /coach-awards/open` | `{id}`: a coach message UUID or an earned milestone key for the signed-in account. | `{id, opened_at}`: immutable first-open receipt. [Coach awards](#coach-awards). |
 | `POST /onboarding/initial-profile` | `first_name`, `age`, `weight`; optional `last_name`, `gender`, `weight_unit`, `height_ft`, `height_in`, `mutation_id` | Member state. A starting weight is not a daily check-in. |
 | `POST /onboarding/baseline` | Selected baseline measurements, goal, dietary preference, restrictions, environment or medical context | Member state. Use `dietary_preference` and `food_restrictions` together for the new input format. |
 | `POST /onboarding/macro-targets` | `calorie_target`, `protein_target` or nested `macro_targets.calories`, `macro_targets.protein_g`; optional macro details, steps and goal | Member state. Managed Premium targets are protected. Refresh on conflict. |
@@ -719,6 +720,69 @@ endpoint `POST /coach-messages/dispatch` accepts a batch UUID with the
 existing dispatch credential, not a body, token, audience or message.
 Never send a real alert as a deployment check. Cron also retries leased
 jobs. On restore keep both outboxes disconnected from live delivery.
+
+## Coach awards
+
+Section 31 adds one table, `public.awards`, keyed by account and `award_key`.
+A `coach:<uuid>` award references the existing private message. The note
+stays in `coach_messages`; neither that table nor `app_client_telemetry`
+needs a new column. Nothing is backfilled. `public.coach_award_feed` joins
+the medal to the note for the service only. The Coach sender must use the reviewed single-client
+award command. The award and eligible delivery jobs commit together. The
+private notification preference controls this alert; device revocation and
+account erasure follow the existing private message path. The generic alert
+is **You just earned recognition from your coach!** The push job gets an
+opaque `message_id` and `kind: "award"` but no title, note or medal. Continue
+to route via `coachMessage` and fetch only the signed-in member's update.
+
+With `X-Certain-Coach-Awards: 1`, `GET /coach-messages` returns `messages`
+(100 ordinary updates), `awards` (up to 50, newest first) and `next_award`
+(nullable cursor). Pass the returned cursor as URL-encoded `before_award`
+with the same header to page past the first 50. Do not round the timestamp.
+`?id=` still returns one item in `messages` or none, never another award.
+An award has `kind: "private"`, an empty `headline`, a personal note in
+`body`, `award_title`, `award_medal` and nullable `award_opened_at`. Older
+apps see a plain private note; they cannot confirm an award opening.
+
+Opening a medal from Home, an alert, Updates or Progress removes that card
+from Home immediately. An ordinary read flag, including **Mark all read**,
+does not do this. Persist the change and pending ID in the member's protected
+snapshot before networking. Retry `POST /coach-awards/open` until the same
+ID and a valid `opened_at` are confirmed. Replaying an open returns the
+original timestamp. Unknown, other-member and non-award message UUIDs return 404.
+Only a successful first open produces a server observation, with no award
+ID or free text. A refresh may advance, never clear, the opened state.
+An open on another device takes effect on the next successful sync.
+
+Opening a habit or record detail sends `habit:first:YYYY-MM-DD`,
+`habit:run:YYYY-MM-DD`, `habit:week:YYYY-MM-DD:logged:target` or
+`workout:<lowercase UUID>` as the ID. An offline receipt can arrive before
+the workout or habit. It never creates a visible achievement by itself.
+The assigned coach's `certain_crm.client_awards` view derives milestones
+from completed habit days and records from current finished workouts.
+A removed workout must not reappear from an older telemetry copy.
+
+`POST` and `PATCH /sync/telemetry` may include `weekly_award` as
+`{"day":"2025-04-10","logged":4,"target":5}`. Send only the first qualifying
+week's date and score: target 1–7, logged = ceil(0.8 × target). Never send
+the private cue, habit text or reflection here. Omitting the field preserves
+the score; explicit `null` clears it without deleting a first-open receipt.
+The API confirms `sync_weekly_award` separately from ordinary telemetry.
+Retry the same payload if either write is unconfirmed. Only show the score
+when the corresponding habit days are also present.
+
+Use the platform backup and restore procedure. From the combined CRM root
+run `node skills/deploy-certain-platform/scripts/verify_coach_awards.mjs "$CLOUD" --rehearse`
+against a fresh pre-change backup (basename only). Apply only the section 31
+transaction in `supabase/coach-awards.sql` once. Capture a new backup,
+require `coach_awards: true` and `tables.awards` even when empty, then run
+the same verifier with the new basename and `--verify`. Restore app clients
+and messages before awards. Keep restored delivery workers disconnected. Run
+`node --test scripts/test-coach-store.mjs scripts/test-programme-push.mjs scripts/test-coaching.mjs`.
+Release the member API, dispatcher and privacy page, then the iOS reader,
+then activate the Coach editor. Do not send a member award as a smoke test.
+To pause delivery disable award composition; retain the archive, receipts
+and existing private message reader.
 
 ## Coach programme notifications
 
