@@ -438,7 +438,7 @@ function parseJsonBody(req) {
 
 const UUID_V4_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const awardFields = "id,kind,headline,body,created_at,award_title,award_medal,award_opened_at";
+const awardFields = "id,kind,headline,body,created_at,award_title,award_medal,award_opened_at,award_voice_duration_ms";
 
 function weeklyAward(value) {
   if (value === null) return null;
@@ -667,6 +667,16 @@ export default async function handler(req, res) {
         awards && !id ? awardPage(sb, uid, null) : null,
       ]);
       return res.status(200).json({ messages, ...archive });
+    }
+
+    if (route === "coach-awards/voice") {
+      if (req.method !== "GET") return res.status(405).json({ error: "Use GET." });
+      const bytes = await readCoachingVoice(path => sbRest(sb, path), voiceStorage(sb),
+        identity.workosUserId, urlObj.searchParams.get("id"), { award: true });
+      res.setHeader("Cache-Control", "private, no-store");
+      res.setHeader("Content-Type", "audio/mp4");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      return res.status(200).send(bytes);
     }
 
     if (route === "coach-awards/open") {

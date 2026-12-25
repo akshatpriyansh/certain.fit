@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { PGlite } from "@electric-sql/pglite";
@@ -150,7 +151,7 @@ test("an announcement fans out once per linked account, while private text never
     CREATE TABLE storage.buckets(id text PRIMARY KEY,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);`);
   for (const name of ["schema", "programme-notifications", "coach-identity", "coach-roster-read", "coach-daily-read",
     "weight-pilot", "coach-store", "coach-transcript-retention", "coach-automatic", "member-activity", "coach-messages",
-    "coach-awards"]) {
+    "coach-awards", "coach-award-voice"]) {
     await pg.exec(readFileSync(new URL(`../supabase/${name}.sql`, import.meta.url), "utf8"));
   }
   const rows = async (sql, params = []) => (await pg.query(sql, params)).rows;
@@ -179,6 +180,10 @@ test("an announcement fans out once per linked account, while private text never
   const claim = batch => rows("SELECT * FROM public.claim_coach_messages($1)", [batch]);
   const award = (i, medal = "comeback", batch = crypto.randomUUID()) =>
     value("SELECT certain_crm.send_coach_award($1,$2,$3,$4,$5)", [batch,uid(i),"Comeback","I noticed.",medal]);
+  const batch = crypto.randomUUID();
+  const voicePath = i => `${createHash("sha256").update(`user_${i}`).digest("hex").slice(0,16)}/award-${batch}-${"a".repeat(64)}.m4a`;
+  const withVoice = (path, duration) => value("SELECT certain_crm.send_voice_award($1,$2,$3,$4,$5,$6,$7)",
+    [batch,uid(2),"Great week","Keep it up.","consistency",path,duration]);
   const open = (i, id) => value("SELECT public.open_coach_award($1,$2)", [`user_${i}`,id]);
   const earned = (i, key) => value("SELECT public.open_earned_award($1,$2)", [`user_${i}`,key]);
   const weekly = (day, logged, target) =>
@@ -191,6 +196,8 @@ test("an announcement fans out once per linked account, while private text never
     await changeRole(role);
     await assert.rejects(publish("private", [1]), { code: "42501" });
     await assert.rejects(award(1), { code: "42501" });
+    await assert.rejects(withVoice(voicePath(2), 4000), { code: "42501" });
+    await assert.rejects(rows("SELECT * FROM certain_crm.award_voice"), { code: "42501" });
     await assert.rejects(history(1), { code: "42501" });
     if (role !== "service_role") {
       await assert.rejects(earned(1,"habit:first:2026-12-01"), { code: "42501" });
@@ -304,7 +311,22 @@ test("an announcement fans out once per linked account, while private text never
   await change("remove",{ name:"Upper" },101);
   await changeRole("certain_coach");
   assert.deepEqual((await history(2)).map(a=>a.code),["comeback","first","pr"]);
+  for (const [path,duration] of [[voicePath(1),4000],[voicePath(2),120001],[voicePath(2),0],
+    [voicePath(2).replace(batch,crypto.randomUUID()),4000],[null,4000]]) {
+    await assert.rejects(withVoice(path,duration), { code: "23514" });
+  }
+  assert.equal(await value("SELECT count(*)::int FROM certain_crm.sent_messages WHERE batch=$1",[batch]),0);
+  assert.equal((await withVoice(voicePath(2),4000)).jobs,1);
+  assert.deepEqual(await rows("SELECT client_id::int,voice_duration_ms FROM certain_crm.award_voice"),
+    [{client_id:2,voice_duration_ms:4000}]);
   await changeRole("service_role");
+  const [voiceJob] = await claim(batch);
+  assert.equal(voiceJob.kind, "award");
+  assert.equal(voiceJob.body,null);
+  assert.ok(!("voice_path" in voiceJob));
+  assert.equal(await value("SELECT award_voice_duration_ms FROM public.coach_award_feed WHERE id=$1",[voiceJob.message_id]),4000);
+  assert.equal(await value("SELECT award_voice_duration_ms FROM public.coach_award_feed WHERE id=$1",[job.message_id]),null);
+  await open(2, voiceJob.message_id);
   await finish(job, "retry");
   await pg.exec(`RESET ROLE; UPDATE public.coach_message_outbox SET next_at=now();
     UPDATE public.programme_push_devices SET private_enabled=false WHERE workos_user_id='user_2';`);
@@ -318,6 +340,7 @@ test("an announcement fans out once per linked account, while private text never
   assert.equal(await value("SELECT count(*)::int FROM public.coach_messages WHERE workos_user_id='user_4'"),0);
   await pg.exec("DELETE FROM public.app_clients WHERE workos_user_id='user_2'");
   assert.equal(await value("SELECT count(*)::int FROM public.awards WHERE workos_user_id='user_2'"),0);
+  assert.deepEqual(await rows("SELECT * FROM certain_crm.award_voice"),[]);
   assert.deepEqual(await history(2),[]);
   assert.equal(await value("SELECT count(*)::int FROM public.coach_messages WHERE kind='private'"),0);
   assert.equal(await value("SELECT count(*)::int FROM public.coach_messages WHERE batch_id=$1",[group.batch]),1);

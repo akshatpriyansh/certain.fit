@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 import { coachingRequest } from "../lib/coaching.js";
+import { voicePath } from "../lib/coaching-voice.js";
 import mobile from "../api/mobile/index.js";
 import deleteAccount from "../api/account/delete.js";
 import { openDiagnostic } from "./luna-diagnostics.mjs";
@@ -653,12 +654,13 @@ test("negotiated awards retain a separate owner-scoped history and exact push lo
   const headers = { "x-certain-coach-awards": "1" };
   const stamp = "2026-12-25T12:01:12.123456+00:00";
   const award = { id: randomUUID(), kind: "private", body: "Well done", headline: "", created_at: stamp,
-    award_medal: "consistency", award_title: "Keep showing up", award_opened_at: null };
+    award_medal: "consistency", award_title: "Keep showing up", award_opened_at: null, award_voice_duration_ms: 1800 };
   const call = fixture(t, (url, method) => {
     assert.equal(method, "GET");
     assert.equal(url.pathname, "/rest/v1/coach_award_feed");
     assert.equal(url.searchParams.get("workos_user_id"), `eq.${owner}`);
-    assert.match(url.searchParams.get("select"), /award_medal,award_opened_at/);
+    assert.match(url.searchParams.get("select"), /award_medal,award_opened_at,award_voice_duration_ms/);
+    assert.doesNotMatch(url.searchParams.get("select"), /voice_path|batch_id|voice_audio/);
     if (url.searchParams.get("id")) {
       assert.equal(url.searchParams.get("id"), `eq.${award.id}`);
       return [award];
@@ -679,6 +681,42 @@ test("negotiated awards retain a separate owner-scoped history and exact push lo
     { messages: [], awards: [], next_award: null });
   assert.deepEqual((await read(`?id=${award.id}`)).data.messages, [award]);
   assert.equal((await read("?before_award=bad")).status, 400);
+});
+
+test("award voice playback resolves only the member's medal and verifies the private recording on both tiers", async t => {
+  const id = randomUUID(), batch = randomUUID(), path = voicePath(owner, `award-${batch}`, clip);
+  const row = { id, batch_id:batch, voice_path:path, workos_user_id:owner };
+  let stored = row, bytes = clip, reads = 0;
+  const call = fixture(t, (url, method) => {
+    assert.equal(method, "GET");
+    if (url.pathname.startsWith("/storage/")) {
+      reads++;
+      assert.equal(url.pathname, `/storage/v1/object/coaching-voice/${path}`);
+      return new Response(bytes);
+    }
+    assert.equal(url.pathname, "/rest/v1/coach_award_feed");
+    assert.equal(url.searchParams.get("workos_user_id"), `eq.${owner}`);
+    assert.equal(url.searchParams.get("award_title"), "not.is.null");
+    assert.equal(url.searchParams.get("award_voice_duration_ms"), "not.is.null");
+    return url.searchParams.get("id") === `eq.${id}` ? [stored] : [];
+  });
+  const route = `coach-awards/voice?id=${id}`;
+  assert.equal((await call(route,undefined,"GET",{authorization:""})).status,401);
+  assert.equal((await call(route,{})).status,405);
+  assert.equal((await call("coach-awards/voice?id=invalid")).status,400);
+  assert.equal((await call(`coach-awards/voice?id=${randomUUID()}`)).status,404);
+  for (const mismatch of [{id:randomUUID()},{workos_user_id:"other"},{batch_id:randomUUID()},
+    {voice_path:voicePath(owner,id,clip)},{voice_path:null}]) {
+    stored = {...row,...mismatch};
+    assert.equal((await call(route)).status,404);
+  }
+  assert.equal(reads,0);
+  stored = row;
+  for (const tier of ["free","paid"]) {
+    assert.deepEqual((await call(route,undefined,"GET",{"x-user-tier":tier})).data,clip);
+  }
+  bytes = Buffer.from("bad");
+  assert.equal((await call(route)).status,502);
 });
 
 test("opening one award writes a scoped receipt, never the title, words or ID to analytics", async t => {

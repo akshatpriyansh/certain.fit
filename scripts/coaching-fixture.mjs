@@ -1,5 +1,6 @@
 // Loopback-only XCUITest fixture. Uses the real member request handler and no external services.
 import { createServer } from "node:http";
+import { readFileSync } from "node:fs";
 import { coachingRequest, readCoachingVoice } from "../lib/coaching.js";
 import { foodLibraryBatch } from "../lib/food-library.js";
 import { activityBatch } from "../lib/member-activity.js";
@@ -127,6 +128,9 @@ const award = process.env.CERTAIN_AWARD_FIXTURE === "1" ? {
   body: "You made time for all three sessions after two weeks away. I noticed.", created_at: now.toISOString(),
 } : null;
 const earnedOpens = new Map();
+const awardVoice = award && process.env.CERTAIN_AWARD_VOICE_FIXTURE === "1"
+  ? readFileSync(new URL("./fixtures/award-voice.m4a", import.meta.url)) : null;
+if (awardVoice) award.award_voice_duration_ms = 8000;
 const server = createServer(async (req, res) => {
   const respond = (status, body) => {
     res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
@@ -144,6 +148,10 @@ const server = createServer(async (req, res) => {
     const awards = award && req.headers["x-certain-coach-awards"] === "1" ? [award] : [];
     return respond(200, { messages: id ? [...messages, ...awards].filter(m => id === m.id) : messages,
       awards: id ? [] : awards, next_award: null });
+  }
+  if (awardVoice && req.method === "GET" && req.url === `/api/mobile/coach-awards/voice?id=${award.id}`) {
+    res.writeHead(200, { "Content-Type":"audio/mp4", "Cache-Control":"private, no-store" });
+    return res.end(awardVoice);
   }
   if (req.url === "/api/mobile/coach-awards/open" && req.method === "POST" && award) {
     let data = "";
@@ -174,7 +182,7 @@ const server = createServer(async (req, res) => {
     const messages = award || process.env.CERTAIN_MESSAGE_FIXTURE === "1" ? { coach_messages_version: 1 } : {};
     if (process.env.CERTAIN_FREE_FIXTURE === "1") {
       return respond(200, { ...messages, tier: "free", setup_completed_at: today, daily_checkins: checkins,
-        weekly_checkins: [], checklist: { baseline_completed: true, plan_ready: false } });
+        weekly_checkins: [], checklist: { baseline_completed: true, blood_report_status: "none", plan_ready: false } });
     }
     return respond(200, { ...messages, tier: "paid", coaching_version: 1, setup_completed_at: today, plan,
       coach_directive: "Keep office lunches simple. Tell me if a morning feels rushed.",

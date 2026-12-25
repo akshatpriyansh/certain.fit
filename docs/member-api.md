@@ -30,6 +30,7 @@ subject determines the account; a request cannot select another member.
 | `GET /onboarding` | None | Current member state, including up to 90 daily weights and 52 weekly records. |
 | `GET /coach-messages` | Optional `id` (recipient message UUID). Both tiers. | `messages`: newest 100 or the single matching message. [Coach announcements and private messages](#coach-announcements-and-private-messages). |
 | `POST /coach-awards/open` | `{id}`: a coach message UUID or an earned milestone key for the signed-in account. | `{id, opened_at}`: immutable first-open receipt. [Coach awards](#coach-awards). |
+| `GET /coach-awards/voice` | `id` = coach award message UUID. Signed-in recipient, either tier. | Private `audio/mp4`, no-store. [Award voice notes](#award-voice-notes). |
 | `POST /onboarding/initial-profile` | `first_name`, `age`, `weight`; optional `last_name`, `gender`, `weight_unit`, `height_ft`, `height_in`, `mutation_id` | Member state. A starting weight is not a daily check-in. |
 | `POST /onboarding/baseline` | Selected baseline measurements, goal, dietary preference, restrictions, environment or medical context | Member state. Use `dietary_preference` and `food_restrictions` together for the new input format. |
 | `POST /onboarding/macro-targets` | `calorie_target`, `protein_target` or nested `macro_targets.calories`, `macro_targets.protein_g`; optional macro details, steps and goal | Member state. Managed Premium targets are protected. Refresh on conflict. |
@@ -783,6 +784,36 @@ Release the member API, dispatcher and privacy page, then the iOS reader,
 then activate the Coach editor. Do not send a member award as a smoke test.
 To pause delivery disable award composition; retain the archive, receipts
 and existing private message reader.
+
+### Award voice notes
+
+Section 32 adds nullable `voice_path` and `voice_duration_ms` to the existing
+awards table. It does not change the text sender, membership tiers, alert
+preference or acknowledgement rules. The coach records locally and reviews
+one client, medal, title, written note and optional audio before sending.
+The CRM normalises a 1–120 second clip to 24 kHz mono AAC (at most 1 MiB),
+checks the private upload, and commits the attachment, message and alert
+jobs together. A failed upload must not send a text-only substitute.
+
+The negotiated award feed adds only `award_voice_duration_ms` (integer,
+1000–120000 or null). Never include the object locator, batch, transcript
+or audio in the feed, push, analytics or member snapshot. After an explicit
+Play, fetch `GET /api/mobile/coach-awards/voice?id=<message UUID>` using the
+same member bearer token. A malformed UUID returns 400; a missing,
+unrecorded or other-account award returns 404. Keep the note readable and
+allow retry if the authenticated download fails. Playing or stopping audio
+is not a second opening. No microphone permission is needed for playback.
+
+Before upgrading, back up and restore the section 31 database and private
+buckets. Run `node skills/deploy-certain-platform/scripts/verify_coach_awards.mjs "$CLOUD" --rehearse-voice`
+from the combined CRM root. Apply only `supabase/coach-award-voice.sql`.
+Capture another full backup; require `coach_award_voice: true` and run
+the verifier with the new basename and `--verify-voice`. Check both award
+and coaching recordings in the private `coaching-voice` bucket. Award
+objects use the same flat owner hash prefix as account deletion, then
+`award-<batch UUID>-<SHA-256>.m4a`. Restore the new transaction after
+`coach-awards.sql`. Never run delivery workers on restored data. Release
+the API before the iPhone reader and activate the CRM editor last.
 
 ## Coach programme notifications
 

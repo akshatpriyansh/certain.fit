@@ -1652,3 +1652,4 @@ COMMIT;
 -- 27. Member diary and training history. Apply member-activity.sql separately after section 26 and a verified restore.
 -- 28. Coach announcements and private messages. Apply coach-messages.sql once after sections 18 and 27.
 -- 31. Coach awards and per-member opening receipts. Apply coach-awards.sql once after section 28.
+-- 32. Optional coach award voice notes. Apply coach-award-voice.sql once after sections 10 and 31.
