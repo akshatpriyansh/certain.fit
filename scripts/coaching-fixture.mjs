@@ -121,6 +121,20 @@ async function mealFixture() {
   });
 }
 const planner = process.env.CERTAIN_PLANNER_FIXTURE === "1" ? await mealFixture() : null;
+const health = process.env.CERTAIN_HEALTH_FIXTURE === "1";
+const reportDays = ["2026-01-12", "2026-05-21", "2026-12-18"];
+const panels = reportDays.map((date, index) => ({
+  id: index + 1, report_date: date, uploaded_date: date,
+  results: [
+    ["Vitamin D","ng/mL","30–100",12,18,24], ["Ferritin","ng/mL","15–150",36,22,11],
+    ["LDL cholesterol","mg/dL","<100",158,123,118], ["HbA1c","%","4-5.6",6.1,5.9,5.5],
+    ["Fasting glucose","mg/dL","70-99",105,102,92], ["Vitamin B12","pg/mL","200-900",306,328,416],
+  ].map(([test,unit,reference_range,...values]) => ({ test, unit, reference_range, value: String(values[index]) })),
+}));
+const tagged = health ? JSON.parse(readFileSync(new URL("../supabase/health-bites.sql", import.meta.url), "utf8")
+  .split("$bites$")[1]).filter(item => item.id === "oats") : [];
+const photoDays = ["2026-11-24","2026-12-22"];
+const healthEvents = new Set();
 let consultationSaved = false;
 const award = process.env.CERTAIN_AWARD_FIXTURE === "1" ? {
   id: "997f704b-756c-4a72-b534-4085b0d6be51", kind: "private", headline: "",
@@ -136,7 +150,17 @@ const server = createServer(async (req, res) => {
     res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
     res.end(JSON.stringify(body));
   };
+  if (health && /^\/fixture\/(front|side|back)-[01]\.png$/.test(req.url)) {
+    const name = req.url.split("/").pop();
+    const bytes = readFileSync(new URL(`./fixtures/health/${name}`,import.meta.url));
+    res.writeHead(200, { "Content-Type": "image/png", "Cache-Control": "no-store" });
+    return res.end(bytes);
+  }
+  if (health && req.url === "/fixture/health-events") return respond(200, [...healthEvents]);
   if (req.headers.authorization !== "Bearer uitest_token") return respond(403, { error: "Use the isolated UI test." });
+  if (req.url === "/api/mobile/health") {
+    return respond(200, { version:1, reports: health ? panels : [], bites: tagged });
+  }
   if (req.url.split("?")[0] === "/api/mobile/coach-messages" && req.method === "GET") {
     const id = new URL(req.url,"http://127.0.0.1").searchParams.get("id");
     const messages = process.env.CERTAIN_MESSAGE_FIXTURE === "1" ? [
@@ -186,9 +210,18 @@ const server = createServer(async (req, res) => {
     }
     return respond(200, { ...messages, tier: "paid", coaching_version: 1, setup_completed_at: today, plan,
       coach_directive: "Keep office lunches simple. Tell me if a morning feels rushed.",
+      ...(health ? {
+        reports: panels.map(p => ({ id:p.id, created_at:p.report_date, filename:`Panel ${p.id}.pdf`,
+          content_type:"application/pdf", size_bytes:512, confirmed:true })),
+        progress_photos: photoDays.flatMap((date,i) => ["Front","Side","Back"].map(pose => {
+          const name = `${pose.toLowerCase()}-${i}.png`;
+          return { captured_date:date, pose, storage_path:`sample/${name}`,
+            photo_url:`http://127.0.0.1:${server.address().port}/fixture/${name}` };
+        })),
+      } : {}),
       daily_checkins: checkins,
       weekly_checkins: week ? [week] : [], targets: { calories: 2100, protein: 100, fat: 80, carbs: 245, steps: 7500 },
-      checklist: { baseline_completed: true, blood_report_status: "none", plan_ready: true } });
+      checklist: { baseline_completed: true, blood_report_status: health ? "confirmed" : "none", plan_ready: true } });
   }
   if (req.url === "/api/mobile/daily-checkin" && req.method === "PUT") {
     let data = "";
@@ -222,6 +255,9 @@ const server = createServer(async (req, res) => {
     for await (const chunk of req) data += chunk;
     const events = JSON.parse(data || "{}").events;
     if (!Array.isArray(events) || events.length > 100) return respond(400, { error: "Invalid event batch." });
+    if (health) for (const event of events) {
+      if (event.payload?.surface === "health") healthEvents.add(event.event_name);
+    }
     return respond(200, { saved: true, accepted: events.length });
   }
   const url = new URL(req.url, "http://127.0.0.1");

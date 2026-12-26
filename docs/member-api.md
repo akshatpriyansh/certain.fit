@@ -28,6 +28,7 @@ subject determines the account; a request cannot select another member.
 | --- | --- | --- |
 | `GET /keepalive` | None | Check both `ok` and `supabase: "awake"`; HTTP 200 alone is insufficient. |
 | `GET /onboarding` | None | Current member state, including up to 90 daily weights and 52 weekly records. |
+| `GET /health` | None. Verified subject only. | `{version:1, reports, bites}`. See [Health records](#health-records). |
 | `GET /coach-messages` | Optional `id` (recipient message UUID). Both tiers. | `messages`: newest 100 or the single matching message. [Coach announcements and private messages](#coach-announcements-and-private-messages). |
 | `POST /coach-awards/open` | `{id}`: a coach message UUID or an earned milestone key for the signed-in account. | `{id, opened_at}`: immutable first-open receipt. [Coach awards](#coach-awards). |
 | `GET /coach-awards/voice` | `id` = coach award message UUID. Signed-in recipient, either tier. | Private `audio/mp4`, no-store. [Award voice notes](#award-voice-notes). |
@@ -102,6 +103,42 @@ correct a previous day. A day outside the rolling window has unknown state.
 Session and measurement removals use explicit `workout.deleted` and
 `measurement.deleted` events with the original `entity_id`. Never infer a
 deletion from a shorter window.
+
+### Health records
+
+`GET /health` is an authenticated, no-store read, not a client-selectable
+topic filter. `public.member_health(text)` resolves the current authorised
+link. `reports` contains only the member’s uploaded, consented, original-backed,
+Coach-confirmed reports for a paid app account. Each has `id`, `report_date`
+(nullable), `uploaded_date` and `results` (`test`, `value`, `unit` and
+`reference_range` as strings). Use the existing signed endpoint to open a
+file. Never return OCR or Coach notes. Compare by test date (upload date
+if missing), latest vs earliest by default. Don’t equate different units,
+missing tests, qualitative readings or unclear ranges with zero or normal.
+
+`bites` is the intersection of the assigned topics and the static catalogue.
+No selection, no bites. There is no generation, fallback topic, personal
+copy or per-day row. Each entry has `id`, `topic`, `label`, three `pages`
+of `title` and `body`, and `sources` with `publisher`, `title` and HTTPS
+`url`. Illustrations use the immutable ID and page offset. Store only
+bookmark IDs locally by account; never show a removed topic in Saved.
+
+Apply section 33 to the installed Coach practice only after backup, restore
+and rehearsal. Insert `health-bites.sql` immediately before `COMMIT` in
+`member-health.sql` in the same transaction. Never seed again during
+restore; restore both tables from the new backup. Verify with
+`node --test scripts/test-member-health.mjs scripts/test-coaching.mjs`.
+The private Coach controls replace the selected topic list with a revision
+check. Account erasure also erases that selection, not the catalogue.
+
+`reports/complete` and photo registration check private object headers.
+The report transition emits `blood_report.uploaded`, `.confirmed` or
+`.deleted` to Coach notifications transactionally. A retry is not another
+upload. `usage.health_section`, `usage.report_compared`,
+`usage.biomarker_opened`, `usage.photo_library`, `usage.photos_compared`,
+`usage.bite_opened`, `usage.bite_completed` and `usage.bite_saved` are
+quiet observations. No test identifiers, values, photo references or topics
+belong in these observations.
 
 ### Feature observations and coach notifications
 

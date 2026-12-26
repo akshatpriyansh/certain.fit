@@ -168,6 +168,20 @@ function ownsPhoto(owner, path) {
     /^[a-z0-9_-]+\.(jpe?g|png)$/i.test(path.slice(prefix.length));
 }
 
+async function verifyUpload(sb, bucket, path, type, expectedSize) {
+  // Signed PUT and registration are separate requests. Never acknowledge a missing or partial object.
+  const result = await fetch(`${sb.url}/storage/v1/object/${bucket}/${path}`, {
+    method: "HEAD", headers: { apikey: sb.key, Authorization: `Bearer ${sb.key}` },
+  });
+  const bytes = Number(result.headers.get("content-length"));
+  const limit = bucket === "blood-reports" ? MAX_REPORT_BYTES : 2 * 1024 * 1024;
+  const mime = result.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+  if (!result.ok || mime !== type || !Number.isSafeInteger(bytes) || bytes < 1 || bytes > limit ||
+      (expectedSize != null && bytes !== expectedSize)) {
+    throw Object.assign(new Error("Upload not confirmed. Check the file and retry."), { status: 409 });
+  }
+}
+
 async function photoRemoved(sb, owner, path) {
   const rows = await sbRest(sb, `app_events?workos_user_id=eq.${encodeURIComponent(owner)}` +
     `&event_name=eq.progress_photo.deleted&entity_id=eq.${encodeURIComponent(path)}&select=id&limit=1`);
@@ -648,6 +662,17 @@ export default async function handler(req, res) {
     const versioned = req.headers["x-certain-checkin-versions"] === "1";
     const memberState = (row, mutationID) => buildOnboardingState(sb, row, mutationID, versioned);
 
+    if (route === "health") {
+      if (req.method !== "GET") return res.status(405).json({ error: "Use GET." });
+      const data = await sbRest(sb, "rpc/member_health", {
+        method: "POST", body: { p_owner: identity.workosUserId },
+      });
+      if (data?.version !== 1 || !Array.isArray(data.reports) || !Array.isArray(data.bites)) {
+        return res.status(502).json({ error: "Could not load Health. Please retry." });
+      }
+      return res.status(200).json({ version: 1, reports: data.reports, bites: data.bites });
+    }
+
     if (route === "coach-messages") {
       if (req.method !== "GET") return res.status(405).json({ error: "Use GET." });
       const id = urlObj.searchParams.get("id");
@@ -1074,7 +1099,7 @@ export default async function handler(req, res) {
         return res.status(400).json({ error: "Use a PDF, PNG, or JPEG blood report." });
       }
       const sizeBytes = Number(body.size_bytes || 0);
-      if (!Number.isFinite(sizeBytes) || sizeBytes <= 0 || sizeBytes > MAX_REPORT_BYTES) {
+      if (!Number.isSafeInteger(sizeBytes) || sizeBytes <= 0 || sizeBytes > MAX_REPORT_BYTES) {
         return res.status(400).json({ error: "Choose a report up to 25 MB." });
       }
       const rawName = String(body.filename || "blood-report.pdf").replace(/[^\w.\- ()]/g, "_").slice(0, 140) || "blood-report.pdf";
@@ -1141,12 +1166,22 @@ export default async function handler(req, res) {
     if (route === "reports/complete" && req.method === "POST") {
       const body = parseJsonBody(req);
       const reportId = Number(body.report_id);
-      if (!Number.isInteger(reportId) || reportId <= 0) {
+      if (!Number.isSafeInteger(reportId) || reportId <= 0) {
         return res.status(400).json({ error: "Invalid report_id." });
       }
+      const scope = `app_blood_reports?id=eq.${reportId}&workos_user_id=eq.${encodeURIComponent(identity.workosUserId)}` +
+        "&upload_status=in.(pending,uploaded)";
+      const [report] = await sbRest(sb, `${scope}&select=id,storage_path,content_type,size_bytes&limit=1`);
+      const prefix = `${identity.workosUserId}/`;
+      if (report?.id !== reportId || !report.storage_path?.startsWith(prefix) ||
+          !/^[a-zA-Z0-9_-]+\.(pdf|png|jpe?g)$/.test(report.storage_path.slice(prefix.length)) ||
+          !ALLOWED_MIME_TYPES.has(report.content_type)) {
+        return res.status(404).json({ error: "Report not found." });
+      }
+      await verifyUpload(sb, "blood-reports", report.storage_path, report.content_type, report.size_bytes);
       const confirmed = await sbRest(
         sb,
-        `app_blood_reports?id=eq.${reportId}&workos_user_id=eq.${encodeURIComponent(identity.workosUserId)}&upload_status=in.(pending,uploaded)&select=id`,
+        `${scope}&storage_path=eq.${encodeURIComponent(report.storage_path)}&select=id`,
         { method: "PATCH", body: { upload_status: "uploaded" }, headers: { Prefer: "return=representation" } }
       );
       if (confirmed?.[0]?.id !== reportId) return res.status(404).json({ error: "Report not found." });
@@ -1350,6 +1385,9 @@ export default async function handler(req, res) {
         if (!body[key]) continue;
         if (!ownsPhoto(identity.workosUserId, body[key])) {
           return res.status(400).json({ error: "Invalid check-in photo." });
+        }
+        if (body[key] !== existing?.[key]) {
+          await verifyUpload(sb, "checkin-photos", body[key], body[key].endsWith(".png") ? "image/png" : "image/jpeg");
         }
         rowPayload[key] = body[key];
       }
@@ -1750,6 +1788,7 @@ export default async function handler(req, res) {
       if (await photoRemoved(sb, identity.workosUserId, storagePath)) {
         return res.status(409).json({ error: "This photo was removed." });
       }
+      await verifyUpload(sb, "checkin-photos", storagePath, storagePath.endsWith(".png") ? "image/png" : "image/jpeg");
 
       await recordServerAuditEvent(sb, identity.workosUserId, {
         event_uuid: photoUuid,

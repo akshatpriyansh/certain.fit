@@ -345,11 +345,95 @@ test("a member clearing their goal does not revive the earlier nested coach valu
   assert.equal(client.target_weight_origin, "member");
 });
 
+function uploadedObject(type, size) {
+  return new Response(null, { headers: { "Content-Length": String(size), "Content-Type": type } });
+}
+
+test("Health uses the authenticated member, and rejects incomplete results instead of inventing an empty dashboard", async t => {
+  let ready = true;
+  const data = { version: 1, reports: [], bites: [] };
+  const call = fixture(t, (url, method, body) => {
+    assert.equal(url.pathname, "/rest/v1/rpc/member_health");
+    assert.equal(method, "POST");
+    assert.deepEqual(body, { p_owner: owner });
+    return ready ? data : { version: 1 };
+  });
+  assert.deepEqual((await call("health?owner=another&topic=lipids")).data, data);
+  assert.equal((await call("health", { topic: "weight" })).status, 405);
+  ready = false;
+  assert.equal((await call("health")).status, 502);
+});
+
+test("report consent, registration, upload verification, replay and removal stay bound to the original owner", async t => {
+  let report, stored, patches = 0;
+  const call = fixture(t, (url, method, body) => {
+    if (url.pathname.endsWith("/app_clients")) return [{ workos_user_id: owner, tier: "paid" }];
+    if (url.pathname.includes("/upload/sign/blood-reports/")) return { url: "/signed" };
+    if (url.pathname.endsWith("/app_blood_reports")) {
+      if (method === "POST") {
+        assert.equal(body.workos_user_id, owner);
+        report = { ...body, id: 7 };
+        return [report];
+      }
+      assert.equal(url.searchParams.get("workos_user_id"), "eq." + owner);
+      if (!report || (url.searchParams.has("id") && url.searchParams.get("id") !== "eq.7")) return [];
+      if (method === "PATCH") {
+        assert.equal(url.searchParams.get("storage_path"), "eq." + report.storage_path);
+        patches++;
+        report.upload_status = body.upload_status;
+      }
+      if (method === "DELETE") { report = null; return []; }
+      return [report];
+    }
+    if (url.pathname.includes("/object/blood-reports/")) {
+      assert.equal(url.pathname, `/storage/v1/object/blood-reports/${report.storage_path}`);
+      return method === "HEAD" ? stored : new Response(null, { status: 200 });
+    }
+    return [];
+  });
+  const file = { content_type: "application/pdf", filename: "test.pdf", size_bytes: 4096, workos_user_id: "other" };
+  assert.equal((await call("reports/upload-url", file)).status, 400);
+  const signed = await call("reports/upload-url", { ...file, consent: true });
+  assert.equal(signed.data.report_id, 7);
+  const complete = () => call("reports/complete", { report_id: 7 });
+  assert.equal((await call("reports/complete", { report_id: 8 })).status, 404);
+  for (stored of [new Response(null, { status: 404 }), uploadedObject("application/pdf", 20), uploadedObject("image/png", 4096)]) {
+    assert.equal((await complete()).status, 409);
+    assert.equal(patches, 0);
+  }
+  stored = uploadedObject("application/pdf", 4096);
+  for (let i = 0; i < 2; i++) {
+    const response = await complete();
+    assert.equal(response.data.checklist.blood_report_status, "uploaded_pending_review");
+    assert.equal(response.data.reports[0].confirmed, false);
+  }
+  assert.deepEqual((await call("reports/7", null, "DELETE")).data.reports, []);
+});
+
+test("health observations retry by event ID and do not send markers, lesson topics or photo filenames", async t => {
+  const call = fixture(t, (url, method, body) => {
+    if (url.pathname.endsWith("/app_clients")) return [{ workos_user_id: owner }];
+    assert.equal(url.pathname, "/rest/v1/app_events");
+    for (const record of body) {
+      assert.equal(record.entity_id, null);
+      assert.deepEqual(Object.keys(record.payload).sort(), ["action_id","producer","schema","section","surface"]);
+      assert.equal(record.workos_user_id, owner);
+    }
+    return [];
+  });
+  const events = ["health_section","biomarker_opened","report_compared","photos_compared","photo_library",
+    "bite_opened","bite_completed","bite_saved"].map(name => ({ event_uuid: randomUUID(), event_name: `usage.${name}`,
+    entity_id: "omit", payload: { producer: "ios", schema: 1, action_id: randomUUID(), surface: "health",
+      section: "biomarkers", marker: "omit", topic: "omit", photo: "omit" } }));
+  assert.equal((await call("events", { events })).data.accepted, events.length);
+});
+
 test("weekly photo signing checks the same membership as submission before transferring a picture", async t => {
   let tier = "free";
   let signed = 0;
   const call = fixture(t, (url, method, body) => {
     if (url.pathname.endsWith("/app_clients")) return [{ workos_user_id: owner, tier }];
+    if (method === "HEAD") return uploadedObject("image/jpeg", 1200);
     if (url.pathname.includes("/upload/sign/checkin-photos/")) {
       signed++;
       return { url: "/upload/photo" };
@@ -379,7 +463,10 @@ test("weekly photo signing checks the same membership as submission before trans
 
 test("photo signing is stable, registration is replayable, and a receipt must match the stored photo", async t => {
   const events = new Map();
+  let available = false;
   const call = fixture(t, (url, method, body, headers) => {
+    if (method === "HEAD") return available ? uploadedObject(url.pathname.endsWith(".png") ? "image/png" : "image/jpeg", 3100)
+      : new Response(null, { status: 404 });
     if (url.pathname.endsWith("/app_clients")) return [{ workos_user_id: owner, tier: "paid" }];
     if (url.pathname.includes("/upload/sign/checkin-photos/")) {
       if (url.pathname.includes("/standalone_")) assert.equal(headers["x-upsert"], "true");
@@ -405,6 +492,9 @@ test("photo signing is stable, registration is replayable, and a receipt must ma
   assert.equal((await call("checkins/photo-upload-url", sign)).data.storage_path, signed.data.storage_path);
   const photo = { pose: "Front", photo_uuid: sign.photo_uuid, storage_path: signed.data.storage_path, captured_date: "2026-12-17" };
   assert.match(photo.storage_path, /^[0-9a-f]{16}\/standalone_[a-f0-9-]+\.png$/);
+  assert.equal((await call("photos", photo)).status, 409);
+  assert.equal(events.size, 0);
+  available = true;
   const saved = await call("photos", photo);
   assert.equal(saved.status, 200);
   assert.equal(saved.data.photo.photo_uuid, photo.photo_uuid);
