@@ -63,7 +63,7 @@ const programmes: {
 ];
 
 const HeroSection = () => (
-  <section className="showcase-programmes" id="programme-introduction" aria-label="Coaching programmes">
+  <section className="showcase-programmes" aria-label="Coaching programmes">
     {programmes.map(({ name, id, background, mobileBackground, eyebrow, focus, description, features }) => (
       <section className={`showcase-programme-panel showcase-programme-panel-${name.toLowerCase()}`} id={id} key={id} aria-labelledby={`${id}-title`}>
         {name === "360" && <span className="showcase-programme-legacy-anchor" id="certain-transform" aria-hidden="true" />}

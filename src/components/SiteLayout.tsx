@@ -4,7 +4,8 @@ import Navigation from "@/components/Navigation";
 import Footer from "@/components/Footer";
 import { initializeWebsite } from "@/lib/website";
 import { initializeEstimator } from "@/lib/estimator";
-import { certainAppPath, legacySectionRoutes } from "@/lib/site-pages";
+import { ArrowRight } from "lucide-react";
+import { certainAppPath, conversationUrl, legacySectionRoutes } from "@/lib/site-pages";
 import "@/App.css";
 import "@/components/estimator.css";
 import "@/pages/Editorial.css";
@@ -35,12 +36,19 @@ const SiteLayout = () => {
     }
     const target =
       location.hash && document.getElementById(location.hash.slice(1));
-    if (target) target.scrollIntoView({ block: "start" });
-    else window.scrollTo({ top: 0, behavior: "instant" });
-    if (previous && previous.pathname !== location.pathname) {
+    if (target) {
+      const disclosure = target.closest("details");
+      if (isHome && disclosure) disclosure.open = true;
+      target.scrollIntoView({ block: "start" });
+    } else {
+      window.scrollTo({ top: 0, behavior: "instant" });
+    }
+    if (isHome && target && target.hasAttribute("tabindex")) {
+      target.focus({ preventScroll: true });
+    } else if (previous && previous.pathname !== location.pathname) {
       main.current?.focus({ preventScroll: true });
     }
-  }, [location]);
+  }, [isHome, location]);
 
   useEffect(() => {
     if (!root.current) return;
@@ -57,14 +65,20 @@ const SiteLayout = () => {
   return (
     <div ref={root} className={isAppShowcase
       ? "certain-website showcase-site app-showcase-site"
-      : `certain-website editorial-site${isHome ? " showcase-site" : ""}`}>
+      : `certain-website editorial-site${isHome ? " showcase-site home-site" : ""}`}>
       <a className="skip-link" href="#main">
         Skip to content
       </a>
-      <div className="site-announcement">
-        Our Remote Coaching positions are filling up fast.
-      </div>
-      <Navigation />
+      {isHome ? (
+        <a className="home-notice" href={conversationUrl}>
+          Our first conversation is free <ArrowRight size={15} aria-hidden="true" />
+        </a>
+      ) : (
+        <div className="site-announcement">
+          Our Remote Coaching positions are filling up fast.
+        </div>
+      )}
+      <Navigation home={isHome} />
       <main
         ref={main}
         id="main"

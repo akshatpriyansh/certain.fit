@@ -1,6 +1,6 @@
 import { coachCredentials } from "./coach-credentials";
 import { publishedEditorials } from "./editorials";
-import heroImage from "@/assets/akshat-hero-seo.webp";
+import heroImage from "@/assets/home/akshat-then-and-now.webp";
 
 export const siteOrigin = "https://www.certain.fit";
 export const siteName = "Certain Health";
@@ -22,7 +22,7 @@ const baseSeoPages: Page[] = [
     path: "/",
     label: "Home",
     title: "Online Nutrition & Fitness Coaching | Certain Health",
-    description: "Personalised nutrition, fitness and weight-loss coaching with Akshat. Build lasting habits with Certain Nutrition and Certain 360, tailored to real life.",
+    description: "1:1 fat loss and health management for working professionals. Get tailored meals, workouts and habits with an internationally certified coach and the Certain App.",
   },
   {
     path: "/certain-app",

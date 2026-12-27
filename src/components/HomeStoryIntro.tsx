@@ -1,80 +1,58 @@
-import { useState } from "react";
-import { ArrowRight, ArrowUpRight } from "lucide-react";
+import { ArrowDown, ArrowRight, ArrowUpRight, Check } from "lucide-react";
 import { Link } from "react-router-dom";
-import ExpertiseSummary from "@/components/ExpertiseSummary";
-import ConversationLink from "@/components/ConversationLink";
+import AppDeviceFrame from "@/components/AppDeviceFrame";
 import SitePhoto from "@/components/SitePhoto";
-import akshatPortrait from "@/assets/akshat-hero-seo.webp";
-import akshatBefore from "@/assets/akshat-then.jpg";
-import runningBackdrop from "@/assets/hero-running-background.webp";
-import mobileBackdrop from "@/assets/mobile/hero-running-background.webp";
-import mobileBefore from "@/assets/mobile/akshat-then.webp";
+import breakfast from "@/assets/certain-nutrition-background.webp";
+import mobileBreakfast from "@/assets/mobile/certain-nutrition-background.webp";
+import runner from "@/assets/hero-running-background.webp";
+import mobileRunner from "@/assets/mobile/hero-running-background.webp";
+import home from "@/assets/playground/screen-home-tulip.webp";
+import album from "@/assets/home/akshat-then-and-now.webp";
+import "./HomeStoryIntro.css";
 
-function HomePortrait() {
-  const [showEarlier, setShowEarlier] = useState(false);
-  const earlier = (
-    <SitePhoto src={akshatBefore} mobileSrc={mobileBefore} alt="Akshat on his 27th birthday, before his transformation" width="900" height="1200" />
-  );
-  const today = (
-    <img src={akshatPortrait} alt="Akshat, founder of Certain Health, after his transformation" width="1086" height="1448" />
-  );
+const benefits = [
+  { to: "/coach#qualifications", label: "Internationally certified coaching" },
+  { to: "#programme-introduction", label: "Tailored meals, workouts & habits" },
+  { to: "#app", label: "Technology that takes the guesswork out" },
+];
 
+export default function HomeStoryIntro() {
   return (
-    <figure className="editorial-hero-portrait">
-      <div className="home-photographs">
-        {showEarlier ? earlier : today}
-        <button
-          type="button"
-          aria-label={showEarlier ? "Show Akshat today" : "Show Akshat on his 27th birthday"}
-          onClick={() => setShowEarlier(earlier => !earlier)}
-        >
-          {showEarlier ? today : earlier}
-          <span>{showEarlier ? "Now" : "Then"} <ArrowUpRight size={17} aria-hidden="true" /></span>
-        </button>
+    <section className="home-intro" id="top" aria-labelledby="home-story-title" tabIndex={-1}>
+      <SitePhoto className="home-breakfast" src={breakfast} mobileSrc={mobileBreakfast} alt="Fruit, oats and nuts for breakfast." />
+      <div className="home-centre">
+        <div className="home-opening">
+          <div className="home-pitch">
+            <h1 id="home-story-title"><span>Do what you do best.</span>{" "}<em>Leave your dream body to us.</em></h1>
+            <p>1:1 fat loss &amp; <span>health management</span> <span>for working professionals.</span></p>
+            <ul id="coaching-credentials" role="list">
+              {benefits.map(({ to, label }) => (
+                <li key={to}>
+                  <Link to={to}><Check size={17} aria-hidden="true" /><span>{label}</span></Link>
+                </li>
+              ))}
+            </ul>
+          </div>
+          <Link className="home-preview" to="#app" aria-label="See the sample Home screen in the Certain App">
+            <div className="home-handset">
+              <AppDeviceFrame src={home} alt="" width={840} height={1826} />
+            </div>
+            <span>Certain App <ArrowDown size={14} aria-hidden="true" /></span>
+          </Link>
+        </div>
+        <div className="home-feature">
+          <Link className="home-album" to="/coach">
+            <img src={album} alt="Two printed photographs of Akshat, then and now." width={1920} height={1080} />
+            <span>Our story <ArrowUpRight size={15} aria-hidden="true" /></span>
+          </Link>
+          <nav className="home-paths" aria-label="Explore Certain Health">
+            <Link to="/editorials/why-crash-diets-backfire">Rethink weight loss</Link>
+            <Link to="/our-process">Our approach</Link>
+            <Link to="/how-it-works">How it works <ArrowRight size={18} aria-hidden="true" /></Link>
+          </nav>
+        </div>
       </div>
-      <figcaption aria-live="polite">
-        {showEarlier ? "Akshat on his 27th birthday." : "Akshat, founder - Certain Health."}
-      </figcaption>
-    </figure>
+      <SitePhoto className="home-runner" src={runner} mobileSrc={mobileRunner} alt="A runner on a sunlit path." />
+    </section>
   );
 }
-
-const HomeStoryIntro = () => (
-  <section className="editorial-home-hero" id="top" aria-labelledby="home-story-title">
-    <div className="editorial-hero-scene">
-      <SitePhoto className="editorial-hero-nature" src={runningBackdrop} mobileSrc={mobileBackdrop} alt="" aria-hidden="true" />
-      <div className="container editorial-hero-grid">
-        <div className="showcase-copy">
-          <h1 id="home-story-title">Let’s rewrite your story.</h1>
-          <div className="showcase-body">
-            <p>
-              I help people in stressful jobs like tech transform into their best
-              selves. Having lost 40+ kg myself, I truly believe obesity is more
-              than a diet problem.
-            </p>
-          </div>
-          <div className="showcase-actions">
-            <ConversationLink className="showcase-primary" label="Get in touch" />
-            <Link className="showcase-secondary" to="/coach">Read my story <ArrowRight aria-hidden="true" size={16} /></Link>
-          </div>
-        </div>
-        <HomePortrait />
-      </div>
-    </div>
-    <div className="container editorial-story" id="coaching-credentials" aria-labelledby="lived-experience-title">
-      <div className="editorial-story-copy">
-        <h2 id="lived-experience-title">Built on lived experience, Built by lifelong learners.</h2>
-        <div className="showcase-body">
-          <p>
-            We help people restore their health, strengthen their physical
-            capabilities, and regain confidence and independence through
-            guidance grounded in science and informed by evidence.
-          </p>
-        </div>
-      </div>
-      <ExpertiseSummary />
-    </div>
-  </section>
-);
-
-export default HomeStoryIntro;

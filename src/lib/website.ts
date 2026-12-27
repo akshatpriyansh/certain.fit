@@ -47,7 +47,7 @@ export function initializeWebsite(root: HTMLElement) {
         toggle.focus();
       }
     });
-    const wide = window.matchMedia("(min-width: 1081px)");
+    const wide = window.matchMedia(header.classList.contains("home-header") ? "(min-width: 941px)" : "(min-width: 1081px)");
     const closeWhenWide = () => {
       if (wide.matches) {
         setOpen(false);

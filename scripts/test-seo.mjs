@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile, stat } from "node:fs/promises";
+import { DomUtils, parseDocument } from "htmlparser2";
 import { getPageSeo, renderSeoHead, seoPages, siteOrigin } from "../dist-ssr/entry-server.js";
 
 test("public pages have distinct crawlable HTML and self-canonical metadata", async () => {
@@ -49,6 +50,30 @@ test("phone photo sources ship smaller files than their desktop fallbacks", asyn
       const [small, full] = await Promise.all([mobile, desktop].map(file => stat(new URL(`../dist${file}`, import.meta.url))));
       assert.ok(small.size > 0 && small.size < full.size, `${mobile} must be smaller than ${desktop}`);
     }
+  }
+});
+
+test("the homepage exposes the coaching offer, live destinations and the actual app preview before hydration", async () => {
+  const readPage = async name => parseDocument(await readFile(new URL(`../dist/${name}.html`, import.meta.url), "utf8"));
+  const [home, app] = await Promise.all([readPage("index"), readPage("certain-app")]);
+  const main = DomUtils.findOne(node => node.name === "main", home.children);
+  const intro = DomUtils.getElementById("top", main.children);
+  const pitch = DomUtils.textContent(intro).replace(/\s+/g, " ");
+  assert.ok(pitch.includes("Do what you do best. Leave your dream body to us."));
+  assert.ok(pitch.includes("1:1 fat loss & health management for working professionals."));
+  assert.equal(DomUtils.getElementsByTagName("li", intro).length, 3);
+  const paths = DomUtils.findOne(node => node.name === "nav", intro.children);
+  const pages = new Set(seoPages.map(page => page.path));
+  const links = DomUtils.getElementsByTagName("a", paths);
+  assert.deepEqual(links.map(node => DomUtils.textContent(node).trim()), ["Rethink weight loss", "Our approach", "How it works"]);
+  for (const { attribs } of links) assert.ok(pages.has(attribs.href), `Unpublished homepage destination: ${attribs.href}`);
+  const tour = DomUtils.getElementById("app", main.children);
+  const screenshot = DomUtils.findOne(node => node.name === "img" && node.attribs.alt?.startsWith("Certain Home"), app.children);
+  for (const section of [intro, tour]) {
+    assert.ok(DomUtils.existsOne(node => node.name === "img" && node.attribs.src === screenshot.attribs.src, section.children));
+  }
+  for (const { attribs } of DomUtils.getElementsByTagName("a", main)) {
+    if (attribs.href?.startsWith("/#")) assert.ok(DomUtils.getElementById(attribs.href.slice(2), home.children), attribs.href);
   }
 });
 
@@ -145,7 +170,8 @@ test("social previews are correctly sized and the homepage preloads its actual h
   const preload = html.match(/id="seo-hero-preload"[^>]+href="([^"]+)"/)[1];
   assert.ok(html.includes(`src="${preload}"`));
   assert.ok(html.includes('fetchpriority="high"'));
-  assert.ok(html.includes("akshat-hero-seo"));
+  const album = html.match(/<a\b[^>]*class="home-album"[^>]*>([\s\S]*?)<\/a>/)?.[1];
+  assert.ok(album?.includes(`src="${preload}"`), "Preload the displayed then-and-now photo, not a previous portrait");
 });
 
 test("trailing slashes resolve to the same canonical and head values are HTML-escaped", () => {
