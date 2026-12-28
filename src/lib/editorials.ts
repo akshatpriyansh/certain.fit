@@ -35,13 +35,13 @@ export function getEditorialBySlug(slug: string | undefined): EditorialItem | un
   return publishedEditorials.find(post => post.slug === clean);
 }
 
-export function formatEditorialDate(isoDate: string): string {
+export function formatEditorialDate(isoDate: string, monthStyle: "long" | "short" = "long"): string {
   const parts = String(isoDate || "").slice(0, 10).split("-").map(Number);
   if (parts.length !== 3 || parts.some(Number.isNaN)) return isoDate;
   const dt = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2], 12, 0, 0));
   return new Intl.DateTimeFormat("en-GB", {
     day: "numeric",
-    month: "long",
+    month: monthStyle,
     year: "numeric",
     timeZone: "UTC",
   }).format(dt);

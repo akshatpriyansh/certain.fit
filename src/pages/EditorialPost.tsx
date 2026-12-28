@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
+import { ArrowRight, ArrowUpRight, Link2 } from "lucide-react";
+import avatar from "@/assets/akshat-avatar.webp";
+import EditorialReader from "./EditorialReader";
 import NotFound from "./NotFound";
 import { formatEditorialDate, getEditorialBySlug, sendEditorialBeacon } from "@/lib/editorials";
 import { siteOrigin } from "@/lib/seo";
@@ -17,7 +20,13 @@ const EditorialPost = () => {
   const location = useLocation();
   const post = getEditorialBySlug(slug);
   const articleRef = useRef<HTMLDivElement>(null);
-  const [copiedLink, setCopiedLink] = useState(false);
+  const [copyStatus, setCopyStatus] = useState<"copied" | "manual" | null>(null);
+
+  useEffect(() => {
+    if (copyStatus !== "copied") return;
+    const timer = window.setTimeout(() => setCopyStatus(null), 2500);
+    return () => window.clearTimeout(timer);
+  }, [copyStatus]);
 
   useEffect(() => {
     if (!post || typeof window === "undefined") return;
@@ -150,17 +159,35 @@ const EditorialPost = () => {
   const handleCopyLink = async () => {
     try {
       await navigator.clipboard.writeText(canonicalUrl);
-      setCopiedLink(true);
+      setCopyStatus("copied");
       trackShare("copy_link");
-      setTimeout(() => setCopiedLink(false), 2500);
     } catch {
-      // Ignore clipboard failure
+      setCopyStatus("manual");
     }
   };
 
+  const share = (
+    <div className="editorial-share-btns">
+      <div className="reader-share-link">
+        <p>{post.title}</p>
+        <input readOnly value={canonicalUrl} aria-label="Published link" onFocus={event => event.target.select()} />
+      </div>
+      <button type="button" className="editorial-tag-btn" onClick={handleCopyLink} aria-live="polite">
+        <Link2 size={20} aria-hidden="true" />{copyStatus === "copied" ? "Link copied" : "Copy link"}
+      </button>
+      <a className="editorial-tag-btn" href={`https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(canonicalUrl + "?src=li")}`}
+        target="_blank" rel="noopener noreferrer" onClick={() => trackShare("linkedin")}>LinkedIn <ArrowUpRight size={16} aria-hidden="true" /></a>
+      <a className="editorial-tag-btn" href={`https://x.com/intent/tweet?url=${encodeURIComponent(canonicalUrl + "?src=x")}&text=${encodeURIComponent(post.title)}`}
+        target="_blank" rel="noopener noreferrer" onClick={() => trackShare("x")}>X <ArrowUpRight size={16} aria-hidden="true" /></a>
+      <a className="editorial-tag-btn" href={`https://wa.me/?text=${encodeURIComponent(post.title + " — " + canonicalUrl + "?src=wa")}`}
+        target="_blank" rel="noopener noreferrer" onClick={() => trackShare("whatsapp")}>WhatsApp <ArrowUpRight size={16} aria-hidden="true" /></a>
+      {copyStatus === "manual" && <span role="status">Couldn’t copy automatically. Select the published link to copy it.</span>}
+    </div>
+  );
+
   return (
-    <article className="editorial-article-page">
-      <div className="container">
+    <article className="editorial-article-page" key={post.slug}>
+      <div className="container" data-copy={copyStatus}>
         <div className="editorial-back-nav">
           <Link to="/editorials" className="editorial-back-link">
             &larr; All Editorials
@@ -169,12 +196,19 @@ const EditorialPost = () => {
 
         <header className="editorial-article-header">
           <span className="eyebrow-pill">CERTAIN HEALTH &middot; EDITORIAL</span>
-          <h1 className="editorial-article-title">{post.title}</h1>
+          <h1 className="editorial-article-title">
+            {post.title === "Rethinking Weight Loss" ? <>Rethinking <em>Weight Loss</em></> : post.title}
+          </h1>
           {post.subtitle && <p className="editorial-article-subtitle">{post.subtitle}</p>}
           <div className="editorial-byline-row">
-            <div>
+            <div className="editorial-desktop-byline">
               By <Link to="/coach">{post.author}</Link> &middot;{" "}
               <time dateTime={post.publishedAt}>{formatEditorialDate(post.publishedAt)}</time> &middot;{" "}
+              <span>{post.readingMinutes} min read</span>
+            </div>
+            <div className="reader-byline">
+              <Link to="/coach">{post.author === "Akshat" && <img src={avatar} width="30" height="30" alt="" />}{post.author}</Link>
+              <time dateTime={post.publishedAt}>{formatEditorialDate(post.publishedAt, "short")}</time>
               <span>{post.readingMinutes} min read</span>
             </div>
             {post.tags.length > 0 && (
@@ -208,51 +242,7 @@ const EditorialPost = () => {
             </aside>
           )}
 
-          <div className="editorial-reading-sheet" ref={articleRef}>
-            <div
-              className="editorial-prose"
-              dangerouslySetInnerHTML={{ __html: post.html }}
-            />
-
-            <div className="editorial-share-row">
-              <span className="eyebrow-pill">SHARE THIS EDITORIAL</span>
-              <div className="editorial-share-btns">
-                <button type="button" className="editorial-tag-btn" onClick={handleCopyLink}>
-                  {copiedLink ? "Link copied" : "Copy link"}
-                </button>
-                <a
-                  className="editorial-tag-btn"
-                  href={`https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(canonicalUrl + "?src=li")}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={() => trackShare("linkedin")}
-                  style={{ textDecoration: "none" }}
-                >
-                  LinkedIn
-                </a>
-                <a
-                  className="editorial-tag-btn"
-                  href={`https://x.com/intent/tweet?url=${encodeURIComponent(canonicalUrl + "?src=x")}&text=${encodeURIComponent(post.title)}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={() => trackShare("x")}
-                  style={{ textDecoration: "none" }}
-                >
-                  X
-                </a>
-                <a
-                  className="editorial-tag-btn"
-                  href={`https://wa.me/?text=${encodeURIComponent(post.title + " — " + canonicalUrl + "?src=wa")}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={() => trackShare("whatsapp")}
-                  style={{ textDecoration: "none" }}
-                >
-                  WhatsApp
-                </a>
-              </div>
-            </div>
-          </div>
+          <EditorialReader post={post} articleRef={articleRef} share={share} />
         </div>
 
         <aside className="editorial-closing-panel">
@@ -275,9 +265,15 @@ const EditorialPost = () => {
               })
             }
           >
-            Start your story &rarr;
+            Start your story <ArrowRight className="reader-cta-arrow" size={20} aria-hidden="true" /><span className="editorial-desktop-arrow">&rarr;</span>
           </Link>
         </aside>
+        <div className="reader-end">
+          <Link className="reader-brand" to="/" aria-label="Certain Health, home">
+            Certain<small>Health</small>
+          </Link>
+          <Link to="/editorials">All editorials <ArrowRight size={20} aria-hidden="true" /></Link>
+        </div>
       </div>
     </article>
   );

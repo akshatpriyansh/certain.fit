@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile, stat } from "node:fs/promises";
 import { DomUtils, parseDocument } from "htmlparser2";
-import { getPageSeo, renderSeoHead, seoPages, siteOrigin } from "../dist-ssr/entry-server.js";
+import { getPageSeo, publishedEditorials, renderSeoHead, seoPages, siteOrigin } from "../dist-ssr/entry-server.js";
 
 test("public pages have distinct crawlable HTML and self-canonical metadata", async () => {
   const titles = new Set();
@@ -75,6 +75,37 @@ test("the homepage exposes the coaching offer, live destinations and the actual 
   }
   for (const { attribs } of DomUtils.getElementsByTagName("a", main)) {
     if (attribs.href?.startsWith("/#")) assert.ok(DomUtils.getElementById(attribs.href.slice(2), home.children), attribs.href);
+  }
+});
+
+test("the editorial keepsake previews a detail without moving or repeating the inline photographs", async () => {
+  for (const post of publishedEditorials) {
+    const page = parseDocument(await readFile(new URL(`../dist/editorials/${post.slug}.html`, import.meta.url), "utf8"));
+    const source = parseDocument(post.html);
+    const [prose] = DomUtils.getElementsByClassName("editorial-prose", page);
+    const [teaser] = DomUtils.getElementsByClassName("reader-keepsake", page);
+    const sequence = root => DomUtils.findAll(node => node.name === "img" || node.name === "h2", root.children)
+      .map(node => node.attribs.src || node.attribs.id || DomUtils.textContent(node));
+    assert.deepEqual(sequence(prose), sequence(source), post.slug);
+    const originals = DomUtils.getElementsByClassName("ed-figure", source);
+    if (!originals.length) {
+      assert.equal(teaser, undefined);
+      continue;
+    }
+    assert.equal(DomUtils.textContent(teaser), `${originals.length} ${originals.length === 1 ? "photo" : "photos"} in this story`);
+    const previews = DomUtils.getElementsByTagName("img", teaser);
+    assert.ok(previews.length <= 1 && previews.every(img => !sequence(source).includes(img.attribs.src)));
+    if (post.slug === "rethinking-weight-loss") {
+      assert.equal(previews.length, 1);
+      assert.ok((await stat(new URL(`../dist${previews[0].attribs.src}`, import.meta.url))).size > 0);
+    }
+    const figures = DomUtils.getElementsByClassName("ed-figure", prose);
+    assert.deepEqual(figures.map(node => DomUtils.textContent(node)), originals.map(node => DomUtils.textContent(node)));
+    for (const [i, figure] of figures.entries()) {
+      const [opener] = DomUtils.getElementsByTagName("button", figure);
+      assert.equal(opener.attribs["aria-haspopup"], "dialog");
+      assert.equal(opener.attribs["data-reader-photo"], String(i));
+    }
   }
 });
 
