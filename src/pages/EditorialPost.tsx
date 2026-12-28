@@ -145,7 +145,6 @@ const EditorialPost = () => {
   }
 
   const canonicalUrl = `${siteOrigin}/editorials/${post.slug}`;
-  const hasToc = post.toc.length >= 2;
 
   const trackShare = (target: string) => {
     sendEditorialBeacon({
@@ -187,25 +186,13 @@ const EditorialPost = () => {
 
   return (
     <article className="editorial-article-page" key={post.slug}>
-      <div className="container" data-copy={copyStatus}>
-        <div className="editorial-back-nav">
-          <Link to="/editorials" className="editorial-back-link">
-            &larr; All Editorials
-          </Link>
-        </div>
-
-        <header className="editorial-article-header">
-          <span className="eyebrow-pill">CERTAIN HEALTH &middot; EDITORIAL</span>
+      <div className="container">
+        <EditorialReader post={post} articleRef={articleRef} share={share}>
           <h1 className="editorial-article-title">
             {post.title === "Rethinking Weight Loss" ? <>Rethinking <em>Weight Loss</em></> : post.title}
           </h1>
           {post.subtitle && <p className="editorial-article-subtitle">{post.subtitle}</p>}
           <div className="editorial-byline-row">
-            <div className="editorial-desktop-byline">
-              By <Link to="/coach">{post.author}</Link> &middot;{" "}
-              <time dateTime={post.publishedAt}>{formatEditorialDate(post.publishedAt)}</time> &middot;{" "}
-              <span>{post.readingMinutes} min read</span>
-            </div>
             <div className="reader-byline">
               <Link to="/coach">{post.author === "Akshat" && <img src={avatar} width="30" height="30" alt="" />}{post.author}</Link>
               <time dateTime={post.publishedAt}>{formatEditorialDate(post.publishedAt, "short")}</time>
@@ -214,36 +201,14 @@ const EditorialPost = () => {
             {post.tags.length > 0 && (
               <div className="editorial-card-tags">
                 {post.tags.map(tag => (
-                  <Link
-                    key={tag}
-                    to={`/editorials?tag=${encodeURIComponent(tag)}`}
-                    className="editorial-tag-chip"
-                    style={{ textDecoration: "none" }}
-                  >
+                  <Link key={tag} to={`/editorials?tag=${encodeURIComponent(tag)}`} className="editorial-tag-chip">
                     {tag}
                   </Link>
                 ))}
               </div>
             )}
           </div>
-        </header>
-
-        <div className={`editorial-article-grid${hasToc ? "" : " no-toc"}`}>
-          {hasToc && (
-            <aside className="editorial-toc" aria-label="In this editorial">
-              <p className="editorial-toc-label">Contents</p>
-              <ol>
-                {post.toc.map(item => (
-                  <li key={item.id}>
-                    <a href={`#${item.id}`}>{item.text}</a>
-                  </li>
-                ))}
-              </ol>
-            </aside>
-          )}
-
-          <EditorialReader post={post} articleRef={articleRef} share={share} />
-        </div>
+        </EditorialReader>
 
         <aside className="editorial-closing-panel">
           <div>
@@ -265,7 +230,7 @@ const EditorialPost = () => {
               })
             }
           >
-            Start your story <ArrowRight className="reader-cta-arrow" size={20} aria-hidden="true" /><span className="editorial-desktop-arrow">&rarr;</span>
+            Start your story <ArrowRight size={20} aria-hidden="true" />
           </Link>
         </aside>
         <div className="reader-end">

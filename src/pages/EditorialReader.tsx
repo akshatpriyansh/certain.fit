@@ -11,6 +11,7 @@ type ReaderPanel = "contents" | "share" | Gallery;
 interface ReaderProps {
   post: EditorialItem;
   articleRef: RefObject<HTMLDivElement>;
+  children: ReactNode;
   share: ReactNode;
 }
 
@@ -32,12 +33,13 @@ function prepareStory(post: EditorialItem) {
     const dimensions = photoSizes[src];
     let image = index === 0 ? img.replace('loading="lazy"', 'loading="eager"') : img;
     if (dimensions) image = image.replace("<img ", `<img width="${dimensions[0]}" height="${dimensions[1]}" `);
-    return `<figure class="ed-figure"><div class="reader-print">${image}<button type="button" data-reader-photo="${index}" aria-label="Enlarge photograph ${index + 1}" aria-haspopup="dialog"></button></div>`;
+    const ratio = dimensions ? ` style="--photo-ratio:${dimensions[0] / dimensions[1]}"` : "";
+    return `<figure class="ed-figure"${ratio}><div class="reader-print">${image}<button type="button" data-reader-photo="${index}" aria-label="Enlarge photograph ${index + 1}" aria-haspopup="dialog"></button></div>`;
   });
   if (post.slug === "rethinking-weight-loss") {
     html = html
       .replace('<p>For years, I was concerned', '<p class="reader-quote">For years, I was concerned')
-      .replace('<p>Explore our unique approach →</p>', '<p class="reader-approach"><a href="/our-process">Explore our unique approach →</a></p>')
+      .replace(/<p>(Explore our unique approach[^<]* →)<\/p>/, '<p class="reader-approach"><a href="/our-process">$1</a></p>')
       .replace('<p>References: https://www.precisionnutrition.com/deep-health</p>',
         '<p class="reader-reference"><a href="https://www.precisionnutrition.com/deep-health" target="_blank" rel="noopener noreferrer">Reference: Precision Nutrition, Deep Health ↗</a></p>');
   }
@@ -97,7 +99,7 @@ function Photograph({ images, index, step, locate }: Gallery & {
   );
 }
 
-export default function EditorialReader({ post, articleRef, share }: ReaderProps) {
+export default function EditorialReader({ post, articleRef, children, share }: ReaderProps) {
   const { html, photos } = useMemo(() => prepareStory(post), [post]);
   const dialog = useRef<HTMLDialogElement>(null);
   const progress = useRef<HTMLSpanElement>(null);
@@ -107,11 +109,9 @@ export default function EditorialReader({ post, articleRef, share }: ReaderProps
 
   useEffect(() => {
     const article = articleRef.current;
-    const mobile = window.matchMedia("(max-width: 680px)");
     const headings = post.toc.map(item => document.getElementById(item.id));
     const meter = progress.current;
     const update = () => {
-      if (!mobile.matches) return;
       const top = meter.getBoundingClientRect().bottom;
       const height = article.getBoundingClientRect().bottom + window.scrollY - window.innerHeight;
       meter.style.transform = `scaleX(${Math.min(1, Math.max(0, window.scrollY / Math.max(1, height)))})`;
@@ -121,18 +121,14 @@ export default function EditorialReader({ post, articleRef, share }: ReaderProps
       });
       setActive(current);
     };
-    const resize = () => {
-      if (!mobile.matches) dialog.current?.close();
-      update();
-    };
     const observer = new ResizeObserver(update);
     observer.observe(article);
     window.addEventListener("scroll", update, { passive: true });
-    window.addEventListener("resize", resize);
+    window.addEventListener("resize", update);
     return () => {
       observer.disconnect();
       window.removeEventListener("scroll", update);
-      window.removeEventListener("resize", resize);
+      window.removeEventListener("resize", update);
     };
   }, [articleRef, post]);
 
@@ -179,12 +175,19 @@ export default function EditorialReader({ post, articleRef, share }: ReaderProps
           Certain<small>Health</small>
         </Link>
         <div>
-          <button type="button" onClick={() => setPanel("contents")} aria-haspopup="dialog" aria-label="Contents and text size"><List size={20} /></button>
-          <button type="button" onClick={() => setPanel("share")} aria-haspopup="dialog" aria-label="Share editorial"><Share size={20} /></button>
+          <button type="button" onClick={() => setPanel("contents")} aria-haspopup="dialog" aria-label="Contents and text size">
+            <List size={20} aria-hidden="true" /><span>Contents</span>
+          </button>
+          <button type="button" onClick={() => setPanel("share")} aria-haspopup="dialog" aria-label="Share editorial">
+            <Share size={20} aria-hidden="true" /><span>Share</span>
+          </button>
         </div>
         <span ref={progress} aria-hidden="true" />
       </nav>
-      <Keepsake photos={photos} onOpen={() => openPhoto(0)} />
+      <div className="reader-opening">
+        <header className="editorial-article-header">{children}</header>
+        <Keepsake photos={photos} onOpen={() => openPhoto(0)} />
+      </div>
       <div
         className="editorial-prose"
         dangerouslySetInnerHTML={{ __html: html }}
@@ -194,10 +197,6 @@ export default function EditorialReader({ post, articleRef, share }: ReaderProps
           }
         }}
       />
-      <div className="editorial-share-row">
-        <span className="eyebrow-pill">SHARE THIS EDITORIAL</span>
-        {share}
-      </div>
       <dialog
         className={gallery ? "reader-modal reader-viewer" : "reader-modal"}
         aria-labelledby="reader-dialog-title"
@@ -217,7 +216,7 @@ export default function EditorialReader({ post, articleRef, share }: ReaderProps
           <button type="button" onClick={close} aria-label="Close"><X size={24} /></button>
         </header>
         {gallery && <Photograph {...gallery} step={step} locate={locate} />}
-        {panel === "contents" && (
+        {!gallery && panel !== "share" && (
           <>
             <div className="reader-sizes">
               <span>Text size</span>
