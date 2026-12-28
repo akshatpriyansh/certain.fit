@@ -46,7 +46,7 @@ export default function HomeStoryIntro() {
             <span>Our story <ArrowUpRight size={15} aria-hidden="true" /></span>
           </Link>
           <nav className="home-paths" aria-label="Explore Certain Health">
-            <Link to="/editorials/why-crash-diets-backfire">Rethink weight loss</Link>
+            <Link to="/editorials/rethinking-weight-loss">Rethink weight loss</Link>
             <Link to="/our-process">Our approach</Link>
             <Link to="/how-it-works">How it works <ArrowRight size={18} aria-hidden="true" /></Link>
           </nav>

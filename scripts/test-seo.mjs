@@ -66,6 +66,7 @@ test("the homepage exposes the coaching offer, live destinations and the actual 
   const pages = new Set(seoPages.map(page => page.path));
   const links = DomUtils.getElementsByTagName("a", paths);
   assert.deepEqual(links.map(node => DomUtils.textContent(node).trim()), ["Rethink weight loss", "Our approach", "How it works"]);
+  assert.equal(links[0].attribs.href, "/editorials/rethinking-weight-loss");
   for (const { attribs } of links) assert.ok(pages.has(attribs.href), `Unpublished homepage destination: ${attribs.href}`);
   const tour = DomUtils.getElementById("app", main.children);
   const screenshot = DomUtils.findOne(node => node.name === "img" && node.attribs.alt?.startsWith("Certain Home"), app.children);
