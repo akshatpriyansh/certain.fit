@@ -1654,3 +1654,4 @@ COMMIT;
 -- 31. Coach awards and per-member opening receipts. Apply coach-awards.sql once after section 28.
 -- 32. Optional coach award voice notes. Apply coach-award-voice.sql once after sections 10 and 31.
 -- 33. Apply member-health.sql and its static health-bites.sql seed together after section 32.
+-- 34. Private update conversations. Apply coach-threads.sql once after section 33 and a verified restore.

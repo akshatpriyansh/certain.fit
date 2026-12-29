@@ -2,6 +2,8 @@
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { coachingRequest, readCoachingVoice } from "../lib/coaching.js";
+import { readThreadVoice, replyToThread, threadPage } from "../lib/coach-threads.js";
+import { randomUUID } from "node:crypto";
 import { foodLibraryBatch } from "../lib/food-library.js";
 import { activityBatch } from "../lib/member-activity.js";
 import { foodBatch } from "../lib/food-resolution.js";
@@ -11,6 +13,40 @@ const owner = "user_uitest";
 const now = new Date();
 const localDate = offset => new Date(now.getTime() - now.getTimezoneOffset() * 60000 + offset * 86400000).toISOString().slice(0, 10);
 const today = localDate(0);
+const threads = process.env.CERTAIN_THREAD_FIXTURE === "1";
+const threadRows = [];
+const threadVoices = new Map();
+const messages = process.env.CERTAIN_MESSAGE_FIXTURE === "1" || threads ? [
+  { id: "8a0a25c2-68e6-4ddd-992b-c9233042de2d", kind: "announcement", headline: "Sunday group walk",
+    body: "Meet at the park gate at 8 am this Sunday. Bring a friend if you’d like!", created_at: now.toISOString() },
+  { id: "7e049298-b789-4d9d-ae17-9f2ee07481f2", kind: "private", headline: "",
+    body: threads ? "How did the paneer bowl work out at the office?" : "Three walks this week, even with all the travel. Nicely done!",
+    created_at: new Date(+now-60000).toISOString() },
+] : [];
+const roots = () => [
+  ...messages.map(m => ({ id:m.id, root_id:m.id, source:"message", action:m.kind, body:m.body, title:m.headline, position:0, created_at:m.created_at })),
+  ...(item ? [{ id:item.id, root_id:item.id, source:"update", action:item.kind, body:item.note || item.reason,
+    title:item.subject || item.reason, position:0, created_at:item.created_at, legacy_reply:item.reply, legacy_at:item.replied_at }] : []),
+];
+function threadRest(route, { body: data }) {
+  if (data.p_owner !== owner) return null;
+  if (route === "rpc/member_coach_threads") return [...roots(), ...threadRows];
+  const root = roots().find(r => r.root_id === data.p_root && r.source === data.p_source);
+  if (!root) return null;
+  const existing = threadRows.find(e => e.id === data.p_id);
+  if (existing && (existing.root_id !== root.id || existing.source !== root.source)) return null;
+  if (route === "rpc/thread_voice_reference") return { exists:!!existing,voice_path:threadVoices.get(data.p_id) };
+  if (route !== "rpc/reply_coach_thread") throw new Error("Unknown fixture call");
+  if (existing) return existing;
+  const entry = { source:root.source, root_id:root.id, id:data.p_id, action:"member", body:data.p_body, quote:data.p_quote,
+    position:1+threadRows.filter(e=>e.root_id===root.id).length, created_at:new Date().toISOString(),voice_duration_ms:data.p_ms };
+  if (data.p_voice) threadVoices.set(entry.id,data.p_voice);
+  threadRows.push(entry);
+  const notice_id = threadRows.length === 1 ? "abda4c57-bbca-41d4-a8d4-8c61de7f7a92" : randomUUID();
+  threadRows.push({ source:root.source, root_id:root.id, id:randomUUID(), notice_id, position:entry.position+1,
+    action:"coach", body:"Thanks for letting me know. Would Tuesday work?", quote:entry.position, created_at:new Date().toISOString() });
+  return entry;
+}
 const totals = { kcal: 540, protein_g: 30, fat_g: 20, carbs_g: 60 };
 const lunch = { meal_id: "fixture-lunch", slot: "Lunch", name: "Paneer rice bowl", totals, time: "13:00", links: [],
   items: [{ name: "Paneer rice bowl", kind: "recipe", amount: 1, unit: "bowl", display: "1 bowl", ...totals,
@@ -163,14 +199,12 @@ const server = createServer(async (req, res) => {
   }
   if (req.url.split("?")[0] === "/api/mobile/coach-messages" && req.method === "GET") {
     const id = new URL(req.url,"http://127.0.0.1").searchParams.get("id");
-    const messages = process.env.CERTAIN_MESSAGE_FIXTURE === "1" ? [
-      { id: "8a0a25c2-68e6-4ddd-992b-c9233042de2d", kind: "announcement", headline: "Sunday group walk",
-        body: "Meet at the park gate at 8 am this Sunday. Bring a friend if you’d like!", created_at: now.toISOString() },
-      { id: "7e049298-b789-4d9d-ae17-9f2ee07481f2", kind: "private", headline: "",
-        body: "Three walks this week, even with all the travel. Nicely done!", created_at: new Date(+now-60000).toISOString() },
-    ] : [];
     const awards = award && req.headers["x-certain-coach-awards"] === "1" ? [award] : [];
-    return respond(200, { messages: id ? [...messages, ...awards].filter(m => id === m.id) : messages,
+    const notices = threadRows.filter(t => t.notice_id).map(t => ({
+      id: t.notice_id, kind: "private", headline: "", body: t.body, created_at: t.created_at,
+    }));
+    const all = [...notices, ...messages];
+    return respond(200, { messages: id ? [...all, ...awards].filter(m => id === m.id) : all,
       awards: id ? [] : awards, next_award: null });
   }
   if (awardVoice && req.method === "GET" && req.url === `/api/mobile/coach-awards/voice?id=${award.id}`) {
@@ -203,7 +237,8 @@ const server = createServer(async (req, res) => {
     return respond(200, { saved: true });
   }
   if (req.url === "/api/mobile/onboarding") {
-    const messages = award || process.env.CERTAIN_MESSAGE_FIXTURE === "1" ? { coach_messages_version: 1 } : {};
+    const messages = threads ? {coach_messages_version:1, coach_threads_version:1}
+      : award || process.env.CERTAIN_MESSAGE_FIXTURE === "1" ? { coach_messages_version: 1 } : {};
     if (process.env.CERTAIN_FREE_FIXTURE === "1") {
       return respond(200, { ...messages, tier: "free", setup_completed_at: today, daily_checkins: checkins,
         weekly_checkins: [], checklist: { baseline_completed: true, blood_report_status: "none", plan_ready: false } });
@@ -261,6 +296,19 @@ const server = createServer(async (req, res) => {
     return respond(200, { saved: true, accepted: events.length });
   }
   const url = new URL(req.url, "http://127.0.0.1");
+  if (threads && url.pathname.startsWith("/api/mobile/coach-threads")) {
+    try {
+      if (url.pathname.endsWith("/voice")) {
+        const bytes = await readThreadVoice(threadRest, voiceStorage, owner, url.searchParams);
+        res.writeHead(200, { "Content-Type":"audio/mp4", "Cache-Control":"no-store" });
+        return res.end(bytes);
+      }
+      if (req.method === "GET") return respond(200, await threadPage(threadRest,owner,null));
+      let data="";
+      for await (const chunk of req) data += chunk;
+      return respond(200, await replyToThread(threadRest,voiceStorage,owner,JSON.parse(data)));
+    } catch (error) { return respond(error.status || 500, { error:error.message }); }
+  }
   const meal = url.pathname === "/api/mobile/foods/meal" && req.method === "POST";
   if (!meal && !["/api/mobile/coaching","/api/mobile/coaching/voice","/api/mobile/sync/habits","/api/mobile/sync/food-library","/api/mobile/foods/resolve"].includes(url.pathname)) return respond(404, { error: "Unknown fixture route." });
   const rest = async (path, options = {}) => {
@@ -278,7 +326,7 @@ const server = createServer(async (req, res) => {
       return true;
     }
     if (options.method === "POST") {
-      item = { ...options.body, id: options.body.id.toLowerCase(), revision: 2, reviewed_at: now, reply: "Let’s keep the bowl. Set aside a portion while you clear up dinner.",
+      item = { ...options.body, id: options.body.id.toLowerCase(), revision: 2, created_at:now, reviewed_at: now, reply: "Let’s keep the bowl. Set aside a portion while you clear up dinner.",
         replied_at: now, experiment: "Pack lunch after dinner", question: "Did packing lunch at night make mornings easier?",
         action_dates: [today, localDate(2)], action_timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         action_time: "20:00", action_label: "Lunch packed", trial_days: [],

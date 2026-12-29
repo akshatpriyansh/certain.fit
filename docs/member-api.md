@@ -30,6 +30,9 @@ subject determines the account; a request cannot select another member.
 | `GET /onboarding` | None | Current member state, including up to 90 daily weights and 52 weekly records. |
 | `GET /health` | None. Verified subject only. | `{version:1, reports, bites}`. See [Health records](#health-records). |
 | `GET /coach-messages` | Optional `id` (recipient message UUID). Both tiers. | `messages`: newest 100 or the single matching message. [Coach announcements and private messages](#coach-announcements-and-private-messages). |
+| `GET /coach-threads` | Optional opaque `after` from a previous page. | `entries`, `next`. See [private conversations](#private-conversations). |
+| `POST /coach-threads` | `source`, `root_id`, `mutation_id`, `body`, optional `quote` and `voice_audio` | Confirmed position, mutation ID, timestamp and optional clip duration. |
+| `GET /coach-threads/voice` | `source`, `root_id`, `id` (reply UUID) | Owner-only, no-store AAC recording. |
 | `POST /coach-awards/open` | `{id}`: a coach message UUID or an earned milestone key for the signed-in account. | `{id, opened_at}`: immutable first-open receipt. [Coach awards](#coach-awards). |
 | `GET /coach-awards/voice` | `id` = coach award message UUID. Signed-in recipient, either tier. | Private `audio/mp4`, no-store. [Award voice notes](#award-voice-notes). |
 | `POST /onboarding/initial-profile` | `first_name`, `age`, `weight`; optional `last_name`, `gender`, `weight_unit`, `height_ft`, `height_in`, `mutation_id` | Member state. A starting weight is not a daily check-in. |
@@ -729,8 +732,8 @@ Section 28 is independent of programme publication and Premium replies. On
 member's WorkOS token. Each entry is `{id, kind, headline, body, created_at}`.
 The `id` is unique to that recipient, even for a broadcast. The response
 never includes another recipient, a batch, device tokens or the Coach
-roster. A missing or other-account `id` gives an empty list. There is no
-member send endpoint. Members can return to Updates when push is off.
+roster. A missing or other-account `id` gives an empty list. This endpoint
+is read-only. Members can return to Updates when push is off.
 
 Use `PUT /programme-push/device` with the existing environment, binding
 and token, plus `alerts: {programme, announcement, private}` (all three
@@ -758,6 +761,46 @@ endpoint `POST /coach-messages/dispatch` accepts a batch UUID with the
 existing dispatch credential, not a body, token, audience or message.
 Never send a real alert as a deployment check. Cron also retries leased
 jobs. On restore keep both outboxes disconnected from live delivery.
+
+## Private conversations
+
+Section 34 is additive to `coach_messages_version: 1` and `coaching_version: 1`.
+Negotiate `X-Certain-Coach-Threads: 1` on onboarding and require
+`coach_threads_version: 1`. `source: message` uses one recipient's message
+UUID, never an announcement batch. Both tiers may reply, privately. An award
+is not a conversation. `source: update` uses a Premium coaching item UUID;
+its existing structured reply, agreements and journal controls stay separate.
+Only active linked assignments are eligible. No browser or app gets database
+grants. The API supplies the verified WorkOS subject, never a client parameter.
+
+Fetch all pages before replacing history. A root is position zero. Subsequent
+positions are immutable `member`, `coach`, `close` or `reopen` entries. A
+quote is zero or a prior message position in the same thread. Closing leaves
+the original and history intact. A new reply reopens the conversation.
+The member sends up to 1,500 UTF-16 units of text and/or a private
+`coaching-voice` clip under the existing 2-minute / 1 MiB limit. Retry the
+same UUID and identical contents after an unconfirmed send. Do not upload path
+or author fields. Never log the contents, audio or private storage locator.
+
+Each coach turn creates a private `notice_id` through the existing delivery
+outbox. Older apps read it as a private message. New builds resolve this
+identifier to the original thread; do not create a second bell row or show
+private reply text on the lock screen. Read markers are local to the
+member's device, shared by the bell and Coaching. Member deletion cascades
+through the original records and removes the same private voice prefix.
+
+The writer inserts one `coaching.thread_replied` event per member turn in
+the same transaction. `entity_id` is the entry UUID. Its payload is empty;
+the practice resolves the current assignment before linking the alert.
+Do not post a second notification from the API or device queue.
+
+Install `supabase/coach-threads.sql` once, after section 33. From the combined
+practice checkout, use the section 34 deployment runbook and
+`node skills/deploy-certain-platform/scripts/verify_coach_threads.mjs "$CLOUD" --rehearse`
+on a fresh verified backup before first install. Use `--verify` on a new
+backup afterwards. Never replay the transaction on an installed schema.
+Release the API, then the loopback Coach receiver, then iOS. To withdraw
+the feature, remove the negotiated capability, not the stored history.
 
 ## Coach awards
 

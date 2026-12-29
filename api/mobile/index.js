@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { waitUntil } from "@vercel/functions";
 import { coachingRequest, day, readCoachingVoice } from "../../lib/coaching.js";
 import { voiceStorage } from "../../lib/coaching-voice.js";
+import { readThreadVoice, replyToThread, threadPage } from "../../lib/coach-threads.js";
 import { confirmsHabitBatch, habitBatch } from "../../lib/habits.js";
 import { confirmsFoodLibrary, foodLibraryBatch } from "../../lib/food-library.js";
 import { activityBatch, confirmsActivity } from "../../lib/member-activity.js";
@@ -673,6 +674,21 @@ export default async function handler(req, res) {
       return res.status(200).json({ version: 1, reports: data.reports, bites: data.bites });
     }
 
+    if (route === "coach-threads/voice") {
+      if (req.method !== "GET") return res.status(405).json({ error: "Use GET." });
+      const bytes = await readThreadVoice(foodRest, voiceStorage(sb), identity.workosUserId, urlObj.searchParams);
+      res.setHeader("Cache-Control", "private, no-store");
+      res.setHeader("Content-Type", "audio/mp4");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      return res.status(200).send(bytes);
+    }
+    if (route === "coach-threads") {
+      const owner = identity.workosUserId;
+      if (req.method === "GET") return res.status(200).json(await threadPage(foodRest, owner, urlObj.searchParams.get("after")));
+      if (req.method !== "POST") return res.status(405).json({ error: "Use GET or POST." });
+      return res.status(200).json(await replyToThread(foodRest, voiceStorage(sb), owner, parseJsonBody(req)));
+    }
+
     if (route === "coach-messages") {
       if (req.method !== "GET") return res.status(405).json({ error: "Use GET." });
       const id = urlObj.searchParams.get("id");
@@ -821,6 +837,7 @@ export default async function handler(req, res) {
       const clientRow = await ensureClientRow(sb, identity);
       const state = await memberState(clientRow);
       if (req.headers["x-certain-coach-messages"] === "1") state.coach_messages_version = 1;
+      if (req.headers["x-certain-coach-threads"] === "1") state.coach_threads_version = 1;
       if (req.headers["x-certain-programme-updates"] === "1" && process.env.CERTAIN_PROGRAMME_ALERTS === "1") {
         const uid = encodeURIComponent(identity.workosUserId);
         state.programme_updates = await sbRest(sb, `programme_alerts?workos_user_id=eq.${uid}` +

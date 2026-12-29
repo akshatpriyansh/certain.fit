@@ -740,6 +740,65 @@ test("coach messages are scoped by authenticated owner for Free and Premium, nev
   assert.equal(reads, 2);
 });
 
+test("threads only send member text to the bound root, never the audit or another account", async t => {
+  const root_id=randomUUID(), mutation_id=randomUUID();
+  const request={root_id,source:"message",mutation_id,body:"A private reply",quote:0};
+  const at=new Date().toISOString();
+  let writes=0;
+  const call=fixture(t,(url,method,body)=>{
+    assert.equal(method,"POST");
+    assert.equal(body.p_owner,owner);
+    if (url.pathname==="/rest/v1/rpc/member_coach_threads") {
+      assert.equal(body.p_after,null);
+      return [{source:"message",root_id,id:root_id,position:0,action:"private",created_at:at,
+        title:"",body:"Lunch",voice_path:"hidden",workos_user_id:owner}];
+    }
+    assert.equal(url.pathname,"/rest/v1/rpc/reply_coach_thread");
+    assert.deepEqual(body,{p_owner:owner,p_source:"message",p_root:root_id,p_id:mutation_id,
+      p_body:request.body,p_quote:0,p_voice:null,p_ms:null});
+    return ++writes===1 ? {id:mutation_id,position:1,created_at:at} : {conflict:true};
+  });
+  assert.equal((await call("coach-threads",request,"POST",{authorization:""})).status,401);
+  for (const additional of [{body:" "},{author:"coach"},{owner:"someone"},{quote:-1},{voice_path:"x"},{body:"x".repeat(1501)}]) {
+    assert.equal((await call("coach-threads",{...request,...additional})).status,400);
+  }
+  const page=await call("coach-threads?workos_user_id=other");
+  assert.equal(page.data.entries[0].body,"Lunch");
+  assert.equal(page.data.entries[0].voice_path,undefined);
+  assert.equal(page.data.entries[0].workos_user_id,undefined);
+  assert.equal((await call("coach-threads",request)).data.mutation_id,mutation_id);
+  assert.equal((await call("coach-threads",request)).status,409);
+});
+
+test("thread voice uses owner storage only after checking the target and never returns a locator", async t => {
+  const root_id=randomUUID(), mutation_id=randomUUID();
+  const request={root_id,source:"update",mutation_id,voice_audio:clip.toString("base64")};
+  const voice_path=voicePath(owner,"thread-"+mutation_id,clip);
+  let allowed=false, uploaded=false;
+  const call=fixture(t,(url,method,body)=>{
+    if(url.pathname==="/rest/v1/rpc/thread_voice_reference"){
+      assert.equal(body.p_owner,owner);
+      return allowed?{exists:uploaded,voice_path:uploaded?voice_path:null}:null;
+    }
+    if(url.pathname.endsWith(voice_path)){
+      if(method==="GET")return new Response(clip);
+      uploaded=true;
+      assert.deepEqual(body,clip);
+      return {};
+    }
+    assert.equal(body.p_voice,voice_path);
+    assert(body.p_ms>0);
+    return {id:mutation_id,position:1,created_at:new Date().toISOString()};
+  });
+  assert.equal((await call("coach-threads",request)).status,404);
+  assert.equal(uploaded,false);
+  allowed=true;
+  const sent=await call("coach-threads",request);
+  assert.equal(sent.status,200);
+  assert.equal(sent.data.voice_path,undefined);
+  assert.deepEqual((await call(`coach-threads/voice?source=update&root_id=${root_id}&id=${mutation_id}`)).data,clip);
+});
+
 test("negotiated awards retain a separate owner-scoped history and exact push lookups", async t => {
   const headers = { "x-certain-coach-awards": "1" };
   const stamp = "2026-12-25T12:01:12.123456+00:00";
