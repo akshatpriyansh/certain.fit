@@ -42,6 +42,11 @@
   line-height: 1.7;
 }
 
+.discovery-intro p a {
+  color: inherit;
+  text-underline-offset: 4px;
+}
+
 .discovery-intro .discovery-duration {
   margin: 22px 0;
   color: #fff;

@@ -1,6 +1,8 @@
+import { Link } from "react-router-dom";
 import ConversationLink from "@/components/ConversationLink";
 import CoachingLoop from "@/components/CoachingLoop";
 import WorkAreasSection from "@/components/WorkAreasSection";
+import { strategyPath } from "@/lib/site-pages";
 import "./HowItWorks.css";
 
 const HowItWorks = () => (
@@ -23,7 +25,8 @@ const HowItWorks = () => (
             <p>
               A proper conversation about what brought you here, what you’ve
               tried, and what you need from me. We agree on expectations and
-              accountability before your programme starts.
+              accountability before your programme starts.{" "}
+              <Link to={strategyPath}>See how your answers shape your strategy.</Link>
             </p>
             <p className="discovery-duration">About 45 minutes, all about you.</p>
             <ConversationLink className="btn-ocean-lg on-dark" />

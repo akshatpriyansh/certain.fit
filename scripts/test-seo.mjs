@@ -222,11 +222,40 @@ test("the process page exposes five accessible starting points and deployable ch
   for (const match of html.matchAll(/href="#(process-[^"]+)"/g)) {
     assert.ok(html.includes(`id="${match[1]}"`), `Missing chapter: ${match[1]}`);
   }
+});
+
+test("visitors can reach the strategy example and read the process before hydration", async () => {
+  const readMain = async name => {
+    const doc = parseDocument(await readFile(new URL(`../dist/${name}.html`, import.meta.url), "utf8"));
+    return DomUtils.findOne(node => node.name === "main", doc.children);
+  };
+  for (const page of ["index", "our-process", "how-it-works"]) {
+    const main = await readMain(page);
+    assert.ok(DomUtils.existsOne(node => node.name === "a" && node.attribs.href === "/your-strategy", main.children), page);
+  }
+  const main = await readMain("your-strategy");
+  const links = DomUtils.getElementsByTagName("a", main).map(link => link.attribs.href);
+  for (const target of links.filter(link => link.startsWith("#"))) {
+    assert.ok(DomUtils.getElementById(target.slice(1), main.children), target);
+  }
+  assert.ok(links.includes("/certain-app"));
+  const [timeline] = DomUtils.getElementsByTagName("ol", main);
+  const chapters = DomUtils.getElementsByTagName("li", timeline);
+  assert.ok(chapters.every(chapter => DomUtils.getElementsByTagName("h2", chapter).length === 1));
+  assert.match(DomUtils.textContent(main), /Fictional example/);
+  assert.match(DomUtils.textContent(timeline), /blood report[\s\S]+AI-assisted draft[\s\S]+Coach review[\s\S]+strategy document[\s\S]+Certain App[\s\S]+check-in/i);
+  assert.equal(DomUtils.getElementsByTagName("details", timeline).length, 0);
+  assert.equal(DomUtils.getElementsByTagName("button", timeline).length, 0);
+});
+
+test("process and strategy routes serve prerendered HTML and redirect alternate URLs", async () => {
   const config = JSON.parse(await readFile(new URL("../vercel.json", import.meta.url), "utf8"));
   const routeFor = path => config.routes.find(route => route.src && new RegExp(route.src).test(path));
-  assert.equal(routeFor("/our-process")?.dest, "/$1.html");
-  assert.equal(routeFor("/our-process/")?.headers?.Location, "/$1");
-  assert.equal(routeFor("/our-process.html")?.headers?.Location, "/$1");
+  for (const path of ["/our-process", "/your-strategy"]) {
+    assert.equal(routeFor(path)?.dest, "/$1.html");
+    assert.equal(routeFor(`${path}/`)?.headers?.Location, "/$1");
+    assert.equal(routeFor(`${path}.html`)?.headers?.Location, "/$1");
+  }
 });
 
 test("account API endpoints enforce WORKOS_CLIENT_ID precedence and safe JSON parsing", async () => {

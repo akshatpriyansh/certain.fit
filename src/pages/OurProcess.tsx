@@ -3,6 +3,7 @@ import { ArrowDown, ArrowRight, ArrowUpRight, Check, Compass } from "lucide-reac
 import { Link } from "react-router-dom";
 import ConversationLink from "@/components/ConversationLink";
 import SitePhoto from "@/components/SitePhoto";
+import { strategyPath } from "@/lib/site-pages";
 import forest from "@/assets/process-forest.webp";
 import mobileForest from "@/assets/mobile/process-forest.webp";
 import "./OurProcess.css";
@@ -143,9 +144,14 @@ export default function OurProcess() {
               We work with what is actually keeping you stuck, and help you
               build a way forward that feels like your own.
             </p>
-            <a className="process-primary" href="#process-start">
-              Find your starting point <ArrowDown size={16} aria-hidden="true" />
-            </a>
+            <div className="process-hero-actions">
+              <a className="process-primary" href="#process-start">
+                Find your starting point <ArrowDown size={16} aria-hidden="true" />
+              </a>
+              <Link className="process-text-link" to={strategyPath}>
+                How we build your strategy <ArrowUpRight size={15} aria-hidden="true" />
+              </Link>
+            </div>
             <div className="process-hero-note">
               <span aria-hidden="true" />
               One-to-one coaching. Built around a real life. Yours.

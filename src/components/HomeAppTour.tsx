@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { ArrowUpRight, X, ZoomIn } from "lucide-react";
 import AppDeviceFrame from "@/components/AppDeviceFrame";
@@ -61,9 +61,7 @@ const screens = [
 
 export default function HomeAppTour() {
   const [active, setActive] = useState(0);
-  const viewer = useRef<HTMLDialogElement>(null);
-  const { name, image, backdrop, alt, title, description } = screens[active];
-  const phone = <AppDeviceFrame src={image} alt={alt} width={840} height={1826} loading="lazy" />;
+  const { title, description } = screens[active];
 
   return (
     <section className="home-tour" id="app" aria-labelledby="tour-title" tabIndex={-1}>
@@ -82,6 +80,27 @@ export default function HomeAppTour() {
           <Link to="#top">Back to the top</Link>
         </div>
       </div>
+      <AppScreenPreview {...screens[active]} />
+    </section>
+  );
+}
+
+type AppScreenProps = {
+  name: string;
+  image: string;
+  backdrop: string;
+  alt: string;
+  width?: number;
+  height?: number;
+};
+
+export function AppScreenPreview({ name, image, backdrop, alt, width = 840, height = 1826 }: AppScreenProps) {
+  const viewer = useRef<HTMLDialogElement>(null);
+  const caption = useId();
+  const phone = <AppDeviceFrame src={image} alt={alt} width={width} height={height} loading="lazy" />;
+
+  return (
+    <>
       <figure className="home-screen">
         <img className="home-scenery" src={backdrop} alt="" loading="lazy" decoding="async" />
         <div className="home-phone">
@@ -95,7 +114,7 @@ export default function HomeAppTour() {
       <dialog
         className="home-viewer"
         ref={viewer}
-        aria-labelledby="screen-caption"
+        aria-labelledby={caption}
         onClick={event => { if (event.target === event.currentTarget) viewer.current?.close(); }}
       >
         <button type="button" aria-label="Close enlarged screen" onClick={() => viewer.current?.close()}>
@@ -103,9 +122,9 @@ export default function HomeAppTour() {
         </button>
         <figure>
           {phone}
-          <figcaption id="screen-caption">{name} · Sample account</figcaption>
+          <figcaption id={caption}>{name} · Sample account</figcaption>
         </figure>
       </dialog>
-    </section>
+    </>
   );
 }

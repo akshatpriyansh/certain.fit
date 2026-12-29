@@ -59,6 +59,13 @@
   line-height: 1.8;
 }
 
+.process-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 26px;
+}
+
 .editorial-site .process-primary {
   display: inline-flex;
   min-height: 52px;

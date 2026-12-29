@@ -1,5 +1,5 @@
 import { Link, NavLink } from "react-router-dom";
-import { conversationUrl, sitePages } from "@/lib/site-pages";
+import { conversationUrl, sitePages, strategyPath } from "@/lib/site-pages";
 import ConversationLink from "@/components/ConversationLink";
 import MobileCTA from "@/components/MobileCTA";
 import { ArrowUpRight, ChevronDown } from "lucide-react";
@@ -51,6 +51,7 @@ const Navigation = ({ home = false }: { home?: boolean }) => (
         <p>Coaching</p>
         {home && <Link to="#programme-introduction">The programme</Link>}
         <NavLink to="/our-process">{home ? "Our approach" : "Our process"}</NavLink>
+        <NavLink to={strategyPath}>Your strategy</NavLink>
         <Link to="/#certain-nutrition">Certain Nutrition</Link>
         <Link to="/#certain-360">Certain 360</Link>
         <NavLink to="/programme">Programme overview</NavLink>
@@ -75,6 +76,7 @@ function SiteNavigation() {
               </DropdownMenu.Trigger>
               <DropdownMenu.Content className="nav-programme-menu" align="start" alignOffset={-20} sideOffset={16}>
                 <DropdownMenu.Item asChild><Link to="/our-process">Our process</Link></DropdownMenu.Item>
+                <DropdownMenu.Item asChild><Link to={strategyPath}>Your strategy</Link></DropdownMenu.Item>
                 <DropdownMenu.Item asChild><Link to="/#certain-nutrition">Certain Nutrition</Link></DropdownMenu.Item>
                 <DropdownMenu.Item asChild><Link to="/#certain-360">Certain 360</Link></DropdownMenu.Item>
                 <DropdownMenu.Item asChild><Link to="/programme">Programme overview</Link></DropdownMenu.Item>

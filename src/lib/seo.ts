@@ -1,5 +1,6 @@
 import { coachCredentials } from "./coach-credentials";
 import { publishedEditorials } from "./editorials";
+import { strategyPath } from "./site-pages";
 import heroImage from "@/assets/home/akshat-then-and-now.webp";
 
 export const siteOrigin = "https://www.certain.fit";
@@ -65,6 +66,12 @@ const baseSeoPages: Page[] = [
     label: "Our process",
     title: "Our Process for Lasting Weight Loss | Certain Health",
     description: "Find your starting point with Certain's weight-loss coaching. Explore clarity, consistency, sustainable habits, informed adjustments and self-trust.",
+  },
+  {
+    path: strategyPath,
+    label: "Your strategy",
+    title: "How We Build Your Coaching Strategy | Certain Health",
+    description: "Follow a sample one-page strategy from the first conversation and blood report review to AI-assisted planning, meals and coach feedback in the Certain App.",
   },
   {
     path: "/start-journey",

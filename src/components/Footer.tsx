@@ -1,6 +1,6 @@
 import { Link } from "react-router-dom";
 import ConversationLink from "@/components/ConversationLink";
-import { certainAppPath } from "@/lib/site-pages";
+import { certainAppPath, strategyPath } from "@/lib/site-pages";
 
 const Footer = () => (
   <footer className="site-footer">
@@ -16,6 +16,7 @@ const Footer = () => (
         <div>
           <h2>Explore</h2>
           <Link to="/our-process">Our process</Link>
+          <Link to={strategyPath}>Your strategy</Link>
           <Link to="/coach">Before and after</Link>
           <Link to="/editorials">Editorials</Link>
           <Link to="/how-it-works">How coaching works</Link>

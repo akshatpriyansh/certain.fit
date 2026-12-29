@@ -1,6 +1,6 @@
 import { ArrowRight, Plus } from "lucide-react";
 import { Link } from "react-router-dom";
-import { conversationUrl } from "@/lib/site-pages";
+import { conversationUrl, strategyPath } from "@/lib/site-pages";
 import bridge from "@/assets/hero-forest.webp";
 
 const questions = [
@@ -30,7 +30,7 @@ export default function ClosingSection() {
           <div className="home-label">Questions about Certain</div>
           <h2 id="questions-title">Will it work<br /><em>with my week?</em></h2>
           <div className="home-links">
-            <Link className="home-link" to="/how-it-works">See our process <ArrowRight size={19} aria-hidden="true" /></Link>
+            <Link className="home-link" to={strategyPath}>How we build your strategy <ArrowRight size={19} aria-hidden="true" /></Link>
             <Link className="home-link" to="/coach">Read our story <ArrowRight size={19} aria-hidden="true" /></Link>
           </div>
         </div>

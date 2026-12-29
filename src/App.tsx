@@ -14,11 +14,12 @@ import Journal from "./pages/Journal";
 import Timeline from "./pages/Timeline";
 import Programme from "./pages/Programme";
 import OurProcess from "./pages/OurProcess";
+import YourStrategy from "./pages/YourStrategy";
 import Journey from "./pages/Journey";
 import FAQ from "./pages/FAQ";
 import Editorials from "./pages/Editorials";
 import EditorialPost from "./pages/EditorialPost";
-import { certainAppPath } from "./lib/site-pages";
+import { certainAppPath, strategyPath } from "./lib/site-pages";
 import SeoHead from "./components/SeoHead";
 
 const queryClient = new QueryClient();
@@ -49,6 +50,7 @@ export const AppContent = () => (
           <Route path="/timeline" element={<Timeline />} />
           <Route path="/programme" element={<Programme />} />
           <Route path="/our-process" element={<OurProcess />} />
+          <Route path={strategyPath} element={<YourStrategy />} />
           <Route path="/start-journey" element={<Journey />} />
           <Route path="/faq" element={<FAQ />} />
           <Route path="/editorials" element={<Editorials />} />

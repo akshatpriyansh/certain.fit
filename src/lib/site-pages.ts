@@ -1,5 +1,6 @@
 export const conversationUrl = "https://wa.me/917488644426";
 export const certainAppPath = "/certain-app";
+export const strategyPath = "/your-strategy";
 
 export const sitePages = [
   { path: certainAppPath, label: "Certain App", title: "Certain App" },
@@ -10,6 +11,7 @@ export const sitePages = [
   { path: "/timeline", label: "How long will it take me?", title: "How long will it take me?" },
   { path: "/programme", label: "Programme", title: "The CERTAIN programme", inHeader: false },
   { path: "/our-process", label: "Our process", title: "Our process", inHeader: false },
+  { path: strategyPath, label: "Your strategy", title: "How we build your strategy", inHeader: false },
   { path: "/faq", label: "FAQs", title: "Your questions answered" },
 ];
 
