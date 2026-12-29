@@ -308,8 +308,9 @@ the existing section 27 writer; no new route or database change is needed.
    view, not the separate sheet. Use `action: "log"` or `"undo"`, local
    `day`, `mealID`, `planVersion`, optional `dietVersion` and a new
    `entryID` UUID for each log. Undo must reuse that UUID. Never retry a
-   failed reply as a toggle. If the view or capability isn't available,
-   check Nutrition rather than inferring that a meal was eaten.
+   failed reply as a toggle. A missing handler is not a failed food entry:
+   wait for the signed-in diary to recover, then send that same command.
+   Never infer that a meal was eaten from a page load or a calorie total.
 2. Resolve the selected date and publication again before writing. A
    plan event and a Home command can arrive in the same JavaScript turn.
    Install the plan listener in a layout effect, reread the current plan
@@ -336,6 +337,25 @@ the existing section 27 writer; no new route or database change is needed.
    belongs to the local diary. Changing or removing it must not overwrite
    managed calorie or protein targets. Neither a calorie target nor a
    fibre target is a prerequisite for completing the day.
+
+#### Recovering the Home shortcut after a WebKit interruption
+
+The diary stores one optional `lastHomeMeal` receipt in the same local
+write as the meal and its pending activity. It contains the entry UUID,
+action, day, meal ID and publication versions, never a second food record.
+If a message reply is lost, retrying the same action acknowledges only a
+matching receipt **and** matching current contents. A repeated log must
+still have that meal and UUID. A repeated Undo must have removed that UUID
+without a newer log or swap. The acknowledgement emits no additional
+meal event. A retry of the old log after Undo must not restore it.
+
+Deploy this compatible diary first. With `npm run build` complete, run
+`node --test --test-name-pattern='parked diary' scripts/test-barcode-camera.mjs`
+and `npm run test:nutrition`. On the simulator interrupt the result after
+the write, restart the diary, and verify one entry, a working Undo and
+the same account store. Repeat with the tab visible, a failed first
+document and a stalled script. A genuine plan rejection is not a reason
+to reload, change the date or generate another log ID.
 
 ### Logged nutrient totals
 

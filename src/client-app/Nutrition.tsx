@@ -808,10 +808,30 @@ function plannedFlow(change: PlannedMealChange, surface: MealSurface): MealChang
 
 function savePlannedMeal(changeDiary: ChangeDiary, day: string, meal: CoachPlanMeal,
   plan: CoachNutritionEnvelope, change: PlannedMealChange, surface: MealSurface) {
-  const error = changeDiary(current => changePlannedMeal(current, day, meal, plan, change), {
-    day, id: change.entryID, flow: plannedFlow(change, surface),
-  });
-  if (!error) publishNativeEvent(change.action === "undo" ? "nutrition.meal_uncompleted" : "nutrition.meal_completed",
+  let replay = false;
+  const error = changeDiary(current => {
+    const home = surface === "home_shortcut" && change.action !== "replace";
+    const receipt = current.lastHomeMeal;
+    // WebKit may have persisted the change but stopped before returning the result to Home.
+    if (home && receipt?.entryID === change.entryID) {
+      if (receipt.day !== day || receipt.mealID !== meal.meal_id || receipt.planVersion !== plan.version ||
+          receipt.dietVersion !== plan.dietVersion || (receipt.action === "undo" && change.action === "log")) {
+        return "The meal changed. Check today’s plan before logging it again.";
+      }
+      if (receipt.action === change.action) {
+        const entries = current.days[day]?.entries ?? [];
+        const entry = entries.find(row => row.id === change.entryID);
+        replay = change.action === "log" ? !!entry && matchesPlannedMeal(entry, meal)
+          : !entry && mealLogState(entries, meal) === "Planned";
+        return replay ? current : "This meal has changed since your last update.";
+      }
+    }
+    const next = changePlannedMeal(current, day, meal, plan, change);
+    if (!home || typeof next === "string") return next;
+    return { ...next, lastHomeMeal: { entryID: change.entryID, day, mealID: meal.meal_id,
+      action: change.action, planVersion: plan.version, dietVersion: plan.dietVersion } };
+  }, { day, id: change.entryID, flow: plannedFlow(change, surface) });
+  if (!error && !replay) publishNativeEvent(change.action === "undo" ? "nutrition.meal_uncompleted" : "nutrition.meal_completed",
     { day, slot: meal.slot, surface, action: change.action }, "coach_meal", meal.meal_id);
   return error;
 }

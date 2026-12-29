@@ -189,6 +189,10 @@ export const programmeWeekSchema = z.object({
 export const diarySchema = z.object({
   version: z.literal(1),
   days: z.record(dateKey, daySchema),
+  lastHomeMeal: z.object({
+    entryID: id, day: dateKey, mealID: id, action: z.enum(["log", "undo"]),
+    planVersion: z.number().int(), dietVersion: z.number().int().optional(),
+  }).optional(),
   activity: z.object({
     through: z.string().nullable(), plansThrough: z.string().nullable().optional(),
     lastStamp: z.number().int().safe().nonnegative(),

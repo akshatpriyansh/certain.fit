@@ -37,11 +37,11 @@ export function useDiary() {
       if (mutation) observe("meal_failed", mutation.flow);
       return error;
     };
-    if (mutation) observe("meal_requested", mutation.flow);
     const started = mutation && performance.now();
     const latest = restore();
-    if (latest.error) return failed(latest.error);
-    const next = update(latest.diary);
+    const next = latest.error ?? update(latest.diary);
+    if (next === latest.diary && mutation?.flow.surface === "home_shortcut") return null;
+    if (mutation) observe("meal_requested", mutation.flow);
     if (typeof next === "string") return failed(next);
     if (next === latest.diary) return null;
     const staged = diaryActivityBridge() ? stageDiaryChanges(latest.diary, next, mutation) : next;

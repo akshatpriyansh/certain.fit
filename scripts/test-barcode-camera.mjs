@@ -117,12 +117,21 @@ test("a parked diary accepts the current Home plan immediately, links undo and r
     window.dispatchEvent(new CustomEvent("certain:coach-nutrition-plan", { detail: plan }));
     const request = { day, mealID: "lunch", planVersion: 8, dietVersion: 3, entryID: crypto.randomUUID().toUpperCase(), action: "log" };
     const log = window.__certainHomeMeal(request);
+    const logged = localStorage.getItem("certain:nutrition:v1");
+    const replayLog = window.__certainHomeMeal(request);
+    const unchangedLog = logged === localStorage.getItem("certain:nutrition:v1");
     const undo = window.__certainHomeMeal({ ...request, action: "undo" });
+    const removed = localStorage.getItem("certain:nutrition:v1");
+    const replayUndo = window.__certainHomeMeal({ ...request, action: "undo" });
+    const unchangedUndo = removed === localStorage.getItem("certain:nutrition:v1");
     const stale = window.__certainHomeMeal({ ...request, dietVersion: 1, entryID: crypto.randomUUID() });
-    return { log, undo, stale, events: window.observations, count: JSON.parse(localStorage.getItem("certain:nutrition:v1")).days[day].entries.length };
+    return { log, undo, replayLog, replayUndo, unchangedLog, unchangedUndo, stale, events: window.observations,
+      count: JSON.parse(localStorage.getItem("certain:nutrition:v1")).days[day].entries.length };
   });
   assert.equal(result.log.saved, true);
   assert.equal(result.undo.saved, true);
+  assert.equal(result.replayLog.saved && result.unchangedLog, true);
+  assert.equal(result.replayUndo.saved && result.unchangedUndo, true);
   assert.equal(result.stale.saved, false);
   assert.equal(result.count, 0);
   assert.deepEqual(result.events.map(e => e.eventName), ["usage.meal_requested", "usage.meal_saved",
