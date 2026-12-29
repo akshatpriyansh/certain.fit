@@ -43,6 +43,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (process.env.VERCEL) throw new Error("Pilot setup is local only.");
   const root = fileURLToPath(new URL("../", import.meta.url));
   await configurePilot(root, await hiddenKey());
-  console.log("OpenAI key accepted. Open Log meal and choose Use Luna. New food lookups require Allow once.");
+  console.log("OpenAI key accepted. Open Log meal and choose Figure out Calories. New food lookups require Allow once.");
   console.log("5 AI meals/day. Local safety limits: 4 discovery slots/meal, $0.12/day and $0.50/month. Production spend is separate.");
 }

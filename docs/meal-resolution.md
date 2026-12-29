@@ -6,7 +6,7 @@ recording that somebody ate it. **Save** in Meal details is the only action that
 the meal; **Save to Recipes** remains optional.
 
 **Current AI path: [direct Luna nutrition](#five-ai-meal-credits).** Apple
-classifies intent, not ingredients. After the member chooses **Use Luna**,
+classifies intent, not ingredients. After the member chooses **Figure out Calories**,
 one structured answer goes directly to review. The catalogue, original
 wording checks, options and separate food research described below belong
 to manual entry or older clients. They are not gates for this AI path.
@@ -58,7 +58,7 @@ uses only display metadata, never another Luna turn, a paid lookup, a
 member ID, a portion, or the submitted text. Keep image URLs out of plaintext
 credit receipts, follow-up context, nutrient profiles, telemetry and events.
 
-1. **Use Luna:** After the Apple intent check, one structured response must
+1. **Figure out Calories:** After the Apple intent check, one structured response must
    supply `imageUrl` as a non-null HTTPS image link on **every** item, including
    corrections. Use an existing public front-pack asset for that exact variant,
    not a product page. For generic foods, calorie-only rows and unknown packs,
@@ -1036,13 +1036,18 @@ create more credits. The pilot has one isolated demonstration identity
 across browser profiles. The hosted bridge uses the authenticated WorkOS
 subject. Neither caller supplies an owner or an allowance.
 
-1. On **Log meal**, a supported host requests `POST /api/mobile/foods/meal`
+1. When Nutrition loads, a supported host requests `POST /api/mobile/foods/meal`
    with `{"action":"balance"}`. The equivalent loopback path is
    `/__food-pilot/meal`. A `ready` receipt contains `limit`, `remaining`
-   and `resetAt`. An unsupported or disabled host keeps ordinary entry.
+   and `resetAt`. Keep the result in the account's diary, not in the
+   short-lived **Log meal** sheet. On reopening, display the last unexpired
+   balance immediately. Refresh on resume, reconnect and the server's reset
+   time. A receipt for a meal supersedes any older balance request. Never
+   assume five remaining while the first request is in flight. An unsupported
+   or disabled host keeps ordinary entry.
    No text goes to Luna while typing. Apple, if available, returns intent
    only. Never use an Apple-generated ingredient list or option set here.
-2. **Use Luna · 1 credit** grants `consent: "luna-meal-v2"` for that
+2. **Figure out Calories** grants `consent: "luna-meal-v2"` for that
    description and corrections to this meal. An initial
    `read` sends `text` and a fresh UUID as both `mealId` and `requestId`.
    The server checks the request independently, locks the account, reserves
@@ -1293,7 +1298,7 @@ For signed-in app requests use [hosted diagnostics](#hosted-luna-diagnostics).
    database, cache and credit ledger. Never start a second writer on that
    directory. Diagnostics alone do not enable a provider or bypass consent.
 2. Reload `/app/nutrition` at `127.0.0.1`. Check **Pilot diagnostics are on**
-   before **Use Luna**. Only an enabled pilot and a page with that notice
+   before **Figure out Calories**. Only an enabled pilot and a page with that notice
    can opt a request into logging. The Mac classifier, balance checks,
    typing, manual entries and cache replays do not create response logs.
    Dispatched Luna meal turns and separate Luna food jobs do.
@@ -1368,7 +1373,7 @@ No OpenAI key is needed for this check.
    failure creates no file. Success creates `.env.food-pilot.local` with
    owner-only permissions, never overwriting existing settings. This check
    does **not** prove there is credit for generation or permission to search.
-3. Return to **Log meal**. Confirm the balance and select **Use Luna**
+3. Return to **Log meal**. Confirm the balance and select **Figure out Calories**
    explicitly. A previously local-only draft is not sent automatically.
    The pilot rereads settings for each request and retains the database.
    A new tab's `certain-food-pilot` marker should now say `openai`.

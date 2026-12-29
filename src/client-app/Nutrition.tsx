@@ -19,6 +19,7 @@ import {
 import { RecipeIcon, RecipeVideo, SavedPackPhotos } from "./nutrition/FoodPicker";
 import { ApproximateTag, IngredientNutrition, NutritionLine } from "./nutrition/IngredientNutrition";
 import MealLogger, { MealActions, type LoggerMode } from "./nutrition/MealLogger";
+import { useMealAccess } from "./nutrition/use-meal-input";
 import type { MealEntry } from "./nutrition/meal-input";
 import { MealSheet } from "./nutrition/MealSheet";
 import { recipePlate } from "./nutrition/meal-card";
@@ -839,6 +840,7 @@ function savePlannedMeal(changeDiary: ChangeDiary, day: string, meal: CoachPlanM
 export default function Nutrition({ diary, changeDiary, coachPlan = null, onCloseMealSheet }: Props) {
   const catalog = useCatalog(diary.personalFoods);
   const library = useFoodLibrarySync(changeDiary);
+  const mealAccess = useMealAccess();
   useEffect(() => {
     const recover = () => void resumeDiscoveries().catch(() => console.warn("Food lookup recovery unavailable."));
     recover();
@@ -855,7 +857,9 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
   const location = useLocation();
   const [view, setView] = useState<Panel>("Diary");
   const [sectionVisit, setSectionVisit] = useState<string>();
-  const [picker, setPicker] = useState<{ slot: MealSlot; mode: LoggerMode; flow: MealFlow; offplanTag?: string; entry?: DiaryEntry }>();
+  const [requestedPicker, setPicker] = useState<{ slot: MealSlot; mode: LoggerMode; flow: MealFlow; offplanTag?: string; entry?: DiaryEntry }>();
+  const openingMeal = requestedPicker?.mode === "Describe" && !requestedPicker.entry && !mealAccess.ready;
+  const picker = openingMeal ? undefined : requestedPicker;
   const [selection, setSelection] = useState<MealSelection>();
   const [features, setFeatures] = useState(memberFeatures);
   const [destination, setDestination] = useState<DiaryDestination>();
@@ -974,6 +978,8 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
   }
 
   function startLogger(mode: LoggerMode, slot: MealSlot, entry?: DiaryEntry, offplanTag?: string) {
+    if (openingMeal && mode === "Describe") return;
+    mealAccess.onOpen();
     const flow: MealFlow = { action_id: crypto.randomUUID(), surface,
       method: entry ? "edit" : mode === "Recipes" ? "recipe" : mode === "Scan" ? "scan" : "describe" };
     observe("meal_logger_opened", { ...flow, action: entry ? "edit" : offplanTag ? "swap" : "log" });
@@ -1153,7 +1159,7 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
         />
       )}
 
-      {picker && <MealLogger catalog={catalog} recipes={diary.recipes} days={diary.days} initialMode={picker.mode} initialSlot={picker.slot}
+      {picker && <MealLogger access={mealAccess} catalog={catalog} recipes={diary.recipes} days={diary.days} initialMode={picker.mode} initialSlot={picker.slot}
         date={day === today ? "Today" : formatDay(day)} existing={picker.entry?.meal} flow={picker.flow}
         slots={picker.offplanTag || picker.entry?.plannedMeal ? [picker.slot] : activeSlots}
         close={() => setPicker(undefined)} save={saveMeal}
@@ -1278,7 +1284,7 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
           {foodLibraryBridge() && " Your custom foods and recipes sync privately with your account."}</p>}
       </>}
 
-      <MealActions open={openLogger} hidden={!!picker}
+      <MealActions open={openLogger} hidden={!!picker} opening={openingMeal}
         coachingOffer={features.coachingOffer && view === "Diary" && !picker && !modalMeal && !editingTargets} />
       {mealDialogs}
       {editingTargets && <TargetsEditor targets={diary.targets} editable={canEditTargets} close={() => setEditingTargets(false)}

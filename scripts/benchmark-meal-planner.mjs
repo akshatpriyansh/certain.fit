@@ -284,7 +284,7 @@ export async function heldAmounts(page) {
 async function journey(page, meal, result) {
   await page.goto(`${origin}/app/nutrition`);
   await page.locator(".ml-actions").getByText("Log meal").click();
-  const submit = page.getByRole("button", { name: /Use Luna/ });
+  const submit = page.getByRole("button", { name: "Figure out Calories", exact: true });
   await submit.waitFor();
   await page.getByLabel("Meal description", { exact: true }).fill(meal.text);
   const start = performance.now();

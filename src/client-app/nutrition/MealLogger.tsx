@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
-import { ArrowRight, ArrowUp, ArrowUpRight, AudioLines, Barcode, BookOpen, Camera, Check, CheckCircle2, ChevronDown, ChevronLeft, CircleHelp, Leaf, Mic, Minus, Pencil, Plus, Search, Sparkles, Square, Undo2, X } from "lucide-react";
+import { ArrowRight, ArrowUp, ArrowUpRight, AudioLines, Barcode, BookOpen, Camera, Check, CheckCircle2, ChevronDown, ChevronLeft, CircleHelp, Leaf, LoaderCircle, Mic, Minus, Pencil, Plus, Search, Sparkles, Square, Undo2, X } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { planningPrefix } from "../../../lib/meal-guard.js";
 import { lunaCategory } from "../../../lib/luna-nutrition.js";
@@ -20,7 +20,7 @@ import { catalogLabels, macros, mealLabelCategory, nutrientInfo, nutrientLabel, 
 import { packageIdentity, packPortionLabel, resolvePortions } from "./pack-portions";
 import { portionBases } from "./portion-references";
 import { barcodePhotos, productThumbnail } from "./product-thumbnail";
-import { useMealInput } from "./use-meal-input";
+import { useMealInput, type MealAccess } from "./use-meal-input";
 import { lookupItems, markLookup, mergeResolution, reportMatch, resolveMisses, type Consent, type LookupItem } from "./food-resolution";
 import "./meal-logger.css";
 
@@ -30,6 +30,7 @@ const guide = pilot ?? createFoodGuide(foodChoices);
 export type LoggerMode = "Describe" | "Recipes" | "Scan";
 type Panel = LoggerMode | "Review" | "Search" | "Manual" | "Ingredient" | "Calories" | "Builder" | "Label" | "Discard";
 type Props = {
+  access: MealAccess;
   catalog: Catalog;
   recipes: Recipe[];
   days: Diary["days"];
@@ -44,8 +45,8 @@ type Props = {
   saveRecipe: (recipe: Recipe) => string | null;
 };
 
-export function MealActions({ open, hidden, coachingOffer }: {
-  open: (mode: LoggerMode) => void; hidden?: boolean; coachingOffer?: boolean;
+export function MealActions({ open, hidden, coachingOffer, opening }: {
+  open: (mode: LoggerMode) => void; hidden?: boolean; coachingOffer?: boolean; opening?: boolean;
 }) {
   const dock = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
@@ -75,7 +76,9 @@ export function MealActions({ open, hidden, coachingOffer }: {
         <X aria-hidden="true" />
       </button>
     </div>}
-    <button type="button" onClick={() => open("Describe")}><AudioLines />Log meal</button>
+    <button type="button" onClick={() => open("Describe")} aria-busy={opening} disabled={opening}>
+      {opening ? <LoaderCircle className="motion-safe:animate-spin" aria-hidden="true" /> : <AudioLines />}Log meal
+    </button>
     <button type="button" aria-label="Recipes" title="Recipes" onClick={() => open("Recipes")}><BookOpen /><span>Recipes</span></button>
     <button type="button" aria-label="Scan" title="Scan" onClick={() => open("Scan")}><Barcode /><span>Scan</span></button>
   </nav>;
@@ -165,9 +168,10 @@ function matchLabel(item: MealLine) {
     item.label.toLowerCase() === food.name.toLowerCase() ? info.preparation : `Using ${food.name}`;
 }
 
-function LoggingGuide() {
+function LoggingGuide({ planner }: { planner: boolean }) {
   return <details className="ml-guide">
     <summary><CircleHelp />How to log a meal<ChevronDown /></summary>
+    {planner && <p><b>Figure out Calories</b> uses one AI credit for a new meal. Corrections to that meal are included.</p>}
     <p><b>Weigh before cooking</b> when you can. Write “60 g raw white rice”. If you weighed it on the plate, write “150 g cooked white rice” instead.</p>
     <p><b>Name packaged foods.</b> Try “1 slice of Amul processed cheese” or “50 g multigrain bread by Moreish”. Pick the pack if asked. We’ll fill in its printed weight when available.</p>
     <p><b>Separate foods with commas.</b> Include oil, ghee and sauces, each with its own amount.</p>
@@ -544,7 +548,7 @@ const inputMethods: Partial<Record<Panel, MealMethod>> = {
   Scan: "barcode", Manual: "manual", Search: "search", Label: "label", Recipes: "recipe", Describe: "describe",
 };
 
-export default function MealLogger({ catalog, recipes, days, initialMode, initialSlot, slots, date, existing, flow, close: dismiss, save, saveRecipe }: Props) {
+export default function MealLogger({ access, catalog, recipes, days, initialMode, initialSlot, slots, date, existing, flow, close: dismiss, save, saveRecipe }: Props) {
   const usual = useMemo(() => guide.usualChoices(days), [days]);
   const mealFoods = useMemo(() => pilot ? [...catalog.foods, ...pilot.packages] : catalog.foods, [catalog.foods]);
   const searchCatalog = useMemo(() => pilot ? { ...catalog, foods: [...pilot.references, ...mealFoods] } : catalog, [catalog, mealFoods]);
@@ -612,12 +616,13 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
   const preparing = describing && listed && checkingMeal;
   const matchingPacks = describing && listed && !preparing && draft.rows.some(row => !!row.counted && !row.food);
   const input = useMealInput(composing ? description.trim() : describing || inReview ? edit.trim() : "",
-    composing ? undefined : draft.rows, flow);
-  const { credits, mealId } = input;
-  const offerLuna = composing && credits && !mealId && (credits.remaining > 0 || input.retryFirst);
-  const entryHint = offerLuna ? "" : credits && !mealId ?
+    composing ? undefined : draft.rows, flow, access);
+  const { mealId } = input;
+  const { credits, checking: checkingCredits } = access;
+  const offerLuna = composing && !mealId && (checkingCredits || (credits && (credits.remaining > 0 || input.retryFirst)));
+  const entryHint = credits?.remaining === 0 && !mealId && !input.retryFirst ?
     "Log without AI, use a saved recipe or enter a label. Your AI meal credits renew tomorrow." :
-    "Write what you ate. Include weights, preparation and brands if you know them. We’ll ask for missing details.";
+    !credits && !checkingCredits && !access.issue ? "Write what you ate. Include weights, preparation and brands if you know them. We’ll ask for missing details." : "";
   const showDiagnostics = (offerLuna || mealId) && pilotLunaDiagnostics();
   const theme = mealCardTheme(document.documentElement.style.getPropertyValue("--certain-ios-accent"));
   const listening = input.state === "listening";
@@ -646,7 +651,7 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
   const stopped = preparing && !incomplete && !permission && !waiting && unresolved.length > 0;
   const previous = path[path.length - 2];
   const status = input.state === "interpreting" ? "Checking your meal…" : listening ? "Listening… Tap Done when you finish." :
-    input.state === "transcribing" ? "Transcribing…" : input.notice;
+    input.state === "transcribing" ? "Transcribing…" : input.notice || (composing && access.issue);
   useMealViewport(sheet);
   useMealViewport(dialog);
   useLayoutEffect(() => {
@@ -1156,8 +1161,8 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
         <div className="ml-scroll">
           <div className="ml-description">
             <DialogTitle>Describe your meal</DialogTitle>
-            {credits && <p className="ml-credits" role="status">
-              {mealId ? "This meal is covered · " : ""}{credits.remaining} of {credits.limit} AI meal credits left · Resets at midnight IST
+            {(credits || checkingCredits) && <p className="ml-credits" role="status" aria-busy={checkingCredits}>
+              {credits && <>{mealId ? "This meal is covered · " : ""}{credits.remaining} of {credits.limit} AI meal credits left · Resets at midnight IST</>}
             </p>}
             {(entryHint || showDiagnostics) && <p className="ml-hint" id="ml-entry-hint">
               {entryHint}
@@ -1173,7 +1178,7 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
                   <button disabled={busy} onClick={() => scanLabel(false, "Manual")}><Pencil />Enter label</button>}
               </div>
             </div>
-            {!listed && !listening && <LoggingGuide />}
+            {!listed && !listening && <LoggingGuide planner={!!credits} />}
           </div>
           {!busy && !listed && !description.trim() && <div className="ml-tools">
             {slots.length === 1 && <button onClick={() => open("Recipes")}><BookOpen />Recipes</button>}
@@ -1201,8 +1206,8 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
         <div className="ml-footer" onPointerDown={keepKeyboard}>
           {describing && alerts}
           {target ? null : offerLuna ? <div className="ml-start">
-            <button className="ca-button" disabled={busy || input.checkingCredits} onClick={() => void collect(true)}>
-              {input.retryFirst ? "Retry Luna" : "Use Luna · 1 credit"} <ArrowRight />
+            <button className="ca-button" disabled={busy || !credits} onClick={() => void collect(true)}>
+              {input.retryFirst ? "Retry" : "Figure out Calories"} <ArrowRight aria-hidden="true" />
             </button>
             <button className="ml-link" disabled={busy} onClick={() => void collect(false)}>Log without AI</button>
           </div> : !permission && (stopped ?
@@ -1210,8 +1215,8 @@ export default function MealLogger({ catalog, recipes, days, initialMode, initia
               () => { setCheckingMeal(false); notes.current?.focus(); }}>
               {catalog.error ? "Retry catalogue" : retryable ? "Retry lookup" : "Edit ingredients"} <ArrowRight />
             </button> :
-            <button className="ca-button" disabled={busy || waiting || pending || (composing && input.checkingCredits)} onClick={logMeal}>
-              {waiting || pending ? "Checking nutrition…" : composing && input.checkingCredits ? "Checking credits…" :
+            <button className="ca-button" disabled={busy || waiting || pending} onClick={logMeal}>
+              {waiting || pending ? "Checking nutrition…" :
                 composing && credits && !mealId ? "Log without AI" : previewOnly ? "Preview meal" :
                   listed && hasPreviewCalories ? "View total" : "Log meal"} <ArrowRight />
             </button>)}

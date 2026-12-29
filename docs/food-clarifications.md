@@ -46,7 +46,7 @@ Apple Intelligence, a network response or a warm food catalogue. The
 [loopback pilot](meal-resolution.md#browser-pilot-lookup) also checks its
 own isolated database. To enable new **nutrition** lookups run
 `npm run pilot:openai` in another terminal in `certain.fit/` with a
-development key. Open **Log meal**, choose **Use Luna** for the description
+development key. Open **Log meal**, choose **Figure out Calories** for the description
 and **Allow once** separately for missing nutrition.
 The signed-in app uses
 the authenticated member resolver, not the pilot database. See the
@@ -67,7 +67,7 @@ and [private pilot diagnostic procedure](meal-resolution.md#private-luna-diagnos
 
 1. Start an empty draft. Enter `Had a few eggs along with salami. Had a
    slice of bread with amul cheese`. In the overview expect four editable
-   foods. Select **Salami**. After **Use Luna**, only `salami` goes into
+   foods. Select **Salami**. After **Figure out Calories**, only `salami` goes into
    the separate option request. This uses the same credit.
    The app validates the field and up to three short modifiers, and adds
    **Other**. A salami question must distinguish meat types. If the model

@@ -366,7 +366,7 @@ and selected per-item weights belong to the saved meal, not the public food.
 Direct dictation requires permission and an
 available on-device speech recognizer. Otherwise use keyboard dictation.
 No microphone recording is sent to the API. In the
-[five-credit planner](docs/meal-resolution.md#five-ai-meal-credits), **Use Luna**
+[five-credit planner](docs/meal-resolution.md#five-ai-meal-credits), **Figure out Calories**
 explicitly sends the submitted text and same-meal corrections to OpenAI via Certain.
 Luna resolves spelling and returns the complete editable meal with estimated
 nutrition per 100 g or ml. The diary scales those values without requiring a

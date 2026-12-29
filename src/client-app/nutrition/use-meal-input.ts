@@ -9,22 +9,129 @@ const capabilities = z.object({ preflight: z.boolean().default(false), mealPlann
   dictate: z.boolean(), scanLabel: z.boolean().default(false) });
 const unavailable = { preflight: false, mealPlanner: false, dictate: false, scanLabel: false };
 const preflightNotice = "Apple Intelligence couldn’t read this. Try the full product name or log without AI. No credit used for this check.";
+const creditNotice = "AI credits couldn’t be checked. Manual entry is available.";
 
-export function useMealInput(description: string, editing: MealLine[] | undefined, observation: MealFlow) {
-  const items = useMemo(() => editing?.map(row => row.label) ?? [], [editing]);
+// The diary outlives each composer, but not the member's WebView.
+export function useMealAccess() {
   const [support, setSupport] = useState(unavailable);
+  const [credits, setCredits] = useState<MealAllowance>();
+  const [ready, setReady] = useState(false);
+  const [issue, setIssue] = useState("");
+  const pending = useRef<number>();
+  const lastChecked = useRef(0);
+
+  const cancelCheck = useCallback(() => {
+    window.clearTimeout(pending.current);
+    pending.current = undefined;
+  }, []);
+
+  const record = useCallback((balance: MealAllowance) => {
+    // A receipt from a meal takes precedence over any earlier balance request.
+    cancelCheck();
+    lastChecked.current = Date.now();
+    setCredits(balance);
+    setReady(true);
+    setIssue("");
+  }, [cancelCheck]);
+
+  const refresh = useCallback(async (reuseBalance = false) => {
+    if (pending.current !== undefined) return;
+    // A slow or missing bridge must not block manual logging.
+    const timer = window.setTimeout(() => {
+      pending.current = undefined;
+      lastChecked.current = 0;
+      setCredits(undefined);
+      setReady(true);
+      setIssue(creditNotice);
+    }, 3000);
+    pending.current = timer;
+    const host = mealInputBridge();
+    let checkingBalance = false;
+    try {
+      const { preflight, mealPlanner, dictate, scanLabel } = host ?
+        capabilities.parse(await host.postMessage({ action: "capabilities" })) : unavailable;
+      if (pending.current !== timer) return;
+      setSupport({ preflight, mealPlanner, dictate, scanLabel });
+      if (mealPlanner || foodResolutionBridge() === pilotFoodBridge) {
+        if (reuseBalance) return;
+        checkingBalance = true;
+        const result = await plannerRequest({ action: "balance" });
+        if (pending.current !== timer) return;
+        if (result.status !== "disabled") {
+          const balance = allowanceOf(result);
+          if (result.status !== "ready" || !balance || Date.parse(balance.resetAt) <= Date.now()) {
+            throw new Error("Invalid meal balance.");
+          }
+          record(balance);
+          return;
+        }
+      }
+      setCredits(undefined);
+      setIssue("");
+      lastChecked.current = Date.now();
+    } catch {
+      if (pending.current !== timer) return;
+      if (!checkingBalance) setSupport(unavailable);
+      setCredits(undefined);
+      setIssue(checkingBalance ? creditNotice : "On-device AI isn’t available. Enter food names and portions.");
+      lastChecked.current = 0;
+    } finally {
+      if (pending.current === timer) {
+        cancelCheck();
+        setReady(true);
+      }
+    }
+  }, [record, cancelCheck]);
+
+  useEffect(() => {
+    const reload = () => void refresh();
+    const resume = () => { if (!document.hidden) reload(); };
+    reload();
+    window.addEventListener("certain:member-features", reload);
+    window.addEventListener("online", resume);
+    document.addEventListener("visibilitychange", resume);
+    return () => {
+      cancelCheck();
+      window.removeEventListener("certain:member-features", reload);
+      window.removeEventListener("online", resume);
+      document.removeEventListener("visibilitychange", resume);
+    };
+  }, [refresh, cancelCheck]);
+
+  const resetAt = credits && Date.parse(credits.resetAt);
+  useEffect(() => {
+    if (!resetAt) return;
+    const timer = window.setTimeout(() => {
+      lastChecked.current = 0;
+      void refresh();
+    }, Math.max(0, resetAt - Date.now()) + 100);
+    return () => window.clearTimeout(timer);
+  }, [resetAt, refresh]);
+
+  function onOpen() {
+    // Only a visible WebView can prewarm the on-device classifier.
+    const recent = Date.now() - lastChecked.current < 30_000;
+    void refresh(recent && credits?.remaining > 0 && resetAt > Date.now());
+  }
+
+  const current = credits && resetAt > Date.now() ? credits : undefined;
+  return { support, credits: current, ready, checking: !ready || (!!credits && !current), issue, record, onOpen };
+}
+
+export type MealAccess = ReturnType<typeof useMealAccess>;
+
+export function useMealInput(description: string, editing: MealLine[] | undefined, observation: MealFlow, access: MealAccess) {
+  const items = useMemo(() => editing?.map(row => row.label) ?? [], [editing]);
+  const { support, credits } = access;
   const [state, setState] = useState<"idle" | "interpreting" | "listening" | "transcribing">("idle");
   const [notice, setNotice] = useState("");
   const active = useRef<string>();
-  const [credits, setCredits] = useState<MealAllowance>();
   const [mealId, setMealId] = useState<string>();
-  const [checkingCredits, setCheckingCredits] = useState(false);
   const planner = support.mealPlanner || foodResolutionBridge() === pilotFoodBridge;
   const retry = useRef<{ key: string; requestId: string; retryKey: string }>();
   const alive = useRef(true);
   const flow = useRef<string>();
   const validating = useRef(false);
-  const typedOnly = useRef(false);
   const prepared = useRef<{ key: string; id: string; result: Promise<Screen> }>();
 
   const cancelPrepared = useCallback(() => {
@@ -36,36 +143,6 @@ export function useMealInput(description: string, editing: MealLine[] | undefine
       void mealInputBridge()?.postMessage({ action: "cancel", id: pending.id })
         .catch(() => console.warn("Meal interpretation cancellation failed."));
     }
-  }, []);
-
-  useEffect(() => {
-    let closed = false;
-    function refresh() {
-      const host = mealInputBridge();
-      typedOnly.current = !host;
-      if (!host) return;
-      host.postMessage({ action: "capabilities" }).then(result => {
-        if (!closed) {
-          const { preflight, mealPlanner, dictate, scanLabel } = capabilities.parse(result);
-          typedOnly.current = !preflight;
-          setSupport({ preflight, mealPlanner, dictate, scanLabel });
-        }
-      }).catch(() => {
-        if (closed) return;
-        setSupport(unavailable);
-        setNotice("On-device AI isn’t available. Enter food names and portions.");
-      });
-    }
-    refresh();
-    window.addEventListener("certain:member-features", refresh);
-    return () => {
-      closed = true;
-      window.removeEventListener("certain:member-features", refresh);
-      const id = active.current;
-      prepared.current = undefined;
-      active.current = undefined;
-      if (id) mealInputBridge()?.postMessage({ action: "cancel", id }).catch(() => console.warn("Meal input cancellation failed."));
-    };
   }, []);
 
   const finishMeal = useCallback(() => {
@@ -80,40 +157,13 @@ export function useMealInput(description: string, editing: MealLine[] | undefine
     alive.current = true;
     return () => {
       alive.current = false;
+      const id = active.current;
+      prepared.current = undefined;
+      active.current = undefined;
+      if (id) mealInputBridge()?.postMessage({ action: "cancel", id }).catch(() => console.warn("Meal input cancellation failed."));
       finishMeal();
     };
   }, [finishMeal]);
-
-  useEffect(() => {
-    if (!planner) return;
-    let closed = false;
-    let reset: number;
-    async function refresh() {
-      if (validating.current || document.hidden) return;
-      setCheckingCredits(true);
-      try {
-        const result = await plannerRequest({ action: "balance" });
-        if (closed || validating.current) return;
-        if (result.status === "disabled") { setCredits(undefined); return; }
-        const balance = allowanceOf(result);
-        if (!balance) throw new Error("Invalid meal balance.");
-        setCredits(balance);
-        window.clearTimeout(reset);
-        reset = window.setTimeout(refresh, Math.max(60000, Date.parse(balance.resetAt) - Date.now() + 1000));
-      } catch {
-        if (!closed) setNotice("AI credits couldn’t be checked. Manual entry is available.");
-      } finally {
-        if (!closed) setCheckingCredits(false);
-      }
-    }
-    void refresh();
-    document.addEventListener("visibilitychange", refresh);
-    return () => {
-      closed = true;
-      window.clearTimeout(reset);
-      document.removeEventListener("visibilitychange", refresh);
-    };
-  }, [planner]);
 
   const prepare = useCallback((text: string, labels: string[]) => {
     const key = JSON.stringify([text, labels]);
@@ -160,7 +210,7 @@ export function useMealInput(description: string, editing: MealLine[] | undefine
     setNotice("");
     const early = !direct && beforeModel(text, !!labels.length);
     if (early) return early;
-    if (typedOnly.current && foodResolutionBridge()) return { intent: "typed" };
+    if (!support.preflight && !access.checking && !access.issue && foodResolutionBridge()) return { intent: "typed" };
     const pending = prepare(text, labels);
     if (!pending) return { intent: "unavailable" };
     setState("interpreting");
@@ -189,7 +239,7 @@ export function useMealInput(description: string, editing: MealLine[] | undefine
       const result = await classify(text, labels, allowLuna);
       if (!alive.current) return;
       if (!result) return;
-      if (!allowLuna) return credits && (result.intent === "food" || result.intent === "typed") ? { intent: "unavailable" } : result;
+      if (!allowLuna) return (credits || access.checking) && (result.intent === "food" || result.intent === "typed") ? { intent: "unavailable" } : result;
       if (result.intent !== "food" && result.intent !== "typed") {
         observe("meal_result", { ...observation, method: "luna", outcome: result.intent === "unavailable" ? "unavailable" : "invalid" });
         setNotice(result.intent === "unavailable" ? preflightNotice :
@@ -217,7 +267,7 @@ export function useMealInput(description: string, editing: MealLine[] | undefine
         { action: "read", mealId: requestId, requestId, retryKey, text });
       if (!alive.current) return;
       const next = allowanceOf(response);
-      if (next && response.status !== "pending") setCredits(next);
+      if (next && response.status !== "pending") access.record(next);
       if (response.status !== "pending") retry.current = undefined;
       if (response.status !== "ok") {
         observe("meal_result", { ...observation, method: "luna", outcome: response.status === "pending" ? "pending" :
@@ -279,6 +329,6 @@ export function useMealInput(description: string, editing: MealLine[] | undefine
     }
   }
   return { state, busy: state !== "idle", notice, setNotice, support, screen, dictate, cancelPrepared, finishMeal,
-    credits, mealId, checkingCredits,
+    mealId,
     retryFirst: !mealId && retry.current?.key === JSON.stringify([undefined, description, undefined, false]) };
 }
