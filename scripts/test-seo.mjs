@@ -65,9 +65,14 @@ test("the homepage exposes the coaching offer, live destinations and the actual 
   const paths = DomUtils.findOne(node => node.name === "nav", intro.children);
   const pages = new Set(seoPages.map(page => page.path));
   const links = DomUtils.getElementsByTagName("a", paths);
-  assert.deepEqual(links.map(node => DomUtils.textContent(node).trim()), ["Rethink weight loss", "Our approach", "How it works"]);
-  assert.equal(links[0].attribs.href, "/editorials/rethinking-weight-loss");
-  for (const { attribs } of links) assert.ok(pages.has(attribs.href), `Unpublished homepage destination: ${attribs.href}`);
+  const [contact] = DomUtils.getElementsByClassName("home-contact", DomUtils.getElementById("site-header", home.children));
+  assert.match(contact.attribs.href, /^https:\/\/wa\.me\/\d+$/);
+  assert.deepEqual(links.map(node => [DomUtils.textContent(node).trim(), node.attribs.href]), [
+    ["Rethink Weight-loss", "/editorials/rethinking-weight-loss"],
+    ["Our approach", "/our-process"],
+    ["Contact Us", contact.attribs.href],
+  ]);
+  for (const { attribs } of links.slice(0, 2)) assert.ok(pages.has(attribs.href), `Unpublished homepage destination: ${attribs.href}`);
   const tour = DomUtils.getElementById("app", main.children);
   const screenshot = DomUtils.findOne(node => node.name === "img" && node.attribs.alt?.startsWith("Certain Home"), app.children);
   for (const section of [intro, tour]) {

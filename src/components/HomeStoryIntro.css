@@ -100,7 +100,7 @@
 }
 .home-paths {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: minmax(max-content, 1.46fr) 1fr 1fr;
   gap: clamp(8px, 1.6cqw, 15px);
   margin-top: 14px;
 }
@@ -108,16 +108,64 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 12px;
+  gap: 8px;
   min-height: clamp(50px, 6svh, 62px);
-  padding: 10px 6px;
-  border: 1px solid #393631;
-  font: 500 clamp(13px, 2.15cqw, 16px)/1.3 var(--font-sans);
-  letter-spacing: .008em;
+  padding: 8px;
+  border: 1px solid #b1a798;
+  font: 500 clamp(13px, 2cqw, 15px)/1.3 var(--font-sans);
+  letter-spacing: -.005em;
 }
-.home-paths a:last-child { color: white; background: var(--ink-primary); border-color: var(--ink-primary); }
-.home-paths a:hover, .home-album:hover span { background: #5c4b38; border-color: #5c4b38; color: white; }
+.home-paths .home-path-primary {
+  justify-content: space-between;
+  gap: 13px;
+  padding-inline: clamp(16px, 3cqw, 26px);
+  border: 0;
+  background: var(--ink-primary);
+  color: var(--paper);
+  font-size: clamp(14.5px, 2.22cqw, 17.5px);
+  font-weight: 600;
+  letter-spacing: -.01em;
+}
+.home-paths a:hover { background: #f4eee4; border-color: #655746; }
+.home-paths .home-path-primary:hover { background: #534331; color: white; }
+.home-paths .home-path-primary:active { filter: brightness(.88); }
+.home-album:hover span { background: #5c4b38; }
+.home-paths .home-path-arrow {
+  width: 21px;
+  height: 21px;
+  overflow: visible;
+  stroke-width: 1.8;
+  pointer-events: none;
+}
+.home-paths .home-path-arrow.is-diagonal {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.65;
+}
+.home-path-arrow :is(path, polyline) { vector-effect: non-scaling-stroke; }
+@media (prefers-reduced-motion: no-preference) {
+  /* Scale from the fixed tail and move the tip by the same distance in SVG units. */
+  .home-path-arrow {
+    --tail: 5px 12px;
+    --stretch: calc(22 / 14);
+    --travel: 8px, 0;
+  }
+  .home-path-arrow.is-diagonal {
+    --tail: 7px 17px;
+    --stretch: 1.43;
+    --travel: 4.3px, -4.3px;
+    --offset: -216ms;
+  }
+  .home-path-arrow :is(path, polyline) {
+    animation: home-arrow-stretch 1.8s cubic-bezier(.45, 0, .55, 1) var(--offset, 0s) infinite;
+  }
+  .home-path-arrow path { transform-origin: var(--tail); }
+  .home-path-arrow polyline { animation-name: home-arrow-reach; }
+}
+@keyframes home-arrow-stretch { 50% { transform: scale(var(--stretch)); } }
+@keyframes home-arrow-reach { 50% { transform: translate(var(--travel)); } }
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .home-paths a { transition: background-color .17s ease, border-color .17s ease; }
   .home-handset { transition: transform .4s cubic-bezier(.23,.67,.39,1); }
   .home-preview:hover .home-handset { transform: scale(1.04); }
 }
@@ -131,7 +179,6 @@
   .home-pitch li a { min-height: 22px; }
 }
 @container (max-width: 648px) {
-  .home-paths svg { display: none; }
   .home-album span { font-size: 10px; gap: 3px; padding: 3px 5px; }
   .home-album svg { width: 13px; height: 13px; }
 }
@@ -198,10 +245,16 @@
   .home-preview { gap: 13px; }
   .home-handset { width: min(79%, 10.3svh, 98px); }
   .home-preview > span { font-size: 11.5px; }
-  .home-paths { grid-template-columns: 1.23fr 1fr; gap: 8px; margin-top: 13px; }
-  .home-paths a { min-height: 46px; padding: 8px 4px; font-size: clamp(13px, 3.75vw, 16px); gap: 14px; }
-  .home-paths a:last-child { grid-column: 1 / -1; }
-  .home-paths svg { display: block; }
+  .home-paths { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 13px; }
+  .home-paths a { min-height: 44px; font-size: clamp(13px, 3.6vw, 15px); }
+  .home-paths .home-path-primary {
+    grid-column: 1 / -1;
+    justify-content: center;
+    gap: 16px;
+    min-height: 52px;
+    padding-inline: 20px;
+    font-size: clamp(15px, 4vw, 17px);
+  }
 }
 @media (min-width: 441px) and (max-width: 740px) {
   .home-intro { --album-width: min(540px, max(330px, 60svh)); }
@@ -217,9 +270,6 @@
 }
 @media (max-width: 440px) and (max-height: 835px) {
   .home-paths { margin-top: 11px; }
-}
-@media (max-width: 440px) and (max-height: 815px) {
-  .home-paths a { min-height: 44px; }
 }
 @media (max-width: 440px) and (max-height: 770px) {
   .home-pitch p { margin-top: 11px; font-size: 14.5px; }

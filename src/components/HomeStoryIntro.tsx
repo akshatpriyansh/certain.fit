@@ -1,7 +1,8 @@
-import { ArrowDown, ArrowRight, ArrowUpRight, Check } from "lucide-react";
+import { ArrowDown, ArrowUpRight, Check } from "lucide-react";
 import { Link } from "react-router-dom";
 import AppDeviceFrame from "@/components/AppDeviceFrame";
 import SitePhoto from "@/components/SitePhoto";
+import { conversationUrl } from "@/lib/site-pages";
 import breakfast from "@/assets/certain-nutrition-background.webp";
 import mobileBreakfast from "@/assets/mobile/certain-nutrition-background.webp";
 import runner from "@/assets/hero-running-background.webp";
@@ -15,6 +16,23 @@ const benefits = [
   { to: "#programme-introduction", label: "Tailored meals, workouts & habits" },
   { to: "#app", label: "Technology that takes the guesswork out" },
 ];
+
+function StretchArrow({ diagonal = false }: { diagonal?: boolean }) {
+  return (
+    <svg
+      className={diagonal ? "home-path-arrow is-diagonal" : "home-path-arrow"}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d={diagonal ? "M7 17L17 7" : "M5 12H19"} />
+      <polyline points={diagonal ? "7,7 17,7 17,17" : "12,5 19,12 12,19"} />
+    </svg>
+  );
+}
 
 export default function HomeStoryIntro() {
   return (
@@ -46,9 +64,11 @@ export default function HomeStoryIntro() {
             <span>Our story <ArrowUpRight size={15} aria-hidden="true" /></span>
           </Link>
           <nav className="home-paths" aria-label="Explore Certain Health">
-            <Link to="/editorials/rethinking-weight-loss">Rethink weight loss</Link>
+            <Link className="home-path-primary" to="/editorials/rethinking-weight-loss">
+              Rethink Weight-loss <StretchArrow />
+            </Link>
             <Link to="/our-process">Our approach</Link>
-            <Link to="/how-it-works">How it works <ArrowRight size={18} aria-hidden="true" /></Link>
+            <a href={conversationUrl}>Contact Us <StretchArrow diagonal /></a>
           </nav>
         </div>
       </div>
