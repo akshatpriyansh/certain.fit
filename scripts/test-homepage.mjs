@@ -18,7 +18,7 @@ async function openHomepage(t) {
   return page;
 }
 
-test("the mobile headline stacks beside the app, with full-width coaching details below", async t => {
+test("the mobile headline spans both columns above the coaching details and app preview", async t => {
   const page = await openHomepage(t);
   const title = page.locator("#home-story-title");
   for (const height of [681, 783, 874]) {
@@ -35,15 +35,13 @@ test("the mobile headline stacks beside the app, with full-width coaching detail
       });
       return {
         lines,
-        beside: pitch.right <= preview.left && pitch.bottom > preview.top,
-        below: details.top >= Math.max(preview.bottom, pitch.bottom),
-        fullWidth: Math.abs(details.width - bounds(".home-opening").width) < 1,
+        beside: details.right <= preview.left && details.bottom > preview.top,
+        below: Math.min(details.top, preview.top) >= pitch.bottom,
+        fullWidth: Math.abs(pitch.width - bounds(".home-opening").width) < 1,
         actionsVisible: bounds(".home-paths").bottom <= innerHeight,
       };
     });
-    assert.deepEqual(layout, { lines: [2, 2], beside: true, below: true, fullWidth: true, actionsVisible: true });
-    assert.deepEqual((await title.innerText()).split("\n").map(line => line.trim()).filter(Boolean),
-      ["Do what you", "do best.", "Leave your dream", "body to us."]);
+    assert.deepEqual(layout, { lines: [1, 1], beside: true, below: true, fullWidth: true, actionsVisible: true });
   }
   await page.setViewportSize({ width: 1440, height: 900 });
   assert.deepEqual((await title.innerText()).split("\n").map(line => line.trim()).filter(Boolean),

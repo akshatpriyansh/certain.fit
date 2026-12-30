@@ -41,10 +41,7 @@ export default function HomeStoryIntro() {
       <div className="home-centre">
         <div className="home-opening">
           <div className="home-pitch">
-            <h1 id="home-story-title">
-              <span>Do what you <br />do best.</span>{" "}
-              <em>Leave your dream <br />body to us.</em>
-            </h1>
+            <h1 id="home-story-title"><span>Do what you do best.</span>{" "}<em>Leave your dream body to us.</em></h1>
             <p>1:1 fat loss &amp; <span>health management</span> <span>for working professionals.</span></p>
             <ul id="coaching-credentials" role="list">
               {benefits.map(({ to, label }) => (
