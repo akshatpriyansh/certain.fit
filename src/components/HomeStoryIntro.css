@@ -266,11 +266,21 @@
   .home-opening { grid-template-columns: minmax(0, 1fr) 23%; }
 }
 @media (max-width: 540px) {
-  .home-centre { gap: clamp(13px, calc(5svh - 22px), 22px); }
+  .home-intro {
+    /* Wider phones already spend more height on the 16:9 album. */
+    --photo-height: clamp(42px, 29dvh - 148px - clamp(0px, 55vw - 222px, 22px), 110px);
+    min-height: calc(100dvh - var(--header-h));
+    grid-template-rows: var(--photo-height) 1fr;
+  }
+  .home-centre {
+    padding-block: clamp(16px, 5dvh - 18px, 26px) max(14px, env(safe-area-inset-bottom));
+    gap: clamp(14px, 6dvh - 28px, 26px);
+  }
   .home-opening {
+    flex: 2 0 auto;
     container-type: inline-size;
     grid-template-columns: minmax(0, 1fr) clamp(72px, 100% - 266px, 27%);
-    grid-template-rows: auto auto 1fr;
+    align-content: space-around;
     align-items: start;
   }
   /* Give the headline both columns and put the phone beside the supporting copy. */
@@ -283,37 +293,37 @@
     letter-spacing: -.047em;
   }
   .home-pitch h1 em {
-    margin-top: .1em;
+    margin-top: .16em;
     font-size: min(8.58cqw, 38px);
     line-height: 1.07;
     letter-spacing: -.033em;
   }
-  .home-pitch p { grid-area: 2 / 1; align-self: end; margin-top: 17px; }
-  .home-pitch ul { grid-area: 3 / 1; margin-top: 10px; }
-  .home-preview { grid-area: 2 / 2 / 4 / 3; align-self: center; margin-top: 13px; gap: 9px; }
-  .home-handset { width: min(76%, clamp(51px, calc(10svh - 20px), 65px)); }
+  .home-pitch p { grid-area: 2 / 1; align-self: end; margin-top: 18px; }
+  .home-pitch ul { grid-area: 3 / 1; margin-top: 11px; }
+  .home-pitch li a { min-height: clamp(24px, 3dvh + 4px, 32px); }
+  .home-preview { grid-area: 2 / 2 / 4 / 3; align-self: center; margin-top: 14px; gap: 9px; }
+  .home-handset { width: min(76%, clamp(51px, 10dvh - 20px, 65px)); }
   .home-preview > span { font-size: 11px; }
-}
-@media (max-width: 540px) and (min-height: 801px) {
-  .home-intro { --photo-height: clamp(80px, calc(21svh - 77px), 113px); }
-}
-@media (max-width: 440px) and (max-height: 835px) {
-  .home-paths { margin-top: 11px; }
+  .home-feature {
+    flex: 1 0 auto;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .home-paths { margin-top: clamp(11px, 4dvh - 18px, 17px); gap: clamp(8px, 2dvh - 7px, 12px); }
 }
 @media (max-width: 540px) and (max-height: 770px) {
-  .home-intro { --photo-height: clamp(51px, calc(35svh - 192px), 78px); }
-  .home-centre { padding-block: 16px 12px; }
-  .home-pitch p { margin-top: 13px; }
-  .home-pitch ul { margin-top: 7px; }
+  .home-centre { padding-top: 16px; gap: 14px; }
+  .home-pitch p { margin-top: 14px; }
+  .home-pitch ul { margin-top: 8px; }
   .home-preview { margin-top: 11px; }
 }
 @media (max-width: 440px) and (max-height: 770px) {
   .home-pitch p { font-size: 14.5px; }
 }
 @media (max-width: 540px) and (max-height: 737px) {
-  .home-intro { --photo-height: clamp(46px, calc(38svh - 208px), 78px); }
-  .home-centre { padding-block: 14px 10px; gap: 12px; }
-  .home-pitch li a { min-height: 24px; padding-block: 2px; }
+  .home-centre { padding-top: 14px; gap: 12px; }
+  .home-pitch li a { padding-block: 2px; }
 }
 @media (max-width: 374px) {
   .home-preview > span { letter-spacing: -.025em; }

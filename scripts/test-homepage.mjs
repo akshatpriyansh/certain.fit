@@ -21,7 +21,7 @@ async function openHomepage(t) {
 test("the mobile headline spans both columns above the coaching details and app preview", async t => {
   const page = await openHomepage(t);
   const title = page.locator("#home-story-title");
-  for (const height of [681, 783, 874]) {
+  for (const height of [681, 714, 754, 783, 874]) {
     await page.setViewportSize({ width: 402, height });
     const layout = await title.evaluate(heading => {
       const bounds = selector => document.querySelector(selector).getBoundingClientRect();
@@ -38,10 +38,14 @@ test("the mobile headline spans both columns above the coaching details and app 
         beside: details.right <= preview.left && details.bottom > preview.top,
         below: Math.min(details.top, preview.top) >= pitch.bottom,
         fullWidth: Math.abs(pitch.width - bounds(".home-opening").width) < 1,
-        actionsVisible: bounds(".home-paths").bottom <= innerHeight,
+        bottomInset: innerHeight - bounds(".home-paths").bottom,
+        nextSection: bounds("#app").top,
       };
     });
-    assert.deepEqual(layout, { lines: [1, 1], beside: true, below: true, fullWidth: true, actionsVisible: true });
+    assert.deepEqual(layout.lines, [1, 1]);
+    assert.ok(layout.beside && layout.below && layout.fullWidth);
+    assert.ok(layout.bottomInset >= 8 && layout.bottomInset <= 20, `Bottom gap at ${height}px: ${layout.bottomInset}`);
+    assert.ok(Math.abs(layout.nextSection - height) < 1, `App section starts at ${layout.nextSection}px`);
   }
   await page.setViewportSize({ width: 1440, height: 900 });
   assert.deepEqual((await title.innerText()).split("\n").map(line => line.trim()).filter(Boolean),

@@ -121,3 +121,7 @@ body:has(.home-viewer[open]) { overflow: hidden; }
   .home-viewer figure { width: min(420px, 90vw, calc((100dvh - 128px) / 2.12)); margin-top: 38px; }
   .home-viewer button { top: max(8px, env(safe-area-inset-top)); right: 10px; }
 }
+@media (max-width: 540px) {
+  /* Keep the next heading out from under Safari's translucent toolbar. */
+  .home-tour .home-label { margin-top: clamp(36px, 36px + 100lvh - 100svh, 80px); }
+}
