@@ -31,6 +31,7 @@
   font: 500 min(11.35cqw, var(--headline))/1.01 var(--font-serif);
   letter-spacing: -.039em;
 }
+.home-pitch h1 br { display: none; }
 .home-pitch h1 em {
   display: block;
   margin-top: .08em;
@@ -265,19 +266,64 @@
   .home-intro { --photo-height: clamp(58px, 8svh, 94px); }
   .home-opening { grid-template-columns: minmax(0, 1fr) 23%; }
 }
-@media (max-width: 440px) {
-  .home-opening { grid-template-columns: minmax(0, 1fr) clamp(73px, 100% - 266px, 29%); }
+@media (max-width: 540px) {
+  .home-intro { --photo-height: clamp(43px, calc(41svh - 266px), 114px); }
+  .home-centre { padding-block: clamp(14px, 2svh, 22px) 12px; gap: 12px; }
+  .home-opening {
+    container-type: inline-size;
+    grid-template-columns: 73% 27%;
+    align-items: start;
+  }
+  /* Keep the phone beside the headline, with the details spanning both columns. */
+  .home-pitch { display: contents; }
+  .home-intro .home-pitch h1 {
+    grid-area: 1 / 1;
+    /* Georgia wraps the first phrase while Newsreader loads. */
+    font-family: "Newsreader", "Times New Roman", serif;
+    font-size: min(13.72cqw, 6.38svh, 62px);
+    line-height: .96;
+    font-weight: 600;
+    letter-spacing: -.048em;
+  }
+  .home-pitch h1 br { display: inline; }
+  .home-pitch h1 em {
+    margin-top: .18em;
+    font-size: min(9.24cqw, 4.15svh, 41px);
+    line-height: 1.03;
+    letter-spacing: -.033em;
+    text-wrap: wrap;
+  }
+  .home-preview { grid-area: 1 / 2; align-self: center; gap: 9px; }
+  .home-handset { width: min(78%, clamp(54px, calc(9svh - 6px), 80px)); }
+  .home-preview > span { font-size: 11px; }
+  .home-pitch p, .home-pitch ul { grid-column: 1 / -1; }
+  .home-pitch p { margin-top: 11px; font-size: 15px; line-height: 1.33; }
+  .home-pitch ul { margin-top: 6px; }
+  .home-pitch li a { min-height: 23px; padding-block: 2px; }
+  .home-paths { gap: 7px; margin-top: 10px; }
+  .home-paths .home-path-primary { min-height: 48px; }
 }
-@media (max-width: 440px) and (max-height: 835px) {
-  .home-paths { margin-top: 11px; }
+@media (max-width: 540px) and (max-height: 820px) {
+  .home-intro .home-pitch h1 { font-size: min(13.72cqw, 6svh); }
+  .home-pitch h1 em { font-size: min(9.24cqw, 4svh); }
+  .home-handset { width: min(78%, calc(9svh - 10px)); }
 }
-@media (max-width: 440px) and (max-height: 770px) {
-  .home-pitch p { margin-top: 11px; font-size: 14.5px; }
-  .home-pitch ul { margin-top: 7px; }
+@media (max-width: 540px) and (max-height: 775px) {
+  .home-intro { --photo-height: clamp(43px, calc(33svh - 201px), 60px); }
+  .home-centre { gap: 11px; padding-top: 13px; }
+  .home-intro .home-pitch h1 { font-size: min(13.6cqw, 5.86svh); }
+  .home-pitch h1 em { font-size: min(9.15cqw, 3.93svh); }
+  .home-handset { width: min(75%, calc(9.1svh - 12px)); }
+  .home-pitch p { font-size: 14px; margin-top: 10px; }
+  .home-pitch ul { margin-top: 5px; }
+  .home-pitch li a { min-height: 22px; }
 }
-@media (max-width: 440px) and (max-height: 680px) {
-  .home-intro { --photo-height: clamp(48px, 8.5svh, 58px); }
-  .home-pitch li a { padding-block: 2px; }
+@media (max-width: 540px) and (max-height: 737px) {
+  .home-intro { --photo-height: clamp(36px, calc(29svh - 161px), 62px); }
+  .home-centre { padding-top: 11px; gap: 9px; }
+  .home-pitch ul { margin-top: 3px; }
+  .home-paths { margin-top: 8px; }
+  .home-paths .home-path-primary { min-height: 45px; }
 }
 @media (max-width: 374px) {
   .home-preview > span { letter-spacing: -.025em; }
