@@ -25,8 +25,9 @@ async function diary(t) {
       certainDiary: { postMessage() {} },
       certainMealInput: { async postMessage() { return { mealPlanner: true, dictate: false, scanLabel: true }; } },
       certainFoodResolution: { async postMessage({ payload }) {
-        const { action } = JSON.parse(payload);
+        const { action, text } = JSON.parse(payload);
         window.actions.push(action);
+        if (action === "read") window.mealText = text;
         const allowance = { limit: 5, resetAt: new Date(Date.now() + 3600000).toISOString() };
         if (action === "read") return JSON.stringify({ ...allowance, status: "limit", remaining: 0 });
         if (action !== "balance") throw new Error("Unexpected planner action.");
@@ -91,11 +92,37 @@ test("an older balance cannot undo the server's last-credit decision", async t =
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await page.waitForFunction(() => window.actions.length === 2);
   await page.getByLabel("Meal description", { exact: true }).fill("2 eggs");
-  await page.getByRole("button", { name: "Figure out Calories", exact: true }).click();
+  const calculate = page.getByRole("button", { name: "Figure out Calories", exact: true });
+  await calculate.click();
+  await page.getByRole("button", { name: "Whole egg", exact: true }).click();
+  await page.getByRole("button", { name: "Hard-boiled", exact: true }).click();
+  await calculate.click();
   await page.getByText(/^0 of 5 AI meal credits left/).waitFor();
   await page.evaluate(() => window.balance(1));
   await page.keyboard.press("Escape");
   await page.locator(".ml-actions").getByText("Log meal").click();
   await page.getByText(/^0 of 5 AI meal credits left/).waitFor();
   assert.equal(await page.getByRole("button", { name: "Figure out Calories" }).count(), 0);
+});
+
+test("ambiguous food waits for explicit choices before using a meal credit", async t => {
+  const page = await diary(t);
+  await page.evaluate(() => window.balance(5));
+  await page.locator(".ml-actions").getByText("Log meal").click();
+  const text = page.getByLabel("Meal description", { exact: true });
+  const press = name => page.getByRole("button", { name, exact: true }).click();
+  await text.fill("Rice");
+  await press("Figure out Calories");
+  await page.getByText(/Which rice\?/).waitFor();
+  await press("Brown");
+  await press("Figure out Calories");
+  await page.getByRole("alert").filter({ hasText: "missing food details" }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.actions), ["balance"]);
+  await text.fill("120 g cooked rice");
+  await press("Figure out Calories");
+  assert.equal(await page.getByRole("button", { name: "Cooked", exact: true }).count(), 0);
+  await press("Regular white");
+  await press("Figure out Calories");
+  await page.waitForFunction(() => window.actions.includes("read"));
+  assert.equal(await page.evaluate(() => window.mealText), "120 g cooked rice (Regular white)");
 });

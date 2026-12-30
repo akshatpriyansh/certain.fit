@@ -25,7 +25,7 @@ const { foodSchema, isApproximateNutrition, scaled, sumNutrients, nutrientReadin
 const { nutrientTrends } = load("trends");
 const { mealCardLook, mealCardTheme, recipePlate } = load("meal-card");
 const { rememberFood, savePersonalRecipe, queueSavedRecipes, libraryBatch, mergeLibrary } = load("food-library");
-const { parseMeal, editMeal, answerLine, questions, needsInterpretation, resolveMeal, genericAlternative, replaceLineFood,
+const { parseMeal, editMeal, answerLine, questions, mealChoices, clarifiedMeal, needsInterpretation, resolveMeal, genericAlternative, replaceLineFood,
   reviewIssue, draftFromRecipe, recipeForMeal, previewMeal, mealEntry } = load("meal-input");
 const mealFromText = (text, foods, ai) => resolveMeal(parseMeal(text, ai), foods);
 const reviseMeal = (draft, text, foods, ai) => resolveMeal(editMeal(draft, text, ai), foods);
@@ -35,6 +35,23 @@ const { createFoodGuide, createFoodPilot, portionInput } = load("food-clarificat
 const { resolvePortions } = load("pack-portions");
 const choiceSeed = JSON.parse(readFileSync(join(root, "src/client-app/nutrition/food-choices.in.json"), "utf8"));
 const guide = createFoodGuide(choiceSeed);
+test("Luna asks for missing details before estimating and keeps quantities, language and exclusions", () => {
+  const rice = mealChoices("Rice", guide);
+  assert.deepEqual(rice[0].options, ["Regular white", "Brown", "Parboiled white"]);
+  assert.deepEqual(rice[1].options, ["Cooked", "Raw (dry)"]);
+  assert.throws(() => clarifiedMeal("Rice", rice, ["Brown"]), /missing food details/);
+  assert.equal(clarifiedMeal("Rice", rice, ["Brown", "Cooked"]), "Rice (Brown, Cooked)");
+  assert.equal(mealChoices("100g cooked brown rice", guide).length, 0);
+  assert.equal(mealChoices("chawal", guide)[0].prompt, "Which rice?");
+  assert.equal(mealChoices("change to 100g rice", guide)[0].prompt, "Which rice?");
+  assert.equal(mealChoices("vegetable biryani", guide).length, 0);
+  assert.ok(mealChoices("biryani", guide)[0].options.includes("Vegetable"));
+  const meal = "no milk, 100g cooked rice and 50g chicken breast";
+  const prompts = mealChoices(meal, guide);
+  assert.deepEqual(prompts.map(p => p.prompt), ["Which rice?", "Weighed raw or cooked?"]);
+  assert.equal(clarifiedMeal(meal, prompts, ["Brown", "Raw"]), "no milk, 100g cooked rice (Brown) and 50g chicken breast (Raw)");
+  assert.deepEqual(mealChoices("100g fried rice", guide), []);
+});
 const pilot = createFoodPilot(choiceSeed);
 const pilotMeal = (text, prior) => screenMeal(text, { intent: "food" }, prior, false, pilot).draft;
 const { findFoods, findIngredients, validBarcode, canonicalBarcode, productFood } = load("catalog");

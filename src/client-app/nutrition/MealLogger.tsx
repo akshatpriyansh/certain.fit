@@ -9,7 +9,7 @@ import BarcodeLookup from "./BarcodeLookup";
 import LabelScanner from "./LabelScanner";
 import { CatalogDetails, FoodSearch, ManualFood, RecipeBuilder, RecipeIcon, RecipeVideo, type Catalog } from "./FoodPicker";
 import { ApproximateTag, IngredientNutrition } from "./IngredientNutrition";
-import { answerLine, choices, chooseMarketPack, draftFromRecipe, genericAlternative, mealPortion, missingPackWeight, packChoiceCount, previewMeal, questions, replaceLineFood, resolveMeal, weighDrink,
+import { answerLine, choices, clarifiedMeal, mealChoices, chooseMarketPack, draftFromRecipe, genericAlternative, mealPortion, missingPackWeight, packChoiceCount, previewMeal, questions, replaceLineFood, resolveMeal, weighDrink,
   reviewIssue, suggestedName, PortionTargetQuestion, type MealDraft, type MealEntry, type MealLine, type QuestionField } from "./meal-input";
 import { screenMeal, type Screen } from "./meal-preflight";
 import { createFoodGuide, createFoodPilot, isGenericEstimate, needsAcceptance, portionInput } from "./food-clarifications";
@@ -566,6 +566,8 @@ export default function MealLogger({ access, catalog, recipes, days, initialMode
   const collected = useRef<HTMLDivElement>(null);
   const [jump, setJump] = useState(0);
   const [edit, setEditText] = useState("");
+  const [details, setDetails] = useState<{ text: string; reply: boolean; prompts: ReturnType<typeof mealChoices>; answers: string[] }>();
+  const choicePanel = useRef<HTMLDivElement>(null);
   const [pendingTarget, setPendingTarget] = useState<{ draft: MealDraft; screen: Screen; question: PortionTargetQuestion }>();
   const [name, setName] = useState<string>();
   const [keep, setKeep] = useState(false);
@@ -600,6 +602,7 @@ export default function MealLogger({ access, catalog, recipes, days, initialMode
   const [resolving, setResolving] = useState(false);
   const [checkingMeal, setCheckingMeal] = useState(false);
   const inReview = mode === "Review";
+  const asking = details && (details.reply ? inReview : mode === "Describe") ? details : undefined;
   useEffect(() => {
     if (!inReview || reviewed.current) return;
     reviewed.current = true;
@@ -880,6 +883,7 @@ export default function MealLogger({ access, catalog, recipes, days, initialMode
       item.id === row.id && item.imageUrl === row.imageUrl ? { ...item, imageUrl: undefined } : item) }));
   }
   function changeDescription(text: string) {
+    setDetails(undefined);
     setDescription(text);
     setAteProposal(false);
     setError("");
@@ -895,6 +899,25 @@ export default function MealLogger({ access, catalog, recipes, days, initialMode
     setName(undefined);
     setChange("");
   }
+  function prepareLuna(text: string, reply: boolean) {
+    const current = details?.text === text && details.reply === reply ? details : undefined;
+    const prompts = current?.prompts ?? mealChoices(text, guide);
+    if (!prompts.length) return text;
+    if (!current) {
+      setDetails({ text, reply, prompts, answers: [] });
+      requestAnimationFrame(() => {
+        if (choicePanel.current) scrollToCardPart(choicePanel.current);
+      });
+      return;
+    }
+    try {
+      return clarifiedMeal(text, prompts, current.answers);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Check the food choices.");
+      const missing = choicePanel.current?.querySelector<HTMLElement>("[data-missing]");
+      if (missing) scrollToCardPart(missing);
+    }
+  }
   async function collect(allowLuna = !!mealId) {
     const text = description.trim();
     if (!text) {
@@ -904,11 +927,15 @@ export default function MealLogger({ access, catalog, recipes, days, initialMode
     }
     notes.current?.blur();
     setError("");
+    const request = allowLuna ? prepareLuna(text, false) : text;
+    if (!request) return;
+    if (!allowLuna) setDetails(undefined);
     const requested = allowLuna ? "luna" : "describe";
     observe("meal_method", { ...flow, method: requested });
-    const result = await input.screen(text, mealId ? priorDescription.current : undefined, allowLuna, !!mealId);
+    const result = await input.screen(request, mealId ? priorDescription.current : undefined, allowLuna, !!mealId);
     if (!result || closed.current) return;
     if (result.intent === "nutrition") {
+      setDetails(undefined);
       observe("meal_result", { ...flow, method: "luna", outcome: "ready" });
       priorDescription.current = undefined;
       setListed(true);
@@ -959,6 +986,7 @@ export default function MealLogger({ access, catalog, recipes, days, initialMode
     });
   }
   function setEdit(text: string) {
+    setDetails(undefined);
     setPendingTarget(undefined);
     setEditText(text);
   }
@@ -968,7 +996,9 @@ export default function MealLogger({ access, catalog, recipes, days, initialMode
     const field = inReview ? followUp.current : clarification.current;
     field?.blur();
     setError("");
-    const result = targetId ? target?.screen : await input.screen(text, draft);
+    const request = mealId && inReview ? prepareLuna(text, true) : text;
+    if (!request) return;
+    const result = targetId ? target?.screen : await input.screen(request, draft);
     if (!result) return;
     if (result.intent === "nutrition") {
       update(result.draft, "Change applied");
@@ -1086,6 +1116,26 @@ export default function MealLogger({ access, catalog, recipes, days, initialMode
     aria-label={listening ? "Finish dictation" : reply ? inReview ? "Dictate a change" : "Dictate answers" : "Dictate meal"}>
     {listening ? <Square /> : <Mic />}{!reply && (listening ? "Done" : "Dictate")}
   </button>;
+  const foodPrompts = asking && <div className="ml-checks" ref={choicePanel}>
+    <div className="ml-progress" role="status"><CircleHelp />Confirm food details before estimating</div>
+    {asking.prompts.map((q, i) => <fieldset key={`${q.end}:${i}`} disabled={busy} data-missing={!asking.answers[i] || undefined}>
+      <legend>{q.phrase} · {q.prompt}</legend>
+      <div>{q.options.map(option => <button key={option} type="button" aria-pressed={asking.answers[i] === option}
+        onClick={() => {
+          const answers = asking.answers.slice();
+          answers[i] = option;
+          setDetails({ ...asking, answers });
+          setError("");
+        }}>{asking.answers[i] === option && <Check />}{option}</button>)}
+        <button type="button" onClick={() => {
+          const field = asking.reply ? followUp.current : notes.current;
+          setDetails(undefined);
+          setError("Type the specific food or preparation in your description.");
+          field?.focus();
+        }}>Other</button>
+      </div>
+    </fieldset>)}
+  </div>;
   const alerts = <>{error && <p role="alert" className="nt-error">{error}</p>}
     {status && <p className="nt-muted" role="status">{status}</p>}
     {target && <div className="ml-checks ml-targets">
@@ -1149,7 +1199,7 @@ export default function MealLogger({ access, catalog, recipes, days, initialMode
   return <>
     {path.includes("Describe") && <Dialog open onOpenChange={visible => { if (!visible && describing) back(); }}>
       <DialogContent ref={setSheet} className="nt-dialog nt-food-picker ml-dialog" data-theme={theme} data-mode="Describe"
-        data-expanded={listed || undefined} data-behind={!describing || undefined} data-listening={listening || undefined}
+        data-expanded={listed || (describing && !!asking) || undefined} data-behind={!describing || undefined} data-listening={listening || undefined}
         onOpenAutoFocus={event => event.preventDefault()}
         onPointerDownOutside={event => {
           // A touch that closes the review can reach this listener after that dialog has unmounted.
@@ -1178,8 +1228,9 @@ export default function MealLogger({ access, catalog, recipes, days, initialMode
                   <button disabled={busy} onClick={() => scanLabel(false, "Manual")}><Pencil />Enter label</button>}
               </div>
             </div>
-            {!listed && !listening && <LoggingGuide planner={!!credits} />}
+            {!listed && !listening && !asking && <LoggingGuide planner={!!credits} />}
           </div>
+          {describing && foodPrompts}
           {!busy && !listed && !description.trim() && <div className="ml-tools">
             {slots.length === 1 && <button onClick={() => open("Recipes")}><BookOpen />Recipes</button>}
             <button onClick={() => open("Scan")}><Barcode />Scan barcode</button>
@@ -1273,6 +1324,7 @@ export default function MealLogger({ access, catalog, recipes, days, initialMode
       </div>}
       {inReview && <>
         <div className="ml-scroll">
+          {foodPrompts}
           {hasPreviewCalories ? <h2>Calorie preview</h2> : <label className="ml-name">
             <span><input aria-label="Meal name (optional)" maxLength={100} value={name ?? draft.title} readOnly={saved}
               placeholder={draft.title} onFocus={event => event.target.select()} onChange={event => setName(event.target.value)} /><Pencil /></span>

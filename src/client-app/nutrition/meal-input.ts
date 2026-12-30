@@ -3,7 +3,7 @@ import { amountFromPack, amountFromServing, lookupProduct, mealServing, portionC
 import { publicPackImage, selectedPackImage } from "../../../lib/food-label-search.js";
 import { lunaCategory } from "../../../lib/luna-nutrition.js";
 import { volumeFromWeight, type MarketPortion } from "../../../lib/market-packs.js";
-import { isLookupName, mealEnding, mealOpening, mealTiming, needsFoodClarification, plannedDish, planningPrefix, unreadableFood } from "../../../lib/meal-guard.js";
+import { isLookupName, mealEnding, mealOpening, mealTextRisk, mealTiming, needsFoodClarification, plannedDish, planningPrefix, unreadableFood } from "../../../lib/meal-guard.js";
 import { groundedPhrases, literalPhrases, statedUnitWeight, type Reading } from "./meal-reading";
 import type { MealClause } from "./meal-planner";
 import { normalizeLabel } from "./nutrition-label";
@@ -246,6 +246,61 @@ function pieces(text: string, guide?: FoodGuide, editing = false) {
 
 export function inputSizeOK(text: string) {
   return text.length <= 1200 && pieces(text, undefined, true).flatMap(splitWeights).length <= 40;
+}
+
+export type MealChoice = { phrase: string; end: number; prompt: string; options: string[] };
+
+const commonVariants = new Map<string, string[]>([
+  ["sausage", ["Chicken", "Pork", "Vegetarian"]], ["sausages", ["Chicken", "Pork", "Vegetarian"]],
+  ["sandwich", ["Vegetable", "Cheese", "Chicken"]], ["soup", ["Clear", "Creamy", "Lentil"]],
+  ["salad", ["Vegetable", "Fruit", "Chicken"]], ["pizza", ["Margherita", "Vegetable", "Chicken"]],
+  ["burger", ["Vegetable", "Chicken", "Beef"]], ["wrap", ["Vegetable", "Paneer", "Chicken"]],
+  ["noodles", ["Instant", "Rice", "Wheat"]], ["juice", ["Orange", "Apple", "Mixed fruit"]],
+  ["smoothie", ["Fruit", "Yogurt", "Protein"]], ["milkshake", ["Banana", "Chocolate", "Vanilla"]],
+  ["cereal", ["Corn flakes", "Muesli", "Granola"]], ["kebab", ["Chicken", "Mutton", "Paneer"]],
+  ["biryani", ["Chicken", "Mutton", "Vegetable"]], ["sauce", ["Tomato", "Soy", "Chilli"]],
+]);
+
+// Ask from the original words, not a model's already-specific estimate. Keep portions and exclusions intact.
+export function mealChoices(text: string, guide: FoodGuide): MealChoice[] {
+  if (!inputSizeOK(text) || mealTextRisk(text)) return [];
+  const choicesToAsk: MealChoice[] = [];
+  const prefix = planningPrefix(text);
+  let cursor = prefix.length;
+  for (const { phrase } of instructions(text.slice(prefix.length), undefined, guide)) {
+    const start = text.indexOf(phrase, cursor);
+    if (start < 0) continue;
+    cursor = start + phrase.length;
+    if (calorieUnit.test(phrase) || /^(?:remove|delete|skip|omit|no|not|without)\b/i.test(phrase)) continue;
+    const food = phrase.replace(/^(?:change|switch|replace|make)(?: .+?)? (?:to|with)\s+/i, "");
+    const detail = literalChoice(food, guide);
+    if (detail) {
+      for (const q of detail.family.questions) {
+        if (!detail.answers[q.field]) choicesToAsk.push({
+          phrase, end: cursor, prompt: q.prompt, options: q.options.map(o => o.label),
+        });
+      }
+    } else {
+      const name = words(foodPhrase(food).literal);
+      const variants = detailFor(name)?.options ?? commonVariants.get(name);
+      if (variants) choicesToAsk.push({ phrase, end: cursor, prompt: `Which kind of ${name}?`, options: variants });
+      if (requiresState(name) && !weighingState(name) && !conversational(name))
+        choicesToAsk.push({ phrase, end: cursor, prompt: choices.state.message, options: choices.state.options.map(([, label]) => label) });
+    }
+  }
+  return choicesToAsk;
+}
+
+export function clarifiedMeal(text: string, prompts: MealChoice[], answers: string[]) {
+  const groups = new Map<number, string[]>();
+  prompts.forEach(({ end, options }, i) => {
+    if (!options.includes(answers[i])) throw new Error("Choose the missing food details first.");
+    groups.set(end, [...(groups.get(end) ?? []), answers[i]]);
+  });
+  for (const [end, selected] of [...groups].reverse())
+    text = `${text.slice(0, end)} (${selected.join(", ")})${text.slice(end)}`;
+  if (text.length > 1200) throw new Error("Shorten the meal description to include your choices.");
+  return text;
 }
 
 // Used by the historical extraction benchmark, not the live intent classifier.

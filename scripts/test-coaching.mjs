@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 import { coachingRequest } from "../lib/coaching.js";
-import { voicePath } from "../lib/coaching-voice.js";
+import { parseVoiceNote, voicePath } from "../lib/coaching-voice.js";
 import mobile from "../api/mobile/index.js";
 import deleteAccount from "../api/account/delete.js";
 import { openDiagnostic } from "./luna-diagnostics.mjs";
@@ -48,6 +48,26 @@ function fixture(t, database, claims = {}) {
 
 // Half a second of synthetic silence, mono AAC, 24 kHz.
 const clip = readFileSync(new URL("./fixtures/voice-silence.m4a", import.meta.url));
+
+test("voice notes accept Android MPEG-4 audio as well as iPhone M4A, but not video or incomplete media", () => {
+  const read = bytes => parseVoiceNote(bytes.toString("base64"));
+  for (const brand of ["mp42", "isom"]) {
+    const android = Buffer.from(clip);
+    android.write(brand, 8);
+    assert.equal(read(android).duration, read(clip).duration);
+    const at = android.indexOf("mdat") - 4;
+    const header = Buffer.alloc(16);
+    header.writeUInt32BE(1);
+    header.write("mdat", 4);
+    header.writeUInt32BE(android.readUInt32BE(at) + 8, 12);
+    const extended = Buffer.concat([android.subarray(0, at), header, android.subarray(at + 8)]);
+    assert.deepEqual(read(extended).bytes, extended);
+    extended.writeUInt32BE(1, at + 8);
+    assert.throws(() => read(extended), { status: 400 });
+    android.write("vide", android.indexOf("soun"));
+    assert.throws(() => read(android), { status: 400 });
+  }
+});
 
 test("the food resolver uses a single member-scoped batch and polls without submitting a second job", async t => {
   t.mock.method(console, "warn", () => {});
