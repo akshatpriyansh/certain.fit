@@ -64,8 +64,8 @@ REVOKE ALL ON FUNCTION certain_crm.set_health_topics(bigint,text,bigint,jsonb)
   FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION certain_crm.set_health_topics(bigint,text,bigint,jsonb) TO certain_coach;
 
--- Resolve the current link on every read. No OCR, private notes, files or copied result cache.
-CREATE FUNCTION public.member_health(p_owner text)
+-- Health reader upgrade: the service supplies only the authenticated owner's verified WorkOS grant.
+CREATE OR REPLACE FUNCTION public.member_health(p_owner text, p_workos_premium boolean)
 RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
   WITH member AS (
     SELECT l.client_id,c.client_uid,l.workos_user_id,a.tier,a.lab_consent_at
@@ -83,7 +83,8 @@ RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
     JOIN certain_crm.blood_reports b ON b.id=f.report_id AND b.client_id=m.client_id
     JOIN certain_crm.originals o ON o.storage_name=b.storage_name AND o.client_id=m.client_id AND o.kind='reports'
       AND o.size_bytes=b.size_bytes AND o.sha256=b.sha256 AND (o.body IS NOT NULL OR o.object_path=r.storage_path)
-    WHERE m.tier='paid' AND m.lab_consent_at IS NOT NULL AND r.upload_status='uploaded'
+    WHERE (m.tier='paid' OR p_workos_premium IS TRUE)
+      AND m.lab_consent_at IS NOT NULL AND r.upload_status='uploaded'
       AND split_part(r.storage_path,'/',1)=m.workos_user_id AND r.size_bytes=b.size_bytes
       AND r.confirmed_by_coach AND b.deleted_at IS NULL AND b.confirmed_at IS NOT NULL AND b.parse_status='confirmed'
   )
@@ -96,6 +97,14 @@ RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
       'pages',k.pages,'sources',k.sources) ORDER BY k.topic,k.id)
       FROM member m JOIN public.member_health_topics s USING(workos_user_id,client_uid)
       JOIN public.health_bites k ON k.topic=ANY(s.topics)),'[]'::jsonb));
+$$;
+REVOKE ALL ON FUNCTION public.member_health(text,boolean) FROM PUBLIC,anon,authenticated,certain_coach;
+GRANT EXECUTE ON FUNCTION public.member_health(text,boolean) TO service_role;
+
+-- Clients without a verified WorkOS grant retain database-only eligibility.
+CREATE OR REPLACE FUNCTION public.member_health(p_owner text)
+RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
+  SELECT public.member_health(p_owner, false);
 $$;
 REVOKE ALL ON FUNCTION public.member_health(text) FROM PUBLIC,anon,authenticated,certain_coach;
 GRANT EXECUTE ON FUNCTION public.member_health(text) TO service_role;

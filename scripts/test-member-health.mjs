@@ -10,6 +10,7 @@ test("only a current assignment can select static bites or return confirmed orig
   const value = async (query, params = []) => Object.values((await db.query(query, params)).rows[0])[0];
   const role = name => db.exec(`RESET ROLE; SET ROLE ${name}`);
   const read = (owner = "user_One") => value("SELECT public.member_health($1)", [owner]);
+  const workOSRead = (owner = "user_One") => value("SELECT public.member_health($1,true)", [owner]);
   const save = (topics, revision, uid = "a".repeat(32)) =>
     value("SELECT certain_crm.set_health_topics(1,$1,$2,$3)", [uid, revision, JSON.stringify(topics)]);
   const empty = { version: 1, reports: [], bites: [] };
@@ -33,6 +34,7 @@ test("only a current assignment can select static bites or return confirmed orig
   for (const who of ["anon","authenticated","certain_coach"]) {
     await role(who);
     await assert.rejects(read(), { code: "42501" });
+    await assert.rejects(workOSRead(), { code: "42501" });
     await assert.rejects(db.query("SELECT * FROM public.member_health_topics"), { code: "42501" });
     await assert.rejects(db.query("DELETE FROM public.health_bites"), { code: "42501" });
   }
@@ -73,6 +75,7 @@ test("only a current assignment can select static bites or return confirmed orig
       results_json='[{"test":"A1c","unit":"%","value":"5.1","reference_range":"4-5.6","note":"private"}]';
     RESET ROLE;`);
   assert.deepEqual(await read(), empty);
+  assert.deepEqual(await workOSRead(), empty);
   await db.exec("SET ROLE certain_coach; UPDATE certain_crm.blood_reports SET parse_status='confirmed',confirmed_at='2026-11-03'; RESET ROLE;");
   const panel = (await read()).reports[0];
   assert.equal(panel.report_date, "2026-11-01");
@@ -80,12 +83,21 @@ test("only a current assignment can select static bites or return confirmed orig
   assert.deepEqual(await read("user_Other"), empty);
   await db.exec("UPDATE public.app_clients SET tier='free';");
   assert.deepEqual(await read(), empty);
+  await role("service_role");
+  assert.deepEqual((await workOSRead()).reports, [panel]);
+  assert.deepEqual(await workOSRead("user_Other"), empty);
+  assert.deepEqual(await read(), empty);
+  await db.exec("RESET ROLE; UPDATE public.app_clients SET lab_consent_at=NULL;");
+  assert.deepEqual(await workOSRead(), empty);
+  await db.exec("UPDATE public.app_clients SET lab_consent_at=now();");
   await db.exec("UPDATE public.app_clients SET tier='paid'; UPDATE certain_crm.blood_reports SET results_json='[{\"test\":\"TSH\",\"value\":\"2\"}]'");
   assert.equal((await read()).reports[0].results[0].test, "TSH");
   await db.exec("UPDATE certain_private.coaches SET active=false;");
   assert.deepEqual(await read(), empty);
+  assert.deepEqual(await workOSRead(), empty);
   await db.exec("UPDATE certain_private.coaches SET active=true; DELETE FROM public.app_blood_reports;");
   assert.deepEqual(await read(), empty);
+  assert.deepEqual(await workOSRead(), empty);
   assert.deepEqual(await value(`SELECT jsonb_agg(event_name ORDER BY id) FROM public.app_events
     WHERE category='blood_report' AND payload='{}' AND entity_id IS NULL`),
     ["blood_report.uploaded","blood_report.confirmed","blood_report.deleted"]);

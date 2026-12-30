@@ -13,10 +13,10 @@ import { defaultMealImage } from "../lib/luna-nutrition.js";
 const owner = "user_Fixture";
 const request = (rest, data) => coachingRequest(rest, owner, "POST", { mutation_id: randomUUID(), ...data });
 
-function fixture(t, database) {
+function fixture(t, database, claims = {}) {
   const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const encode = obj => Buffer.from(JSON.stringify(obj)).toString("base64url");
-  const content = `${encode({ alg: "RS256" })}.${encode({ sub: owner, exp: Math.floor(Date.now() / 1000) + 120 })}`;
+  const content = `${encode({ alg: "RS256" })}.${encode({ sub: owner, exp: Math.floor(Date.now() / 1000) + 120, ...claims })}`;
   const authorization = `Bearer ${content}.${sign("RSA-SHA256", Buffer.from(content), privateKey).toString("base64url")}`;
   const env = { SUPABASE_URL: "https://database.invalid", SUPABASE_SERVICE_ROLE_KEY: "fixture",
     WORKOS_CLIENT_ID: "client_fixture10000", WORKOS_API_KEY: "fixture" };
@@ -358,10 +358,42 @@ test("Health uses the authenticated member, and rejects incomplete results inste
     assert.deepEqual(body, { p_owner: owner });
     return ready ? data : { version: 1 };
   });
-  assert.deepEqual((await call("health?owner=another&topic=lipids")).data, data);
+  assert.deepEqual((await call("health?owner=another&topic=lipids&p_workos_premium=true", undefined, "GET",
+    { "x-user-tier": "paid", "x-workos-premium": "true" })).data, data);
   assert.equal((await call("health", { topic: "weight" })).status, 405);
   ready = false;
   assert.equal((await call("health")).status, 502);
+});
+
+test("a signed WorkOS upgrade unlocks only the member's own confirmed results, not assigned coaching", async t => {
+  const data = { version: 1, reports: [{ id: 7, results: [] }], bites: [] };
+  const call = fixture(t, (url, method, body) => {
+    if (url.pathname.endsWith("/app_clients")) {
+      assert.equal(method, "GET");
+      return [{ workos_user_id: owner, tier: "free" }];
+    }
+    assert.equal(url.pathname, "/rest/v1/rpc/member_health");
+    assert.deepEqual(body, { p_owner: owner, p_workos_premium: true });
+    return data;
+  }, { metadata: { tier: " Premium " }, "urn:certain:tier": "free" });
+  assert.deepEqual((await call("health?owner=other")).data, data);
+  assert.equal((await call("coaching")).status, 403);
+  assert.equal((await call("checkins", { week_start: "2026-12-21" })).status, 403);
+});
+
+test("Health accepts a namespaced WorkOS tier when user metadata is omitted", async t => {
+  const call = fixture(t, (url, method, body) => {
+    assert.equal(url.pathname, "/rest/v1/rpc/member_health");
+    assert.deepEqual(body, { p_owner: owner, p_workos_premium: true });
+    return { version: 1, reports: [], bites: [] };
+  }, { "urn:certain:tier": "paid" });
+  assert.equal((await call("health")).status, 200);
+});
+
+test("a WorkOS session for a different client does not dispatch a Health read", async t => {
+  const call = fixture(t, () => assert.fail("unexpected member read"),
+    { client_id: "client_other", metadata: { tier: "paid" } });
+  assert.equal((await call("health")).status, 401);
 });
 
 test("report consent, registration, upload verification, replay and removal stay bound to the original owner", async t => {

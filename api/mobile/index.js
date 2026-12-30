@@ -24,6 +24,38 @@ function base64UrlToBuffer(input) {
   return Buffer.from(b64, "base64");
 }
 
+// Match the mobile WorkOS plan projection for report visibility, not coaching assignment.
+function hasHealthPremium(claims) {
+  const fields = new Map();
+  if (claims.metadata && typeof claims.metadata === "object" && !Array.isArray(claims.metadata)) {
+    for (const [name, value] of Object.entries(claims.metadata)) {
+      const key = name.toLowerCase();
+      if (value != null && (name === key || !fields.has(key))) fields.set(key, value);
+    }
+  }
+  const external = new Map();
+  if (typeof claims.external_id === "string") {
+    const raw = claims.external_id.trim().toLowerCase();
+    if (["paid", "premium", "coached", "free"].includes(raw)) external.set("tier", raw);
+    for (const part of raw.split(/[,;]/)) {
+      const pair = part.split(/[:=]/);
+      if (pair.length === 2) external.set(pair[0].trim(), pair[1].trim());
+    }
+  }
+  function field(...keys) {
+    for (const key of keys) {
+      const value = fields.get(key) ?? claims[key] ?? claims[`urn:certain:${key}`];
+      if (["string", "boolean", "number"].includes(typeof value) && String(value).trim()) {
+        return String(value).trim().toLowerCase();
+      }
+    }
+    for (const key of keys) if (external.get(key)) return external.get(key);
+  }
+  return ["paid", "premium", "member", "pro", "coached", "coaching", "private", "vip", "active"]
+    .includes(field("tier", "plan", "membership")) ||
+    ["true", "1", "yes", "active"].includes(field("paid", "is_paid", "premium", "coached", "is_coached"));
+}
+
 async function verifyWorkOSAccessToken(req) {
   const authHeader = req.headers.authorization || "";
   const match = authHeader.match(/^Bearer\s+([A-Za-z0-9\-._~+/]+=*)$/i);
@@ -74,8 +106,15 @@ async function verifyWorkOSAccessToken(req) {
   }
 
   const nowSeconds = Math.floor(Date.now() / 1000);
-  if (typeof payload.exp === "number" && payload.exp < nowSeconds - 30) {
+  if (!Number.isFinite(payload.exp) || payload.exp < nowSeconds - 30) {
     throw Object.assign(new Error("Session token has expired."), { status: 401 });
+  }
+  const audiences = (Array.isArray(payload.aud) ? payload.aud : [payload.aud])
+    .filter(a => typeof a === "string" && a.startsWith("client_"));
+  if ((payload.nbf != null && (!Number.isFinite(payload.nbf) || payload.nbf > nowSeconds + 30)) ||
+      (payload.client_id != null && payload.client_id !== clientId) ||
+      (audiences.length && !audiences.includes(clientId))) {
+    throw Object.assign(new Error("Session token does not match this application."), { status: 401 });
   }
 
   if (typeof payload.sub !== "string" || !/^user_[A-Za-z0-9]+$/.test(payload.sub)) {
@@ -88,6 +127,7 @@ async function verifyWorkOSAccessToken(req) {
 
   return {
     workosUserId: payload.sub,
+    healthPremium: hasHealthPremium(payload),
     email: String(payload.email || "").trim().toLowerCase() || null,
     name: String(payload.name || req.headers["x-user-name"] || "Certain Member").trim().slice(0, 120),
     tier: ["paid", "premium", "coached"].includes(jwtTier) ? "paid" : "free",
@@ -666,7 +706,10 @@ export default async function handler(req, res) {
     if (route === "health") {
       if (req.method !== "GET") return res.status(405).json({ error: "Use GET." });
       const data = await sbRest(sb, "rpc/member_health", {
-        method: "POST", body: { p_owner: identity.workosUserId },
+        method: "POST", body: {
+          p_owner: identity.workosUserId,
+          ...(identity.healthPremium ? { p_workos_premium: true } : {}),
+        },
       });
       if (data?.version !== 1 || !Array.isArray(data.reports) || !Array.isArray(data.bites)) {
         return res.status(502).json({ error: "Could not load Health. Please retry." });

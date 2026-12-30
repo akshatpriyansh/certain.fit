@@ -112,12 +112,40 @@ deletion from a shorter window.
 `GET /health` is an authenticated, no-store read, not a client-selectable
 topic filter. `public.member_health(text)` resolves the current authorised
 link. `reports` contains only the member’s uploaded, consented, original-backed,
-Coach-confirmed reports for a paid app account. Each has `id`, `report_date`
+Coach-confirmed reports for a Premium member. Each has `id`, `report_date`
 (nullable), `uploaded_date` and `results` (`test`, `value`, `unit` and
 `reference_range` as strings). Use the existing signed endpoint to open a
 file. Never return OCR or Coach notes. Compare by test date (upload date
 if missing), latest vs earliest by default. Don’t equate different units,
 missing tests, qualitative readings or unclear ranges with zero or normal.
+
+**Membership changes after sign-in.** The API verifies the WorkOS access
+token before reading Health. A paid database tier or a verified WorkOS
+Premium grant qualifies for report comparisons. The service derives
+`p_owner` and `p_workos_premium` from the verified identity, never from
+request parameters, preview settings or a tier header. Without a WorkOS
+grant the original one-argument RPC still uses the database tier alone.
+This read does not promote an account, assign a coach or authorize messaging
+or weekly check-ins. A subsequent Free token removes the WorkOS grant.
+Uploading a report, changing its status and supplying the confirmed test
+results are distinct operations.
+
+**Upgrade an installed section 33, not a fresh install.** First take a
+protected cloud backup and verify the isolated restore. Rehearse only the
+section from `-- Health reader upgrade:` to immediately before `-- Commit
+receipts` in `supabase/member-health.sql`. In one transaction install the
+two function definitions and their service-only grants, then `NOTIFY pgrst,
+'reload schema'` and commit. Never replay the tables, triggers or seed.
+Check both signatures, verify an unconfirmed or unlinked report is absent
+under both grants, and take and verify a new backup. Deploy the API after
+the database. For rollback revert the API first; the original one-argument
+call remains compatible.
+
+On Android and iOS, open **Health → Biomarkers** after confirming a
+consented report. Check a paid database member and an existing Free row
+with a verified Premium token. Check **Body** with just the starting
+weight and then with a newer measurement. Setup weight must not create a
+dated reading, populate a trend or complete a daily check-in.
 
 `bites` is the intersection of the assigned topics and the static catalogue.
 No selection, no bites. There is no generation, fallback topic, personal
