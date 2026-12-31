@@ -997,6 +997,38 @@ second account, opt-out, renewal and stale deliveries on disposable devices.
 For recovery, pause new registrations and dispatch, retain removal records
 and both outboxes and never replay jobs from a restore.
 
+### TestFlight shows connected but no alert arrives
+
+1. Distinguish registration, provider acceptance and display. **Coach alerts
+   connected** confirms a saved registration. A dispatch HTTP 200 means the
+   worker ran. CRM **Accepted** is `bool_or(state = 'sent')` across a
+   member's jobs, so the original Swift app can mask a failed beta delivery.
+   None of these proves an alert appeared on a particular iPhone.
+2. For the authorized test account and time window, join `coach_messages`
+   to `coach_message_outbox` by message ID, or `programme_alerts` to
+   `programme_push_outbox` by revision. Match the current device by owner,
+   environment, token and binding **inside SQL**. Return only times, counts,
+   enabled flags, environment, attempts and state. Never export tokens,
+   member identifiers, message bodies or raw provider responses. TestFlight
+   uses `apns-production` (`fit.certain.mobile.beta`); `production`
+   (`fit.certain.app`) is a separate device registration.
+3. For one authorized private test, note the send time. In **Vercel >
+   certain-fit > Production > Logs**, filter the time window and
+   `/api/mobile/coach-messages/dispatch` for `APNs rejected`. For programme
+   releases use `/api/mobile/programme-push/dispatch`; for scheduled retries
+   use `/api/mobile/keepalive`. Match the topic and environment before
+   interpreting the HTTP status and allowlisted Apple reason. `Unknown` or
+   `Unreadable` does not identify the cause. Older drops have no stored
+   reason. Do not replay the outbox or resend to a group to investigate.
+4. `TopicDisallowed` calls for checking the APNs signing key's topic access
+   in Apple Developer. `DeviceTokenNotForTopic` calls for matching the
+   installed app's bundle and token to the request topic. Do not substitute
+   the Swift topic for the beta. `BadDeviceToken` or HTTP 410 invalidates
+   the matching registration; check the signed APS environment and save
+   alerts again on that phone. For a `sent` beta row, check iOS notification
+   permissions, Focus and Scheduled Summary, then confirm a new alert on
+   the locked phone and that tapping it opens the correct signed-in item.
+
 ## Coach programme notifications
 
 The CRM optionally uses `publish_coach_programme_alert` instead of the

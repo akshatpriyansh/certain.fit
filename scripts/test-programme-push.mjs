@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
+import { EventEmitter } from "node:events";
 import test from "node:test";
-import { authorizedWorker, coachPayload, deliverProgrammePushes, registerProgrammeDevice } from "../lib/programme-push.js";
+import { authorizedWorker, coachPayload, deliverProgrammePushes, registerProgrammeDevice, sendProgrammePush } from "../lib/programme-push.js";
 import { firebaseAccess, firebaseSend, mobilePayload } from "../lib/mobile-push.js";
 
 test("device registration uses the authenticated owner and revocation also scopes to the binding", async () => {
@@ -161,6 +162,43 @@ test("beta APNs and FCM carry the same bound route, not private coach text or a 
     finished.sort(),
     jobs.map((j) => [j.environment, j.lease, j.environment === "fcm" ? "unregistered" : "sent"]).sort(),
   );
+});
+
+test("APNs targets the correct app and reports only a safe reason for a rejected beta alert", async t => {
+  const warnings = t.mock.method(console, "warn", () => {});
+  const job = { environment: "apns-production", token: "cd".repeat(32), message_id: crypto.randomUUID(),
+    binding: crypto.randomUUID(), kind: "private", body: "private coach text" };
+  function send(environment, status, body) {
+    return sendProgrammePush({ ...job, environment }, "private-provider-token", host => {
+      assert.equal(host, "https://api.push.apple.com");
+      return Object.assign(new EventEmitter(), {
+        setTimeout() {}, destroy() {},
+        request(headers) {
+          assert.equal(headers["apns-topic"], environment === "production" ? "fit.certain.app" : "fit.certain.mobile.beta");
+          assert.equal(headers[":path"], `/3/device/${job.token}`);
+          const request = new EventEmitter();
+          request.end = data => {
+            assert.ok(!data.includes(job.body));
+            request.emit("response", { ":status": status });
+            request.emit("data", body);
+            request.emit("end");
+          };
+          return request;
+        },
+      });
+    });
+  }
+  assert.equal(await send("production", 200, ""), "sent");
+  assert.equal(await send(job.environment, 400, JSON.stringify({ reason: "TopicDisallowed", token: job.token })), "dropped");
+  assert.equal(await send(job.environment, 400, JSON.stringify({ reason: "BadDeviceToken" })), "unregistered");
+  assert.equal(await send(job.environment, 503, JSON.stringify({ reason: job.token })), "retry");
+  assert.equal(await send(job.environment, 500, job.body), "retry");
+  assert.deepEqual(warnings.mock.calls.map(c => c.arguments), [
+    ["APNs rejected fit.certain.mobile.beta apns-production HTTP 400: TopicDisallowed"],
+    ["APNs rejected fit.certain.mobile.beta apns-production HTTP 400: BadDeviceToken"],
+    ["APNs rejected fit.certain.mobile.beta apns-production HTTP 503: Unknown"],
+    ["APNs rejected fit.certain.mobile.beta apns-production HTTP 500: Unreadable"],
+  ]);
 });
 
 test("Android sender exchanges the current request identity for a scoped short-lived token and verifies FCM receipts", async () => {
