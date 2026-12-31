@@ -618,6 +618,53 @@ test("a failed cloud removal stays hidden in both timelines, retries by identity
   assert.equal(removals, 2);
 });
 
+test("beta signup creates once, accepts a member opting out of a coach habit and binds only the signed-in phone", async t => {
+  const previous = process.env.CERTAIN_FCM_PROJECT_NUMBER;
+  process.env.CERTAIN_FCM_PROJECT_NUMBER = "12345678";
+  t.after(() => {
+    if (previous === undefined) delete process.env.CERTAIN_FCM_PROJECT_NUMBER;
+    else process.env.CERTAIN_FCM_PROJECT_NUMBER = previous;
+  });
+  const binding = randomUUID(), phone = randomUUID();
+  const headers = { "x-certain-app-build": "android-beta.11", "x-certain-installation": phone, "x-certain-day": "2026-12-23" };
+  const record = { workos_user_id: owner, tier: "free" };
+  const removed = { key: `coach:${randomUUID()}`, removed: true, category: "Consistency", title: "", started_on: "2025-01-01" };
+  let creates = 0, calls = 0;
+  const call = fixture(t, (url, method, body) => {
+    if (url.pathname.endsWith("/app_clients")) return creates ? [record] : [];
+    if (url.pathname.endsWith("/create_mobile_member")) {
+      creates++;
+      assert.equal(body.p_owner, owner);
+      assert.equal(body.p_day, "2026-12-23");
+      return record;
+    }
+    if (url.pathname.endsWith("/sync_habits")) {
+      assert.deepEqual(body.registrations, [removed]);
+      return { habits: [removed], entries: [], accepted: 1, cursor: 0, more: false };
+    }
+    if (url.pathname.endsWith("/mobile_push_device")) {
+      assert.equal(method, "POST");
+      assert.equal(body.p_owner, owner);
+      assert.equal(body.p_installation, phone);
+      assert.equal(body.p_binding, binding);
+      calls++;
+      return body.p_token ? { binding, bound: true } : { binding, removed: true };
+    }
+    return [];
+  });
+  for (let i = 0; i < 2; i++) assert.equal((await call("onboarding", undefined, "GET", headers)).data.mobile_push_version, 1);
+  assert.equal(creates, 1);
+  assert.equal((await call("sync/habits", { habits: [removed], entries: [], cursor: 0 })).status, 200);
+  const registration = { binding, provider: "fcm", token: "fixture:" + "A".repeat(80), workos_user_id: "other",
+    preferences: { private: true, announcement: true, programme: false } };
+  assert.equal((await call("delivery/device", registration, "PUT", headers)).data.bound, true);
+  assert.equal((await call("delivery/device", registration, "PUT", { ...headers, "x-certain-app-build": "ios-beta.11" })).status, 400);
+  assert.equal((await call("delivery/device", registration, "PUT", { ...headers, authorization: "" })).status, 401);
+  assert.equal((await call("delivery/device", { binding }, "DELETE", headers)).data.removed, true);
+  assert.equal(calls, 2);
+  assert.equal((await call("delivery/validate", {})).status, 403);
+});
+
 test("habit sync uses the signed-in owner for both tiers and only acknowledges a complete batch", async t => {
   const habit = { key: `personal:${randomUUID()}`, title: "Morning walk", category: "Movement",
     started_on: "2026-01-07", removed: false };

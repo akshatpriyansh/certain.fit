@@ -943,6 +943,60 @@ objects use the same flat owner hash prefix as account deletion, then
 `coach-awards.sql`. Never run delivery workers on restored data. Release
 the API before the iPhone reader and activate the CRM editor last.
 
+## Beta member habits and notifications (sections 35 and 36)
+
+The iOS and Android member apps identify their build with `X-Certain-App-Build`
+(`ios-beta.N` or `android-beta.N`) and send their calendar day in
+`X-Certain-Day`. Only `create_mobile_member`'s successful insert creates
+`Check-in weight in the morning` and `10 min walk after dinner`. They use
+the existing Training and Movement keys so older clients can read the
+catalogue. An empty list, zero cursor, fresh phone, repeated signup request
+or new programme is **not** a signal to add defaults. Never backfill them.
+
+`POST /sync/habits` returns the whole registration catalogue and paged
+history. A member can remove a coach, starter or personal key. Preserve the
+removal across stale uploads, login and programme revisions. Use a fresh
+assignment ID for a genuinely new assignment. An explicit non-coach edit
+can set `edit: true`; an older queued check-in must not rename it. Retired
+days remain stored but do not appear in active sync. Do not purge legacy
+personal UUIDs. Swift used four such IDs for the original default set.
+Only an unambiguous set is eligible for automatic reconciliation. A blank
+removal can complete the four only if the three exact matches and that
+removal are the entire same-day group, each in its original category,
+and the matching four stable keys exist.
+The private practice reads `member_habits` and `member_habit_marks` through
+`member_links`. Show current published assignments and active registrations
+even without check-ins. Never convert these rows into publishable drafts.
+
+Onboarding advertises `mobile_push_version: 1` for a configured beta provider.
+This does not enable device handoff. With OS consent send authenticated
+`PUT /delivery/device` with the installation UUID in `X-Certain-Installation`
+and `{binding, provider, token, preferences: {programme, announcement, private}}`.
+The three preferences are independent booleans. Providers are `apns-production`,
+`apns-sandbox` and `fcm`. Refresh opted-in devices on launch and token change.
+On opt-out or sign-out, `DELETE /delivery/device` with `{binding}` on the
+same account and installation. A registration receipt is not delivery.
+
+Both queues retain their existing leases, preference checks and finish
+receipts. The original Swift topic is unchanged. The separate beta's
+generic alert carries only `kind`, `reference` and `binding` as routing
+data. Reject a different binding. Open content from the signed-in feed,
+never the push. Programme references are release revisions, not plan
+versions. Android uses the `coach` channel and a short-lived credential
+from the production Vercel OIDC identity; `CERTAIN_FCM_PROJECT_NUMBER`
+is production-only. Never put a sender key in the app.
+
+**Rollout:** verify a full database and storage backup and rehearse
+`scripts/mobile-rollout.mjs` in an isolated PGlite restore. Its `migration()`
+combines only the updated `sync_habits` function with `member-habits.sql`
+and `mobile-push.sql` in one transaction. Verify a fresh post-migration
+backup before releasing the hosted API, private CRM and then the clients.
+The dispatcher-only `POST /delivery/validate` uses Firebase validation
+mode and never accepts a destination from the caller. Test sign-out, a
+second account, opt-out, renewal and stale deliveries on disposable devices.
+For recovery, pause new registrations and dispatch, retain removal records
+and both outboxes and never replay jobs from a restore.
+
 ## Coach programme notifications
 
 The CRM optionally uses `publish_coach_programme_alert` instead of the

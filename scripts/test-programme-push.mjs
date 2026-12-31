@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import test from "node:test";
 import { authorizedWorker, coachPayload, deliverProgrammePushes, registerProgrammeDevice } from "../lib/programme-push.js";
+import { firebaseAccess, firebaseSend, mobilePayload } from "../lib/mobile-push.js";
 
 test("device registration uses the authenticated owner and revocation also scopes to the binding", async () => {
   const calls = [];
@@ -47,8 +48,8 @@ test("a private alert only carries the generic copy and a per-member opaque rout
   const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
   const batch = crypto.randomUUID(), lease = crypto.randomUUID();
   const result = await deliverProgrammePushes(async (path, { body }) => {
-    if (path === "rpc/claim_coach_messages") {
-      assert.deepEqual(body, { p_batch: batch });
+    if (path === "rpc/claim_mobile_notifications") {
+      assert.deepEqual(body, { p_messages: true, p_batch: batch, p_revision: null });
       return [{ ...direct, lease }];
     }
     assert.equal(path, "rpc/finish_coach_message");
@@ -74,8 +75,9 @@ test("dispatch only claims the specified release and records each device's own o
     { revision: 42, environment: "production", token: tokenB, lease: "claim-b" }];
   const finished = [];
   const rest = async (path, { body }) => {
-    if (path === "rpc/claim_programme_pushes") {
+    if (path === "rpc/claim_mobile_notifications") {
       assert.equal(body.p_revision, 42);
+      assert.equal(body.p_messages, false);
       return jobs;
     }
     assert.equal(path, "rpc/finish_programme_push");
@@ -91,4 +93,103 @@ test("dispatch only claims the specified release and records each device's own o
   });
   assert.deepEqual(result, { configured: true, attempted: 2, accepted: 1 });
   assert.deepEqual(finished.map(job => [job.p_lease, job.p_result]), [["claim-a", "sent"], ["claim-b", "retry"]]);
+});
+
+test("beta APNs and FCM carry the same bound route, not private coach text or a member ID", async () => {
+  const message = {
+    environment: "apns-production",
+    message_id: crypto.randomUUID(),
+    kind: "award",
+    binding: crypto.randomUUID(),
+    token: "ab".repeat(32),
+    body: "PRIVATE",
+    workos_user_id: "user_Secret",
+  };
+  const apple = mobilePayload(message);
+  const android = mobilePayload({ ...message, environment: "fcm" }).message;
+  const data = { kind: "private", reference: message.message_id, binding: message.binding };
+  assert.deepEqual(android.data, data);
+  assert.deepEqual(apple, {
+    ...data,
+    aps: { alert: android.notification, sound: "default", "thread-id": "coach-private" },
+  });
+  assert.doesNotMatch(JSON.stringify([apple, android]), /PRIVATE|user_Secret/);
+  assert.equal(mobilePayload({ ...message, message_id: null, revision: 55 }).reference, "55");
+  assert.throws(() => mobilePayload({ ...message, binding: null }));
+
+  const finished = [];
+  const jobs = ["fcm", "fcm", "apns-production"].map((environment) => ({
+    ...message,
+    environment,
+    lease: crypto.randomUUID(),
+  }));
+  let exchanges = 0;
+  const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const result = await deliverProgrammePushes(
+    async (path, { body }) => {
+      if (path === "rpc/claim_mobile_notifications") return jobs;
+      assert.equal(path, "rpc/finish_coach_message");
+      finished.push([body.p_environment, body.p_lease, body.p_result]);
+    },
+    null,
+    {
+      messageBatch: crypto.randomUUID(),
+      env: {
+        CERTAIN_APNS_TEAM_ID: "TEST",
+        CERTAIN_APNS_KEY_ID: "KEY",
+        CERTAIN_APNS_PRIVATE_KEY: privateKey.export({ type: "pkcs8", format: "pem" }),
+        CERTAIN_FCM_PROJECT_NUMBER: "12345678",
+      },
+      authorize: async () => {
+        exchanges++;
+        return "fixture";
+      },
+      sendAndroid: async ({ message }, token) => {
+        assert.equal(token, "fixture");
+        assert.deepEqual(message.data, data);
+        return "unregistered";
+      },
+      send: async (job) => {
+        assert.equal(job.environment, "apns-production");
+        return "sent";
+      },
+    },
+  );
+  assert.deepEqual(result, { configured: true, attempted: 3, accepted: 1 });
+  assert.equal(exchanges, 1);
+  assert.deepEqual(
+    finished.sort(),
+    jobs.map((j) => [j.environment, j.lease, j.environment === "fcm" ? "unregistered" : "sent"]).sort(),
+  );
+});
+
+test("Android sender exchanges the current request identity for a scoped short-lived token and verifies FCM receipts", async () => {
+  const access = await firebaseAccess(
+    { CERTAIN_FCM_PROJECT_NUMBER: "12345678" },
+    async (url, options) => {
+      assert.equal(options.redirect, "error");
+      const body = JSON.parse(options.body);
+      if (url === "https://sts.googleapis.com/v1/token") {
+        assert.equal(body.subjectToken, "identity");
+        assert.match(body.audience, /projects\/12345678\/.*providers\/vercel-production$/);
+        return Response.json({ access_token: "federated" });
+      }
+      assert.match(url, /^https:\/\/iamcredentials.googleapis.com\/.*:generateAccessToken$/);
+      assert.equal(options.headers.Authorization, "Bearer federated");
+      assert.deepEqual(body.scope, ["https://www.googleapis.com/auth/firebase.messaging"]);
+      return Response.json({ accessToken: "scoped" });
+    },
+    async () => "identity",
+  );
+  assert.equal(access, "scoped");
+  for (const [status, body, expected] of [
+    [200, { name: "projects/certain-health-ca067/messages/ok" }, "sent"],
+    [200, { name: "projects/wrong/messages/ok" }, "retry"],
+    [404, { error: { details: [{ errorCode: "UNREGISTERED" }] } }, "unregistered"],
+    [503, {}, "retry"],
+  ])
+    assert.equal(
+      await firebaseSend({ validateOnly: true }, access, async () => Response.json(body, { status })),
+      expected,
+    );
 });

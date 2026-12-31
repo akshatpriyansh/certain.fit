@@ -12,6 +12,7 @@ import { foodService, runFoodJobs } from "../../lib/food-provider.js";
 import { hostedLunaDiagnostics } from "../../lib/luna-diagnostics.js";
 import { mealPlannerEnabled, mealPlannerRequest } from "../../lib/meal-planner.js";
 import { authorizedWorker, deliverProgrammePushes, registerProgrammeDevice } from "../../lib/programme-push.js";
+import { firebaseAccess, firebaseSend, mobileDevice, mobilePushReady } from "../../lib/mobile-push.js";
 
 const MAX_REPORT_BYTES = 25 * 1024 * 1024;
 const ALLOWED_MIME_TYPES = new Set(["application/pdf", "image/png", "image/jpeg"]);
@@ -127,6 +128,8 @@ async function verifyWorkOSAccessToken(req) {
 
   return {
     workosUserId: payload.sub,
+    mobilePlatform: /^(ios|android)-beta\.\d{1,9}$/.exec(req.headers["x-certain-app-build"] || "")?.[1],
+    localDay: req.headers["x-certain-day"],
     healthPremium: hasHealthPremium(payload),
     email: String(payload.email || "").trim().toLowerCase() || null,
     name: String(payload.name || req.headers["x-user-name"] || "Certain Member").trim().slice(0, 120),
@@ -167,6 +170,18 @@ async function ensureClientRow(sb, identity, select = "*") {
   const existing = await sbRest(sb, `app_clients?workos_user_id=eq.${uid}&limit=1&select=${select}`);
   if (Array.isArray(existing) && existing.length > 0) {
     return existing[0];
+  }
+
+  if (identity.mobilePlatform) {
+    const localDay = identity.localDay ? day(identity.localDay) : new Date().toISOString().slice(0, 10);
+    const client = await sbRest(sb, "rpc/create_mobile_member", {
+      method: "POST",
+      body: { p_owner: identity.workosUserId, p_email: identity.email, p_name: identity.name,
+        p_tier: identity.tier, p_day: localDay },
+    });
+    if (client?.workos_user_id !== identity.workosUserId)
+      throw Object.assign(new Error("Could not confirm the app account."), { status: 502 });
+    return client;
   }
 
   const inserted = await sbRest(sb, "app_clients?on_conflict=workos_user_id", {
@@ -675,6 +690,13 @@ export default async function handler(req, res) {
   const diagnostics = owner => hostedLunaDiagnostics(foodRest, owner, waitUntil);
   const runJobs = (owner, batch) => runFoodJobs(foodRest, owner, batch, process.env, fetch, diagnostics(owner));
   try {
+    if (route === "delivery/validate") {
+      if (req.method !== "POST" || !authorizedWorker(req.headers.authorization, process.env.CERTAIN_PUSH_DISPATCH_SECRET))
+        return res.status(403).json({ error: "Worker authorization required." });
+      const test = { validateOnly: true, message: { topic: "certain-beta-validation-only", data: { type: "refresh" } } };
+      const result = await firebaseSend(test, await firebaseAccess());
+      return res.status(result === "sent" ? 200 : 503).json({ validated: result === "sent" });
+    }
     if (route === "programme-push/dispatch" || route === "coach-messages/dispatch") {
       if (req.method !== "POST" || !authorizedWorker(req.headers.authorization, process.env.CERTAIN_PUSH_DISPATCH_SECRET)) {
         return res.status(403).json({ error: "Worker authorization required." });
@@ -783,6 +805,12 @@ export default async function handler(req, res) {
       return res.status(200).json({ id: receipt.id, opened_at: receipt.opened_at });
     }
 
+    if (route === "delivery/device") {
+      if (!["PUT", "DELETE"].includes(req.method)) return res.status(405).json({ error: "Use PUT or DELETE." });
+      const result = await mobileDevice(foodRest, identity, req.headers["x-certain-installation"], req.method, parseJsonBody(req));
+      return res.status(200).json(result);
+    }
+
     if (route === "programme-push/device") {
       if (!["PUT", "DELETE"].includes(req.method)) return res.status(405).json({ error: "Use PUT or DELETE." });
       try {
@@ -879,6 +907,7 @@ export default async function handler(req, res) {
     if (route === "onboarding" && req.method === "GET") {
       const clientRow = await ensureClientRow(sb, identity);
       const state = await memberState(clientRow);
+      if (mobilePushReady(identity.mobilePlatform)) state.mobile_push_version = 1;
       if (req.headers["x-certain-coach-messages"] === "1") state.coach_messages_version = 1;
       if (req.headers["x-certain-coach-threads"] === "1") state.coach_threads_version = 1;
       if (req.headers["x-certain-programme-updates"] === "1" && process.env.CERTAIN_PROGRAMME_ALERTS === "1") {

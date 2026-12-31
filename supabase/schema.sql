@@ -474,9 +474,12 @@ BEGIN
   WHERE NOT h.removed AND (excluded.removed OR excluded.started_on<h.started_on
     OR (h.habit_key LIKE 'coach:%' AND h.title<>excluded.title));
 
-  DELETE FROM public.app_habit_days d USING public.app_habits h
-    WHERE h.workos_user_id=owner_id AND h.removed AND h.id=d.habit_id
-      AND EXISTS (SELECT FROM jsonb_array_elements(registrations) r WHERE r->>'key'=h.habit_key);
+  -- A check-in also registers its habit. Only an explicit edit may rename it.
+  UPDATE public.app_habits h SET title=r.title, category=r.category
+    FROM jsonb_to_recordset(registrations) r(key TEXT,title TEXT,category TEXT,edit BOOLEAN)
+    WHERE r.edit AND h.workos_user_id=owner_id AND h.habit_key=r.key
+      AND NOT h.removed AND h.habit_key NOT LIKE 'coach:%'
+      AND (h.title,h.category) IS DISTINCT FROM (r.title,r.category);
 
   IF EXISTS (SELECT FROM jsonb_array_elements(edits) e
              WHERE NOT EXISTS (SELECT FROM public.app_habits h
@@ -501,7 +504,7 @@ BEGIN
   WITH page AS (
     SELECT h.habit_key AS key,d.day,d.kind,d.value,d.stamp,d.revision
       FROM public.app_habits h JOIN public.app_habit_days d ON d.habit_id=h.id
-      WHERE h.workos_user_id=owner_id AND d.revision>after_revision
+      WHERE h.workos_user_id=owner_id AND d.revision>after_revision AND NOT h.removed
       ORDER BY d.revision LIMIT 500
   ), changes AS (
     SELECT * FROM page
@@ -510,7 +513,7 @@ BEGIN
       FROM jsonb_to_recordset(edits) e(key TEXT,day DATE,kind TEXT)
       JOIN public.app_habits h ON h.workos_user_id=owner_id AND h.habit_key=e.key
       JOIN public.app_habit_days d ON d.habit_id=h.id AND d.day=e.day AND d.kind=e.kind
-      WHERE NOT EXISTS (SELECT FROM page p WHERE p.key=e.key AND p.day=e.day AND p.kind=e.kind)
+      WHERE NOT h.removed AND NOT EXISTS (SELECT FROM page p WHERE p.key=e.key AND p.day=e.day AND p.kind=e.kind)
   )
   SELECT jsonb_build_object(
     'habits',catalog,

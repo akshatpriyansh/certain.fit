@@ -348,3 +348,127 @@ test("an announcement fans out once per linked account, while private text never
   assert.equal(await value("SELECT count(*)::int FROM certain_crm.sent_messages"),0);
   await assert.rejects(publish("private",[1]),{code:"23514"});
 });
+
+test("the first login opens one linked Onboarding case without ever failing the login", async t => {
+  const pg = await PGlite.create();
+  t.after(() => pg.close());
+  await pg.exec(`CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;
+    CREATE SCHEMA storage;
+    CREATE TABLE storage.buckets(id text PRIMARY KEY,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);`);
+  for (const name of ["schema", "programme-notifications", "coach-identity", "coach-roster-read", "coach-daily-read",
+    "weight-pilot", "coach-store", "coach-transcript-retention", "coach-automatic", "member-activity", "coach-messages",
+    "coach-signup-admission", "coach-login-admission", "member-habits"]) {
+    await pg.exec(readFileSync(new URL(`../supabase/${name}.sql`, import.meta.url), "utf8"));
+  }
+  const value = async (sql, params) => Object.values((await pg.query(sql, params)).rows[0])[0];
+  const cases = async () => (await pg.query(`SELECT workos_user_id FROM certain_crm.member_links ORDER BY client_id`))
+    .rows.map(r => r.workos_user_id);
+  const login = (uid, name = "Member", email = null) => pg.query(`INSERT INTO public.app_clients(workos_user_id,name,email)
+    VALUES ($1,$2,$3) ON CONFLICT (workos_user_id) DO NOTHING`, [uid, name, email]);
+  const sweep = async () => {
+    await pg.exec("SET ROLE certain_coach");
+    try { return await value("SELECT certain_crm.admit_signups()"); } finally { await pg.exec("RESET ROLE"); }
+  };
+  await pg.exec(`INSERT INTO public.app_clients(workos_user_id,name,email) VALUES
+      ('user_Old','Existing','old@example.test'),('user_Coach','Coach','coach@example.test');
+    INSERT INTO certain_private.coaches(workos_user_id,active) VALUES ('user_Coach',true);
+    INSERT INTO certain_private.clients(client_uid,legacy_client_id,client_code,workos_user_id,status,revision)
+      VALUES (repeat('a',32),1,'C001','user_Old','active',1);
+    INSERT INTO certain_private.user_coach(client_uid,coach_id) SELECT repeat('a',32),coach_id FROM certain_private.coaches;
+    INSERT INTO certain_crm.clients(id,client_code,name,email,workos_user_id,start_date,created_at,updated_at)
+      VALUES (1,'C001','Existing','old@example.test','user_Old','2026-12-01','now','now'),
+             (2,'C002','Walk-in','walkin@example.test',NULL,'2026-12-01','now','now');
+    SELECT setval(pg_get_serial_sequence('certain_crm.clients','id'),2);
+    INSERT INTO certain_crm.coach_clients(client_id,client_uid) VALUES (1,repeat('a',32));
+    INSERT INTO certain_crm.practice(coach_id,source_sha256) SELECT coach_id,repeat('c',64) FROM certain_private.coaches;
+    INSERT INTO certain_private.weight_pilots(subject_hash,state) VALUES(sha256(convert_to('user_Pilot','UTF8')),'active');`);
+  for (const role of ["anon", "authenticated", "service_role"]) {
+    await pg.exec(`SET ROLE ${role}`);
+    for (const fn of ["admit_signups()", "admit_member('user_Old')"]) {
+      await assert.rejects(pg.query(`SELECT certain_crm.${fn}`), { code: "42501" });
+    }
+    await pg.exec("RESET ROLE");
+  }
+
+  await login("user_New", " Aakriti ", "Aakriti@Example.test");
+  const [row] = (await pg.query(`SELECT c.name,c.email,c.status,c.client_code,c.setup_completed_at,o.status AS intake
+    FROM certain_crm.clients c JOIN certain_crm.onboarding_sessions o ON o.client_id=c.id
+    WHERE c.workos_user_id='user_New'`)).rows;
+  assert.deepEqual(row, { name: "Aakriti", email: "aakriti@example.test", status: "active", client_code: "C003",
+    setup_completed_at: null, intake: "in_progress" });
+  await login("user_New");
+  for (const [uid, name, email] of [["user_Pilot", "Pilot"], ["user_Same", "Walk-in", "WALKIN@example.test"]]) {
+    await login(uid, name, email);
+  }
+  assert.equal(await sweep(), 0);
+  assert.deepEqual(await cases(), ["user_Old", "user_New"]);
+  assert.equal(await value("SELECT certain_crm.practice_ready()"), true);
+  await pg.exec("SET ROLE certain_coach");
+  assert.deepEqual((await value("SELECT certain_crm.automatic_updates(0)")).members.map(m => m.workos_user_id),
+    ["user_Old", "user_New"]);
+  await pg.exec("RESET ROLE");
+  assert.deepEqual((await pg.query(`SELECT h.entity,h.cursor::int,h.delta->>'workos_user_id' AS member FROM certain_private.changes h
+    JOIN certain_private.clients s USING(client_uid) WHERE s.workos_user_id='user_New' ORDER BY h.cursor`)).rows,
+    [{ entity: "client_binding", cursor: 1, member: null }, { entity: "user_coach", cursor: 2, member: null },
+     { entity: "client_binding", cursor: 3, member: "user_New" }]);
+
+  // A failed admission must not fail the login; the Coach worker's sweep then admits the account.
+  await pg.exec("ALTER TABLE certain_crm.onboarding_sessions RENAME TO onboarding_hidden");
+  await login("user_Later");
+  assert.equal(await value("SELECT count(*)::int FROM public.app_clients WHERE workos_user_id='user_Later'"), 1);
+  assert.deepEqual(await cases(), ["user_Old", "user_New"]);
+  await pg.exec("ALTER TABLE certain_crm.onboarding_hidden RENAME TO onboarding_sessions");
+  assert.equal(await sweep(), 1);
+  assert.deepEqual(await cases(), ["user_Old", "user_New", "user_Later"]);
+
+  // Closed practice: the login succeeds, nothing is admitted until the coach is active again.
+  await pg.exec("UPDATE certain_private.coaches SET active=false");
+  await login("user_Closed");
+  assert.equal(await sweep(), 0);
+  await pg.exec("UPDATE certain_private.coaches SET active=true");
+  assert.equal(await sweep(), 1);
+
+  // Only the transaction that creates the account may seed defaults.
+  const signup = uid => value("SELECT public.create_mobile_member($1,null,'Member','free',current_date)", [uid]);
+  const catalogue = uid => pg.query("SELECT title,removed FROM certain_crm.member_habits WHERE workos_user_id=$1 ORDER BY title", [uid]);
+  const sync = (habits, entries = []) => value("SELECT public.sync_habits('user_Beta',$1,$2,0)",
+    [JSON.stringify(habits), JSON.stringify(entries)]);
+  await pg.exec("GRANT SELECT, UPDATE ON public.app_clients TO service_role; SET ROLE service_role");
+  await signup("user_Old");
+  await signup("user_Beta");
+  await signup("user_Beta");
+  await assert.rejects(catalogue("user_Beta"), { code: "42501" });
+  await pg.exec("RESET ROLE; SET ROLE certain_coach");
+  assert.deepEqual((await catalogue("user_Old")).rows, []);
+  assert.deepEqual((await catalogue("user_Beta")).rows.map(h => h.title).sort(),
+    ["10 min walk after dinner","Check-in weight in the morning"]);
+  await assert.rejects(signup("user_Other"), { code: "42501" });
+  await pg.exec("RESET ROLE; SET ROLE service_role");
+  const { habits } = await sync([]);
+  const custom = { ...habits[0], key: `personal:${crypto.randomUUID()}`, title: "Reading" };
+  const assigned = { ...habits[1], key: `coach:${crypto.randomUUID()}`, title: "Assigned" };
+  const mark = { key: custom.key, day: custom.started_on, kind: "day", value: "done", stamp: 1 };
+  await sync([custom, assigned], [mark]);
+  await sync([{ ...custom, title: "Study", edit: true }]);
+  await sync([custom], [mark]);
+  await pg.exec("RESET ROLE; SET ROLE certain_coach");
+  assert.ok((await catalogue("user_Beta")).rows.some(h => h.title === "Study"));
+  assert.equal(await value("SELECT count(*) FROM certain_crm.member_habit_marks WHERE workos_user_id='user_Beta'"), 1);
+  await pg.exec("RESET ROLE; SET ROLE service_role");
+  await sync([...habits, custom, assigned].map(h => ({ ...h, title: "", removed: true })));
+  await signup("user_Beta");
+  const again = await sync([...habits, custom, assigned], [mark]);
+  assert.equal(again.habits.length, 4);
+  assert.ok(again.habits.every(h => h.removed));
+  assert.deepEqual(again.entries, []);
+  await pg.exec("RESET ROLE; SET ROLE certain_coach");
+  assert.ok((await catalogue("user_Beta")).rows.every(h => h.removed));
+  await pg.exec("RESET ROLE");
+
+  // An archived case is never re-admitted, and an erased member cannot return.
+  await pg.exec("UPDATE certain_crm.clients SET status='archived' WHERE workos_user_id='user_New'");
+  assert.equal(await sweep(), 0);
+  await pg.exec("DELETE FROM public.app_clients WHERE workos_user_id='user_New'");
+  assert.equal(await value("SELECT count(*)::int FROM certain_crm.clients WHERE email='aakriti@example.test'"), 0);
+  await assert.rejects(login("user_New"), { code: "PT410" });
+});
