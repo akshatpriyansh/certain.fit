@@ -16,7 +16,7 @@ import "./client-app.css";
 import "./nutrition/nutrition.css";
 
 const navigation = [
-  { path: "/app", label: "Home", icon: House },
+  { path: "/app", label: "Today", icon: House },
   { path: "/app/workouts", label: "Workouts", icon: Dumbbell },
   { path: "/app/programme", label: "Programme", icon: ClipboardList },
   { path: "/app/nutrition", label: "Nutrition", icon: Utensils },

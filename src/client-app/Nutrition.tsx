@@ -1176,7 +1176,7 @@ export default function Nutrition({ diary, changeDiary, coachPlan = null, onClos
     return <div className="nt-page nt-meal-placeholder">
       {!destination ? <p role="status">Opening meal…</p> :
         <p role="alert">Your plan has changed. Choose a meal from today’s plan.</p>}
-      <button type="button" className="ca-button" onClick={onCloseMealSheet}>Back to Home</button>
+      <button type="button" className="ca-button" onClick={onCloseMealSheet}>Back to Today</button>
     </div>;
   }
 
