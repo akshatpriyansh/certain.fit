@@ -997,6 +997,47 @@ second account, opt-out, renewal and stale deliveries on disposable devices.
 For recovery, pause new registrations and dispatch, retain removal records
 and both outboxes and never replay jobs from a restore.
 
+### Configure the TestFlight APNs sender
+
+**Why separate keys:** Apple returned HTTP 400 `TopicDisallowed` for
+`fit.certain.mobile.beta` while accepting the same publication for
+`fit.certain.app`. Push Notifications was enabled on the beta App ID and
+the signed app had a production APS entitlement. These are separate from
+the provider key's permission to publish to that topic. Changing phone
+settings, rotating the app certificate or rebuilding TestFlight cannot
+extend the key's permissions.
+
+1. From `CertainMobile`, load the authorized App Store Connect profile
+   and run `node tools/apple-beta.mjs` **without** `--register`. Verify
+   `PUSH_NOTIFICATIONS` on the beta App ID and the separate TestFlight
+   record. The App Store Connect API key is **not** an APNs signing key.
+2. An Account Holder or Admin opens [Apple Developer > Keys](https://developer.apple.com/account/resources/keys/list)
+   on the same team. For a new key choose **+ > Apple Push Notifications
+   service > Configure > Production > Topic Specific**. Select exactly
+   `fit.certain.mobile.beta`, not the widget or Swift app. Confirm, then
+   download once. Preserve the original in protected key storage. Never
+   paste a private key into chat, a command argument or a repository file.
+   Do not revoke the working Swift key.
+3. In Vercel `certain-health/certain-fit`, add **Production-only, sensitive**
+   `CERTAIN_APNS_BETA_KEY_ID` and `CERTAIN_APNS_BETA_PRIVATE_KEY` as a pair
+   from this APNs key. Use the matching ID and complete PKCS#8 PEM via
+   protected input. Retain `CERTAIN_APNS_TEAM_ID` and the original
+   `CERTAIN_APNS_KEY_ID` / `CERTAIN_APNS_PRIVATE_KEY`. Confirm names and
+   scope only. The new pair applies only to `apns-production`. Never send
+   sandbox traffic with this production key. A missing beta pair disables
+   TestFlight registration; a claimed beta job requests retry rather than
+   using the Swift key. Retries are bounded, not an indefinite hold.
+4. Before releasing, run `node --test scripts/test-programme-push.mjs scripts/test-coaching.mjs`
+   and the hosted release checks. Push the reviewed revision to `main` and
+   deploy that clean revision with `vercel --prod --yes` **after** saving
+   both variables. Do not promote a Preview. No new binary, token reset or
+   SQL migration is needed for an already connected TestFlight install.
+5. Use the per-app checks below with one authorized fresh alert. A private
+   award is also stored as `kind='private'`; match `awards.message_id` to
+   distinguish the generic award alert. Existing dropped jobs are final.
+   Never replay all drops. For a bad key, pause new sends, repair the
+   beta pair and redeploy before resuming. Do not change the Swift pair.
+
 ### TestFlight shows connected but no alert arrives
 
 1. Distinguish registration, provider acceptance and display. **Coach alerts
@@ -1084,10 +1125,11 @@ binding. Member account deletion cascades to associated alerts and devices.
    without rewriting the publication. APNs acceptance is not a device
    read receipt. Offline devices retain the in-app item.
 
-To pause new alerts, remove the CRM flag and restart the CRM; this returns
-new publishes to the original RPC. To also pause queued pushes, remove
-`CERTAIN_APNS_PRIVATE_KEY` from Vercel Production and redeploy; removing only
-the CRM dispatch secret does not stop the cron worker. Leave the API flag
+To pause new programme alerts, remove the CRM flag and restart the CRM; this
+returns new publishes to the original RPC. To pause both queues, stop
+immediate dispatch and the scheduled worker together. Removing only the
+CRM dispatch secret does not stop the cron worker; removing just the Swift
+key still leaves TestFlight and FCM active. Leave the API flag
 on to preserve access to existing bell items. Leave the additive database
 objects in place. Before resuming delivery, review any still-pending jobs
 so paused notifications are not sent unexpectedly.

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { generateKeyPairSync } from "node:crypto";
+import { generateKeyPairSync, verify } from "node:crypto";
 import { EventEmitter } from "node:events";
 import test from "node:test";
 import { authorizedWorker, coachPayload, deliverProgrammePushes, registerProgrammeDevice, sendProgrammePush } from "../lib/programme-push.js";
-import { firebaseAccess, firebaseSend, mobilePayload } from "../lib/mobile-push.js";
+import { firebaseAccess, firebaseSend, mobileDevice, mobilePayload, mobilePushReady } from "../lib/mobile-push.js";
 
 test("device registration uses the authenticated owner and revocation also scopes to the binding", async () => {
   const calls = [];
@@ -137,8 +137,8 @@ test("beta APNs and FCM carry the same bound route, not private coach text or a 
       messageBatch: crypto.randomUUID(),
       env: {
         CERTAIN_APNS_TEAM_ID: "TEST",
-        CERTAIN_APNS_KEY_ID: "KEY",
-        CERTAIN_APNS_PRIVATE_KEY: privateKey.export({ type: "pkcs8", format: "pem" }),
+        CERTAIN_APNS_BETA_KEY_ID: "BETA",
+        CERTAIN_APNS_BETA_PRIVATE_KEY: privateKey.export({ type: "pkcs8", format: "pem" }),
         CERTAIN_FCM_PROJECT_NUMBER: "12345678",
       },
       authorize: async () => {
@@ -162,6 +162,58 @@ test("beta APNs and FCM carry the same bound route, not private coach text or a 
     finished.sort(),
     jobs.map((j) => [j.environment, j.lease, j.environment === "fcm" ? "unregistered" : "sent"]).sort(),
   );
+});
+
+test("a mixed APNs batch signs TestFlight alerts with the beta production key only", async t => {
+  const swift = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const beta = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const env = {
+    CERTAIN_APNS_TEAM_ID: "MIXED",
+    CERTAIN_APNS_KEY_ID: "SWIFT",
+    CERTAIN_APNS_PRIVATE_KEY: swift.privateKey.export({ type: "pkcs8", format: "pem" }),
+    CERTAIN_APNS_BETA_KEY_ID: "TESTFLIGHT",
+    CERTAIN_APNS_BETA_PRIVATE_KEY: beta.privateKey.export({ type: "pkcs8", format: "pem" }),
+  };
+  const jobs = ["production", "apns-production", "apns-sandbox", "sandbox"].map((environment, i) => ({
+    environment, token: `a${i}`.repeat(32), revision: 42, lease: crypto.randomUUID(), binding: crypto.randomUUID(),
+  }));
+  const outcomes = {};
+  async function dispatch() {
+    return deliverProgrammePushes(async (path, { body }) => {
+      if (path === "rpc/claim_mobile_notifications") return jobs;
+      assert.equal(path, "rpc/finish_programme_push");
+      outcomes[body.p_environment] = body.p_result;
+    }, 42, { env, send: async (job, jwt) => {
+      const productionBeta = job.environment === "apns-production";
+      const [header, claims, signature] = jwt.split(".");
+      assert.equal(JSON.parse(Buffer.from(header, "base64url")).kid, productionBeta ? "TESTFLIGHT" : "SWIFT");
+      const key = productionBeta ? beta.publicKey : swift.publicKey;
+      assert.ok(verify("sha256", Buffer.from(`${header}.${claims}`), { key, dsaEncoding: "ieee-p1363" },
+        Buffer.from(signature, "base64url")));
+      return "sent";
+    } });
+  }
+  assert.equal((await dispatch()).accepted, 4);
+  delete env.CERTAIN_APNS_BETA_PRIVATE_KEY;
+  t.mock.method(console, "error", () => {});
+  assert.equal((await dispatch()).accepted, 3);
+  assert.equal(outcomes["apns-production"], "retry");
+  assert.equal(outcomes.production, "sent");
+});
+
+test("the Swift key alone cannot advertise or register TestFlight push", async () => {
+  const env = { CERTAIN_APNS_TEAM_ID: "TEST", CERTAIN_APNS_KEY_ID: "SWIFT", CERTAIN_APNS_PRIVATE_KEY: "fixture" };
+  const identity = { mobilePlatform: "ios", workosUserId: "user_signedIn" };
+  const body = { provider: "apns-production", token: "ab".repeat(32), binding: crypto.randomUUID(),
+    preferences: { private: true, programme: false, announcement: false } };
+  const installation = crypto.randomUUID();
+  const rest = async () => ({ binding: body.binding, bound: true });
+  assert.equal(mobilePushReady("ios", env), false);
+  await assert.rejects(mobileDevice(rest, identity, installation, "PUT", body, env), { status: 503 });
+  env.CERTAIN_APNS_BETA_KEY_ID = "TESTFLIGHT";
+  env.CERTAIN_APNS_BETA_PRIVATE_KEY = "fixture";
+  assert.equal(mobilePushReady("ios", env), true);
+  assert.equal((await mobileDevice(rest, identity, installation, "PUT", body, env)).bound, true);
 });
 
 test("APNs targets the correct app and reports only a safe reason for a rejected beta alert", async t => {
