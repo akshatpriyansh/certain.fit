@@ -94,8 +94,23 @@ test("Log meal and Recipes travel up, then down on outside tap, Close and nested
   await movement("Describe", -1);
   await page.mouse.click(30, 45);
   await movement("Describe", 1);
+  await page.evaluate(() => {
+    window.recipeFrames = [];
+    const sample = () => {
+      const panel = document.querySelector('.ml-dialog[data-mode="Recipes"]');
+      if (panel) {
+        window.recipeFrames.push(panel.getBoundingClientRect().top);
+        if (!panel.hasAttribute("data-arriving")) return;
+      }
+      requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+  });
   await button("Recipes").click();
-  await movement("Recipes", -1);
+  await page.waitForFunction(() => window.recipeFrames.length && !document.querySelector(".ml-dialog[data-arriving]"));
+  const tops = await page.evaluate(() => window.recipeFrames);
+  assert.ok(tops[0] >= 760 && tops.at(-1) < 1 && tops.some(y => y > 100 && y < 700),
+    `Recipes did not travel from below the viewport: ${tops}`);
   const search = page.getByRole("searchbox", { name: "Search recipes" });
   await search.fill("rice");
   await button("New recipe").click();

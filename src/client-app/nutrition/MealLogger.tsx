@@ -554,25 +554,45 @@ function useMealMotion(panel: HTMLDivElement | null, mode: Panel) {
     const reduce = () => document.documentElement.hasAttribute("data-certain-reduce-motion") ||
       window.matchMedia("(prefers-reduced-motion: reduce)").matches || !panel.animate;
     let closing = false;
+    let frame = 0;
     let movement: Animation | undefined;
     let shade: Animation | undefined;
     function play(exit: boolean) {
       const duration = centered ? 185 : exit ? 285 : 380;
-      const easing = exit ? "cubic-bezier(.42,0,.8,.28)" : "cubic-bezier(.22,.72,.25,1)";
+      const easing = exit ? "cubic-bezier(.42,0,.8,.28)" : "cubic-bezier(.26,.6,.25,1)";
       const fill = exit ? "both" : "backwards";
       // Independent translate preserves viewport/keyboard positioning and the centered review transform.
+      const viewport = window.visualViewport;
+      const bottom = viewport ? viewport.offsetTop + viewport.height : window.innerHeight;
+      const travel = Math.ceil(bottom - panel.getBoundingClientRect().top) + 24;
       const frames = centered ? [{ opacity: 0, scale: ".96" }, { opacity: 1, scale: "1" }] :
-        [{ translate: "0 calc(100% + 24px)" }, { translate: "0 0" }];
+        [{ translate: `0 ${travel}px` }, { translate: "0 0" }];
       movement = panel.animate(exit ? frames.reverse() : frames, { duration, easing, fill });
       shade = overlay?.animate({ opacity: exit ? [1, 0] : [0, 1] }, { duration, easing: "ease", fill });
       return movement;
     }
-    if (!returning.current && !reduce()) play(false);
+    if (!returning.current && !reduce()) {
+      // The first WebView paint can be expensive. Give the compositor an offscreen frame
+      // before advancing either clock, rather than losing that time from the slide.
+      panel.setAttribute("data-arriving", "");
+      const entrance = play(false);
+      entrance.pause();
+      shade?.pause();
+      entrance.onfinish = () => panel.removeAttribute("data-arriving");
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(() => {
+          if (closing || entrance.playState !== "paused") return;
+          entrance.play();
+          shade?.play();
+        });
+      });
+    }
     returning.current = false;
     transition.current = finish => {
       if (closing) return;
       closing = true;
-      if (reduce()) { finish(); return; }
+      cancelAnimationFrame(frame);
+      if (reduce() || movement?.playState === "paused") { finish(); return; }
       panel.setAttribute("data-leaving", "");
       if (movement?.playState === "running") {
         movement.reverse();
@@ -583,7 +603,9 @@ function useMealMotion(panel: HTMLDivElement | null, mode: Panel) {
       }
     };
     return () => {
+      cancelAnimationFrame(frame);
       transition.current = undefined;
+      panel.removeAttribute("data-arriving");
       panel.removeAttribute("data-leaving");
       if (movement) movement.onfinish = null;
       movement?.cancel();

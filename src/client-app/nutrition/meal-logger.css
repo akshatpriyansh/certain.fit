@@ -383,4 +383,5 @@ html .nt-dialog.nt-food-picker.ml-dialog[data-mode="Review"][data-compact] { max
 .ml-progress[data-invalid], .ml-checks li[data-invalid] .ml-missing { color: var(--bright); }
 .ml-dialog .ml-checks button[data-first]:focus-visible { outline: 2px solid var(--bright); }
 body > div:has(+ .ml-dialog) { background: rgb(7 5 4 / 56%); animation: none; transition: none; }
+.ml-dialog:is([data-arriving], [data-leaving]) { will-change: translate, opacity; }
 .ml-dialog[data-leaving] { pointer-events: none !important; }
