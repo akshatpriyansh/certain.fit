@@ -1,4 +1,4 @@
-.nt-page:has(.ml-actions) { padding-bottom: calc(var(--ml-dock-height, 65px) + 11px); }
+.nt-page:has(.ml-actions) { padding-bottom: calc(var(--ml-dock-height, 65px) + 11px + var(--certain-mobile-footer, 0px)); }
 .nt-page:has(.ml-actions) .nt-page-head { margin-bottom: 4px; }
 .ml-actions {
   position: fixed; bottom: 0; left: calc((100% + var(--ca-rail-width)) / 2);
@@ -10,7 +10,7 @@
 @media (max-width:780px) {
   .ml-actions { left: 50%; width: calc(100% - 28px); bottom: calc(74px + env(safe-area-inset-bottom)); }
 }
-.ca-app-native .ml-actions { bottom: 0; left: 50%; width: min(640px, calc(100% - 28px)); }
+.ca-app-native .ml-actions { bottom: var(--certain-mobile-footer, 0px); left: 50%; width: min(640px, calc(100% - 28px)); }
 .ml-actions button, .ml-dialog button:not(.absolute) {
   display: inline-flex; align-items: center; justify-content: center; gap: 7px;
   font-weight: 600; font-size: 14px; line-height: 1.3; min-height: 44px;
@@ -56,8 +56,8 @@
   --pad: 18px;
   display: flex; flex-direction: column; gap: 0; padding: 0;
   height: var(--nt-picker-space); max-width: 490px; overflow: hidden;
-  /* The keyboard already animates the viewport. Never interpolate its height a second time. */
-  transition-property: opacity, transform;
+  /* The visual viewport follows the keyboard. Only the panel layer should animate. */
+  animation: none; transition: none;
   background: radial-gradient(ellipse 110% 55% at 5% -12%, var(--certain-ios-glow, #392114), transparent), var(--canvas);
   color-scheme: dark; font-size: 15px; font-variant-numeric: tabular-nums; border-radius: 25px;
 }
@@ -309,7 +309,7 @@ html .nt-dialog.nt-food-picker.ml-dialog[data-mode="Review"][data-compact] { max
 .ml-dialog[data-mode="Review"] .ml-keep { min-height: 46px; }
 .ml-dialog .ml-confirm > button:not(.ml-save) { padding: 0 12px; color: var(--nt-muted); }
 .ml-confirm .ml-save { flex: 1; }
-.ml-dialog[data-behind] { visibility: hidden; }
+.ml-dialog[data-behind], body > div:has(+ .ml-dialog[data-behind]) { visibility: hidden; }
 .ml-consent { border: 1px solid var(--nt-line); background: var(--wash); border-radius: 17px; padding: 12px 14px; }
 .ml-consent h3 { margin: 0; font: 600 22px/1.2 "Certain Newsreader", Georgia, serif; }
 .ml-consent p { color: var(--nt-muted); font-size: 13px; margin-top: 6px; overflow-wrap: anywhere; }
@@ -382,12 +382,5 @@ html .nt-dialog.nt-food-picker.ml-dialog[data-mode="Review"][data-compact] { max
 .ml-checks li[data-invalid] { background: var(--wash); box-shadow: 0 0 0 1px var(--bright); margin-inline: -9px; padding-inline: 9px; border-radius: 15px; }
 .ml-progress[data-invalid], .ml-checks li[data-invalid] .ml-missing { color: var(--bright); }
 .ml-dialog .ml-checks button[data-first]:focus-visible { outline: 2px solid var(--bright); }
-body > div:has(+ .ml-dialog[data-mode="Describe"]) { background: linear-gradient(#0005, #000a); }
-body > div:has(+ .ml-dialog[data-mode="Review"]) { backdrop-filter: blur(4px); background: #0009; }
-@media (prefers-reduced-motion:no-preference) {
-  html .nt-dialog.nt-food-picker.ml-dialog[data-mode="Describe"] { animation: ml-rise .32s cubic-bezier(.18,.83,.25,1); }
-  html .nt-dialog.nt-food-picker.ml-dialog[data-mode="Describe"][data-expanded]:not([data-compact]) { transition: height .32s cubic-bezier(.2,.8,.22,1); }
-  html .nt-dialog.nt-food-picker.ml-dialog[data-mode="Review"] { animation: ml-present .2s ease-out; }
-  @keyframes ml-rise { from { transform: translate(-50%, 0); } }
-  @keyframes ml-present { from { opacity: 0; transform: translate(-50%, -47%) scale(.97); } }
-}
+body > div:has(+ .ml-dialog) { background: rgb(7 5 4 / 56%); animation: none; transition: none; }
+.ml-dialog[data-leaving] { pointer-events: none !important; }

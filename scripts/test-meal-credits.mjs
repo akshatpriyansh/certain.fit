@@ -67,6 +67,53 @@ test("Log meal shows the confirmed balance and calorie action on its first frame
   assert.ok(await calculate.isEnabled());
 });
 
+test("Log meal and Recipes travel up, then down on outside tap, Close and nested Back", async t => {
+  const page = await diary(t);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.evaluate(() => window.balance(4));
+  const button = name => page.getByRole("button", { name, exact: true });
+  async function movement(mode, direction) {
+    const sheet = page.locator(`.ml-dialog[data-mode="${mode}"]`);
+    const [start, mid, end] = await sheet.evaluate(async el => {
+      const animation = el.getAnimations().find(a => a.effect.getKeyframes().some(frame => frame.translate));
+      if (!animation) throw Error(`Missing travel for ${el.dataset.mode}`);
+      animation.pause();
+      const top = progress => {
+        animation.currentTime = animation.effect.getTiming().duration * progress;
+        return el.getBoundingClientRect().top;
+      };
+      const positions = [top(0.02), top(0.5), top(0.98)];
+      animation.finish();
+      await animation.finished;
+      return positions;
+    });
+    assert.ok((mid - start) * direction > 1 && (end - mid) * direction > 1,
+      `${mode} did not move continuously: ${start}, ${mid}, ${end}`);
+  }
+  await button("Log meal").click();
+  await movement("Describe", -1);
+  await page.mouse.click(30, 45);
+  await movement("Describe", 1);
+  await button("Recipes").click();
+  await movement("Recipes", -1);
+  const search = page.getByRole("searchbox", { name: "Search recipes" });
+  await search.fill("rice");
+  await button("New recipe").click();
+  await movement("Builder", -1);
+  await page.keyboard.press("Escape");
+  await movement("Builder", 1);
+  await button("New recipe").waitFor();
+  assert.equal(await search.inputValue(), "rice");
+  await button("Close").click();
+  await movement("Recipes", 1);
+  await page.locator(".ml-dialog").waitFor({ state: "detached" });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await button("Recipes").click();
+  assert.equal(await page.locator(".ml-dialog").evaluate(el => el.getAnimations().length), 0);
+  await button("Close").click();
+  await page.locator(".ml-dialog").waitFor({ state: "detached" });
+});
+
 test("zero credits show as zero; a resumed balance enables calorie estimation without losing input", async t => {
   const page = await diary(t);
   await page.evaluate(() => window.balance(0));

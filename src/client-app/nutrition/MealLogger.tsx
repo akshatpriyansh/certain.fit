@@ -544,6 +544,62 @@ function useMealViewport(dialog: HTMLDivElement | null) {
   }, [dialog]);
 }
 
+function useMealMotion(panel: HTMLDivElement | null, mode: Panel) {
+  const transition = useRef<(finish: () => void) => void>();
+  const returning = useRef(false);
+  useLayoutEffect(() => {
+    if (!panel) return;
+    const overlay = panel.previousElementSibling;
+    const centered = mode === "Review" || mode === "Discard";
+    const reduce = () => document.documentElement.hasAttribute("data-certain-reduce-motion") ||
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches || !panel.animate;
+    let closing = false;
+    let movement: Animation | undefined;
+    let shade: Animation | undefined;
+    function play(exit: boolean) {
+      const duration = centered ? 185 : exit ? 285 : 380;
+      const easing = exit ? "cubic-bezier(.42,0,.8,.28)" : "cubic-bezier(.22,.72,.25,1)";
+      const fill = exit ? "both" : "backwards";
+      // Independent translate preserves viewport/keyboard positioning and the centered review transform.
+      const frames = centered ? [{ opacity: 0, scale: ".96" }, { opacity: 1, scale: "1" }] :
+        [{ translate: "0 calc(100% + 24px)" }, { translate: "0 0" }];
+      movement = panel.animate(exit ? frames.reverse() : frames, { duration, easing, fill });
+      shade = overlay?.animate({ opacity: exit ? [1, 0] : [0, 1] }, { duration, easing: "ease", fill });
+      return movement;
+    }
+    if (!returning.current && !reduce()) play(false);
+    returning.current = false;
+    transition.current = finish => {
+      if (closing) return;
+      closing = true;
+      if (reduce()) { finish(); return; }
+      panel.setAttribute("data-leaving", "");
+      if (movement?.playState === "running") {
+        movement.reverse();
+        shade?.reverse();
+        movement.onfinish = finish;
+      } else {
+        play(true).onfinish = finish;
+      }
+    };
+    return () => {
+      transition.current = undefined;
+      panel.removeAttribute("data-leaving");
+      if (movement) movement.onfinish = null;
+      movement?.cancel();
+      shade?.cancel();
+    };
+  }, [panel, mode]);
+  return (action: () => void, back = false) => {
+    const finish = () => {
+      returning.current = back;
+      action();
+    };
+    if (transition.current) transition.current(finish);
+    else finish();
+  };
+}
+
 const inputMethods: Partial<Record<Panel, MealMethod>> = {
   Scan: "barcode", Manual: "manual", Search: "search", Label: "label", Recipes: "recipe", Describe: "describe",
 };
@@ -587,6 +643,7 @@ export default function MealLogger({ access, catalog, recipes, days, initialMode
   const [calories, setCalories] = useState("");
   const [error, setError] = useState("");
   const [dialog, setDialog] = useState<HTMLDivElement | null>(null);
+  const [library, setLibrary] = useState<HTMLDivElement | null>(null);
   const notes = useRef<HTMLTextAreaElement>(null);
   const followUp = useRef<HTMLTextAreaElement>(null);
   const clarification = useRef<HTMLTextAreaElement>(null);
@@ -608,13 +665,15 @@ export default function MealLogger({ access, catalog, recipes, days, initialMode
     reviewed.current = true;
     observe("meal_reviewed", { ...flow, method, outcome: previewOnly ? "preview" : "ready" });
   }, [flow, inReview, method, previewOnly]);
+  const describing = mode === "Describe";
+  const recipesOpen = mode === "Recipes";
+  const leave = useMealMotion(describing ? sheet : recipesOpen ? library : dialog, mode);
   function close() {
     if (closed.current) return;
     closed.current = true;
     if (!submitted.current) observe(mode === "Discard" ? "meal_discarded" : "meal_exited", { ...flow, method });
-    dismiss();
+    leave(dismiss);
   }
-  const describing = mode === "Describe";
   const composing = describing && !listed;
   const preparing = describing && listed && checkingMeal;
   const matchingPacks = describing && listed && !preparing && draft.rows.some(row => !!row.counted && !row.food);
@@ -656,6 +715,7 @@ export default function MealLogger({ access, catalog, recipes, days, initialMode
   const status = input.state === "interpreting" ? "Checking your meal…" : listening ? "Listening… Tap Done when you finish." :
     input.state === "transcribing" ? "Transcribing…" : input.notice || (composing && access.issue);
   useMealViewport(sheet);
+  useMealViewport(library);
   useMealViewport(dialog);
   useLayoutEffect(() => {
     setDiarySheetVisible(true);
@@ -707,7 +767,7 @@ export default function MealLogger({ access, catalog, recipes, days, initialMode
   }, [mealId]);
 
   useLayoutEffect(() => {
-    if (draft.lunaIntent) return;
+    if (closed.current || draft.lunaIntent) return;
     // While collecting details only an exact, already-local package may supply a weight.
     if (matchingPacks) {
       const next = resolvePortions(draft, catalog.foods, pilot?.packages);
@@ -758,6 +818,7 @@ export default function MealLogger({ access, catalog, recipes, days, initialMode
     }
   }
   function open(panel: Panel) {
+    if (closed.current) return;
     if (inputMethods[panel]) observe("meal_method", { ...flow, method: inputMethods[panel] });
     if (panel === "Scan") setStartLive(true);
     else if (mode === "Scan") setStartLive(false);
@@ -765,14 +826,19 @@ export default function MealLogger({ access, catalog, recipes, days, initialMode
     setPath(current => [...current, panel]);
   }
   function back() {
+    if (closed.current) return;
     if (saved) { close(); return; }
-    setError("");
-    input.setNotice("");
-    if (inReview) setEdit("");
-    if (path.length === 1) close();
-    else setPath(path.slice(0, -1));
+    if (path.length === 1) { close(); return; }
+    leave(() => {
+      setError("");
+      input.setNotice("");
+      if (inReview) setEdit("");
+      if (mode === "Ingredient") setLine(undefined);
+      setPath(path.slice(0, -1));
+    }, true);
   }
   function review(next: MealDraft, recipe?: Recipe) {
+    if (closed.current) return;
     setDraft(next);
     setName(undefined);
     setTemplate(recipe);
@@ -803,6 +869,7 @@ export default function MealLogger({ access, catalog, recipes, days, initialMode
     setError("");
   }
   function useFood(food: Food) {
+    if (closed.current) return;
     const selected = inputMethods[mode];
     if (selected) {
       if (!draft.rows.length) setSource(selected);
@@ -861,7 +928,6 @@ export default function MealLogger({ access, catalog, recipes, days, initialMode
       rows[index === -1 ? rows.length : index] = line;
     }
     update({ ...draft, rows, kcal: undefined }, remove ? "Ingredient removed" : "Ingredient updated");
-    setLine(undefined);
     back();
   }
   function weight(index: number, amount: string, weighed = false) {
@@ -1199,7 +1265,7 @@ export default function MealLogger({ access, catalog, recipes, days, initialMode
   return <>
     {path.includes("Describe") && <Dialog open onOpenChange={visible => { if (!visible && describing) back(); }}>
       <DialogContent ref={setSheet} className="nt-dialog nt-food-picker ml-dialog" data-theme={theme} data-mode="Describe"
-        data-expanded={listed || (describing && !!asking) || undefined} data-behind={!describing || undefined} data-listening={listening || undefined}
+        data-expanded={listed || (describing && !!asking) || undefined} data-behind={inReview || mode === "Discard" || undefined} data-listening={listening || undefined}
         onOpenAutoFocus={event => event.preventDefault()}
         onPointerDownOutside={event => {
           // A touch that closes the review can reach this listener after that dialog has unmounted.
@@ -1274,11 +1340,37 @@ export default function MealLogger({ access, catalog, recipes, days, initialMode
         </div>
       </DialogContent>
     </Dialog>}
-    {!describing && <Dialog open onOpenChange={visible => { if (!visible) back(); }}>
+    {path.includes("Recipes") && <Dialog open onOpenChange={visible => { if (!visible && recipesOpen) back(); }}>
+      <DialogContent ref={setLibrary} className="nt-dialog nt-food-picker ml-dialog" data-theme={theme} data-mode="Recipes"
+        data-behind={!recipesOpen && mode !== "Builder" || undefined}
+        onOpenAutoFocus={event => event.preventDefault()}
+        onPointerDownOutside={event => {
+          if (event.target !== library?.previousElementSibling) event.preventDefault();
+        }}>
+        <DialogDescription className="sr-only">Choose a saved recipe or create a new one.</DialogDescription>
+        <div className="ml-header">
+          <button className="ml-link" disabled={busy} onClick={back}><ChevronLeft />{backLabel}</button>
+          {slotPicker}
+        </div>
+        <div className="ml-scroll">
+          <RecipeList recipes={recipes} onPick={recipe => review(draftFromRecipe(recipe), recipe)}
+            build={recipe => { setBuilding(recipe); open("Builder"); }} />
+        </div>
+        <MealActions open={panel => {
+          if (panel === "Recipes") library?.querySelector(".ml-scroll")?.scrollTo(0, 0);
+          else if (path.includes(panel)) leave(() => setPath(path.slice(0, path.indexOf(panel) + 1)), true);
+          else open(panel);
+        }} />
+      </DialogContent>
+    </Dialog>}
+    {!describing && !recipesOpen && <Dialog open onOpenChange={visible => { if (!visible) back(); }}>
     <DialogContent ref={setDialog} className="nt-dialog nt-food-picker ml-dialog" data-theme={theme} data-mode={mode} data-saved={saved || undefined}
       data-listening={listening || undefined} onOpenAutoFocus={event => event.preventDefault()}
       onCloseAutoFocus={event => {
-        if (sheet) {
+        if (library && previous === "Recipes") {
+          event.preventDefault();
+          library.querySelector<HTMLButtonElement>(".ml-between button")?.focus({ preventScroll: true });
+        } else if (sheet) {
           event.preventDefault();
           sheet.querySelector<HTMLButtonElement>(".ml-footer button")?.focus({ preventScroll: true });
         }
@@ -1289,15 +1381,6 @@ export default function MealLogger({ access, catalog, recipes, days, initialMode
           <button className="ml-link" disabled={busy} onClick={back}><ChevronLeft />{backLabel}</button>}
         {(!inReview || previous !== "Describe") && slotPicker}
       </div>}
-      {mode === "Recipes" && <div className="ml-scroll">
-        <RecipeList recipes={recipes} onPick={recipe => review(draftFromRecipe(recipe), recipe)}
-          build={recipe => { setBuilding(recipe); open("Builder"); }} />
-      </div>}
-      {mode === "Recipes" && <MealActions open={panel => {
-        if (panel === "Recipes") dialog?.querySelector(".ml-scroll")?.scrollTo(0, 0);
-        else if (path.includes(panel)) setPath(path.slice(0, path.indexOf(panel) + 1));
-        else open(panel);
-      }} />}
       {mode === "Builder" && <RecipeBuilder catalog={catalog} existing={building} onBack={back}
         onSave={recipe => {
           const problem = saveRecipe(recipe);
