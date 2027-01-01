@@ -1,5 +1,5 @@
 import { Link, NavLink } from "react-router-dom";
-import { conversationUrl, sitePages, strategyPath } from "@/lib/site-pages";
+import { certainAppPath, conversationUrl, sitePages, strategyPath } from "@/lib/site-pages";
 import ConversationLink from "@/components/ConversationLink";
 import MobileCTA from "@/components/MobileCTA";
 import { ArrowUpRight, ChevronDown } from "lucide-react";
@@ -14,18 +14,8 @@ const Navigation = ({ home = false }: { home?: boolean }) => (
         <span className="brand-script">Certain</span>
         <span className="brand-sub">HEALTH</span>
       </Link>
-      {home ? (
-        <>
-          <nav className="home-nav" aria-label="Main">
-            <Link to="#programme-introduction">The programme</Link>
-            <Link to="/our-process">Our approach</Link>
-            <Link to="/how-it-works">How it works</Link>
-            <Link to="/coach">Our story</Link>
-            <Link to="#app">The Certain App</Link>
-          </nav>
-          <a className="home-contact" href={conversationUrl}>Get in touch <ArrowUpRight size={15} aria-hidden="true" /></a>
-        </>
-      ) : <SiteNavigation />}
+      {home && <a className="home-contact" href={conversationUrl}>Book a Free Call <ArrowUpRight size={15} aria-hidden="true" /></a>}
+      {!home && <SiteNavigation />}
       <button
         className="menu-toggle"
         type="button"
@@ -40,22 +30,21 @@ const Navigation = ({ home = false }: { home?: boolean }) => (
     <nav className="mobile-menu" id="mobile-menu" aria-label="Mobile" hidden>
       <div>
         <p>Explore</p>
-        {navigationPages.map((page) => (
+        {navigationPages.filter(page => !home || page.path !== certainAppPath).map((page) => (
           <NavLink key={page.path} to={page.path}>
-            {page.label}
+            {home && page.path === "/coach" ? "Our story" : page.label}
           </NavLink>
         ))}
         <NavLink to="/journal">Growth Journal</NavLink>
       </div>
       <div>
         <p>Coaching</p>
-        {home && <Link to="#programme-introduction">The programme</Link>}
-        <NavLink to="/our-process">{home ? "Our approach" : "Our process"}</NavLink>
+        <NavLink to="/our-process">Our process</NavLink>
         <NavLink to={strategyPath}>Your strategy</NavLink>
-        <Link to="/#certain-nutrition">Certain Nutrition</Link>
-        <Link to="/#certain-360">Certain 360</Link>
-        <NavLink to="/programme">Programme overview</NavLink>
-        <NavLink to="/how-it-works">{home ? "How it works" : "How coaching works"}</NavLink>
+        {!home && <Link to="/#certain-nutrition">Certain Nutrition</Link>}
+        {!home && <Link to="/#certain-360">Certain 360</Link>}
+        {!home && <NavLink to="/programme">Programme overview</NavLink>}
+        {!home && <NavLink to="/how-it-works">How coaching works</NavLink>}
         <NavLink to="/start-journey">Start your story</NavLink>
       </div>
       <ConversationLink className="btn-ocean-lg" />

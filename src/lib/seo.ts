@@ -22,8 +22,8 @@ const baseSeoPages: Page[] = [
   {
     path: "/",
     label: "Home",
-    title: "Online Nutrition & Fitness Coaching | Certain Health",
-    description: "1:1 fat loss and health management for working professionals. Get tailored meals, workouts and habits with an internationally certified coach and the Certain App.",
+    title: "Health & Wellness Coaching for Technology Professionals | Certain Health",
+    description: "Personalised nutrition, movement, sleep and recovery coaching for technology professionals with Akshat, a former Senior Software Engineer at Microsoft.",
   },
   {
     path: "/certain-app",

@@ -34,10 +34,9 @@ test("the mobile menu reaches every top-level public page and both home programm
   assert.ok(menu);
   const links = new Set([...menu.matchAll(/href="([^"]+)"/g)].map(match => match[1]));
   for (const { path } of seoPages) {
-    if (/^\/[^/]+$/.test(path)) assert.ok(links.has(path), `Missing mobile link: ${path}`);
-  }
-  for (const id of ["certain-nutrition", "certain-360"]) {
-    assert.ok(links.has(`/#${id}`) && home.includes(`id="${id}"`), `Broken programme link: ${id}`);
+    if (/^\/[^/]+$/.test(path) && !["/certain-app", "/how-it-works", "/programme"].includes(path)) {
+      assert.ok(links.has(path), `Missing mobile link: ${path}`);
+    }
   }
 });
 
@@ -45,6 +44,10 @@ test("phone photo sources ship smaller files than their desktop fallbacks", asyn
   for (const page of ["index", "coach", "our-process"]) {
     const html = await readFile(new URL(`../dist/${page}.html`, import.meta.url), "utf8");
     const photos = [...html.matchAll(/<picture><source\b[^>]*srcset="([^"]+)"[^>]*><img\b[^>]*src="([^"]+)"/gi)];
+    if (page === "index") {
+      assert.match(html, /assets\/akshat-then-and-now-/);
+      continue;
+    }
     assert.ok(photos.length > 0, `Missing mobile photos on ${page}`);
     for (const [, mobile, desktop] of photos) {
       const [small, full] = await Promise.all([mobile, desktop].map(file => stat(new URL(`../dist${file}`, import.meta.url))));
@@ -53,34 +56,37 @@ test("phone photo sources ship smaller files than their desktop fallbacks", asyn
   }
 });
 
-test("the homepage exposes the coaching offer, live destinations and the actual app preview before hydration", async () => {
-  const readPage = async name => parseDocument(await readFile(new URL(`../dist/${name}.html`, import.meta.url), "utf8"));
-  const [home, app] = await Promise.all([readPage("index"), readPage("certain-app")]);
+test("the homepage contains only the coaching hero and recommendations, with no Certain App section", async () => {
+  const home = parseDocument(await readFile(new URL("../dist/index.html", import.meta.url), "utf8"));
   const main = DomUtils.findOne(node => node.name === "main", home.children);
   const intro = DomUtils.getElementById("top", main.children);
   const pitch = DomUtils.textContent(intro).replace(/\s+/g, " ");
-  assert.ok(pitch.includes("Do what you do best. Leave your dream body to us."));
-  assert.ok(pitch.includes("1:1 fat loss & health management for working professionals."));
-  assert.equal(DomUtils.getElementsByTagName("li", intro).length, 3);
+  assert.ok(pitch.includes("Health & Wellness Coaching for Technology Professionals"));
+  assert.ok(pitch.includes("Former Senior Software Engineer at Microsoft"));
+  assert.ok(!DomUtils.textContent(main).includes("Certain App"));
+  assert.ok(!DomUtils.textContent(main).includes("Illustrative profile"));
+  assert.ok(DomUtils.findOne(node => node.name === "h2" && DomUtils.textContent(node) === "Recommendations", main));
+  assert.ok(DomUtils.textContent(main).includes("Client recommendations will appear here once they’re approved for publication."));
   const paths = DomUtils.findOne(node => node.name === "nav", intro.children);
   const pages = new Set(seoPages.map(page => page.path));
   const links = DomUtils.getElementsByTagName("a", paths);
-  const [contact] = DomUtils.getElementsByClassName("home-contact", DomUtils.getElementById("site-header", home.children));
-  assert.match(contact.attribs.href, /^https:\/\/wa\.me\/\d+$/);
+  const contact = DomUtils.findOne(node => node.attribs.class === "home-contact", DomUtils.getElementById("site-header", home.children).children);
+  assert.ok(contact.attribs.href.startsWith("https://wa.me/"));
   assert.deepEqual(links.map(node => [DomUtils.textContent(node).trim(), node.attribs.href]), [
-    ["Rethink Weight-loss", "/editorials/rethinking-weight-loss"],
-    ["Our approach", "/our-process"],
-    ["Contact Us", contact.attribs.href],
+    ["Our process", "/our-process"],
+    ["Book a Free Call", contact.attribs.href],
   ]);
-  for (const { attribs } of links.slice(0, 2)) assert.ok(pages.has(attribs.href), `Unpublished homepage destination: ${attribs.href}`);
-  const tour = DomUtils.getElementById("app", main.children);
-  const screenshot = DomUtils.findOne(node => node.name === "img" && node.attribs.alt?.startsWith("Certain Home"), app.children);
-  for (const section of [intro, tour]) {
-    assert.ok(DomUtils.existsOne(node => node.name === "img" && node.attribs.src === screenshot.attribs.src, section.children));
-  }
-  for (const { attribs } of DomUtils.getElementsByTagName("a", main)) {
-    if (attribs.href?.startsWith("/#")) assert.ok(DomUtils.getElementById(attribs.href.slice(2), home.children), attribs.href);
-  }
+  assert.ok(pages.has(links[0].attribs.href));
+  const providers = DomUtils.getElementsByClassName("home-qualifications", main);
+  const providerLinks = DomUtils.getElementsByTagName("a", providers[0]);
+  assert.deepEqual(providerLinks.map(node => node.attribs.href), [
+    "https://www.precisionnutrition.com/nutrition-certification",
+    "https://www.nfna.in/diploma-nutrition-course/",
+  ]);
+  assert.ok(DomUtils.textContent(providers[0]).includes("Certified by"));
+  assert.ok(DomUtils.textContent(providers[0]).includes("Precision Nutrition, Canada"));
+  assert.ok(DomUtils.textContent(providers[0]).includes("National Fitness & Nutrition Academy"));
+  assert.ok(!DomUtils.textContent(providers[0]).includes("Qualifications"));
 });
 
 test("the editorial keepsake previews a detail without moving or repeating the inline photographs", async () => {
@@ -234,7 +240,7 @@ test("visitors can reach the strategy example and read the process before hydrat
     const doc = parseDocument(await readFile(new URL(`../dist/${name}.html`, import.meta.url), "utf8"));
     return DomUtils.findOne(node => node.name === "main", doc.children);
   };
-  for (const page of ["index", "our-process", "how-it-works"]) {
+  for (const page of ["our-process", "how-it-works"]) {
     const main = await readMain(page);
     assert.ok(DomUtils.existsOne(node => node.name === "a" && node.attribs.href === "/your-strategy", main.children), page);
   }

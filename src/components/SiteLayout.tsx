@@ -4,8 +4,7 @@ import Navigation from "@/components/Navigation";
 import Footer from "@/components/Footer";
 import { initializeWebsite } from "@/lib/website";
 import { initializeEstimator } from "@/lib/estimator";
-import { ArrowRight } from "lucide-react";
-import { certainAppPath, conversationUrl, legacySectionRoutes } from "@/lib/site-pages";
+import { certainAppPath, legacySectionRoutes } from "@/lib/site-pages";
 import "@/App.css";
 import "@/components/estimator.css";
 import "@/pages/Editorial.css";
@@ -70,9 +69,7 @@ const SiteLayout = () => {
         Skip to content
       </a>
       {isHome ? (
-        <a className="home-notice" href={conversationUrl}>
-          Our first conversation is free <ArrowRight size={15} aria-hidden="true" />
-        </a>
+        <div className="home-announcement">LIMITED COACHING SPACES AVAILABLE</div>
       ) : (
         <div className="site-announcement">
           Our Remote Coaching positions are filling up fast.
@@ -87,7 +84,7 @@ const SiteLayout = () => {
       >
         <Outlet />
       </main>
-      <Footer />
+      {!isHome && <Footer />}
     </div>
   );
 };
