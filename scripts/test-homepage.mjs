@@ -26,6 +26,7 @@ test("the homepage is limited to the coaching story and recommendation page, wit
   assert.equal(await page.getByText("Certain App", { exact: true }).count(), 0);
   for (const [width, height] of [[320, 568], [375, 548], [390, 664], [402, 714], [430, 932], [1440, 900]]) {
     await page.setViewportSize({ width, height });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     const layout = await page.evaluate(() => {
       const box = selector => document.querySelector(selector).getBoundingClientRect();
       return {
