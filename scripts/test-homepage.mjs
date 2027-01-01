@@ -57,9 +57,13 @@ test("the homepage is limited to the coaching story and recommendation page, wit
   assert.equal(Math.round((await page.locator(".home-header").boundingBox()).y), 0);
   assert.ok(await page.locator(".home-header .home-contact").isVisible());
   assert.equal(await page.locator("#coaching-credentials .home-certified-by").textContent(), "Certified by");
-  assert.equal(await page.locator("#coaching-credentials a").count(), 2);
-  assert.equal(await page.locator("#coaching-credentials a span").nth(0).textContent(), "Precision Nutrition, Canada");
-  assert.equal(await page.locator("#coaching-credentials a span").nth(1).textContent(), "National Fitness & Nutrition Academy");
+  assert.equal(await page.locator("#coaching-credentials .home-provider-logo").count(), 2);
+  assert.equal(await page.locator("#coaching-credentials .home-provider > span").nth(0).textContent(), "Precision Nutrition, Canada");
+  assert.equal(await page.locator("#coaching-credentials .home-provider > span").nth(1).textContent(), "National Fitness & Nutrition Academy");
+  assert.deepEqual(await page.locator("#coaching-credentials .home-provider-instagram").evaluateAll(as => as.map(a => a.href)), [
+    "https://www.instagram.com/precisionnutrition/",
+    "https://www.instagram.com/nfna.education/",
+  ]);
   assert.ok(await page.locator("#coaching-credentials").evaluate(node => node.textContent.includes("Certified by") && !node.textContent.includes("Qualifications")));
 });
 
@@ -86,12 +90,20 @@ test("local story preview and recommendation profiles work with a keyboard", asy
     assert.ok(await page.locator(`#recommendation-${index}`).isVisible());
   }
   const credentials = page.locator("#coaching-credentials");
-  assert.equal(await credentials.locator("a").count(), 2);
-  assert.equal(await credentials.locator("a img").count(), 2);
-  assert.equal(await credentials.getByRole("link", { name: "Precision Nutrition" }).getAttribute("href"),
+  assert.equal(await credentials.locator("a").count(), 4);
+  assert.equal(await credentials.locator(".home-provider-logo").count(), 2);
+  assert.equal(await credentials.locator(".home-provider-instagram").count(), 2);
+  assert.equal(await credentials.locator(".home-provider-logo").nth(0).getAttribute("href"),
     "https://www.precisionnutrition.com/nutrition-certification");
-  assert.equal(await credentials.getByRole("link", { name: "NFNA" }).getAttribute("href"),
+  assert.equal(await credentials.locator(".home-provider-logo").nth(1).getAttribute("href"),
     "https://www.nfna.in/diploma-nutrition-course/");
+  assert.deepEqual(await credentials.locator(".home-provider-instagram").evaluateAll(links => links.map(link => link.getAttribute("href"))), [
+    "https://www.instagram.com/precisionnutrition/",
+    "https://www.instagram.com/nfna.education/",
+  ]);
+  assert.deepEqual(await credentials.locator(".home-provider > span").allTextContents(), [
+    "Precision Nutrition, Canada", "National Fitness & Nutrition Academy",
+  ]);
   for (const [width, height] of [[402, 714], [375, 548]]) {
     await page.setViewportSize({ width, height });
     const start = await page.locator(".home-recommendations").boundingBox();

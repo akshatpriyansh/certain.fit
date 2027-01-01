@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Plus } from "lucide-react";
+import { Instagram, Plus } from "lucide-react";
 import precisionNutrition from "@/assets/precision-nutrition-logo.png";
 import nfna from "@/assets/nfna-logo.png";
 import "./HomeRecommendations.css";
@@ -59,14 +59,24 @@ export default function HomeRecommendations() {
       <div className="home-qualifications" id="coaching-credentials">
         <div>
           <span className="home-certified-by">Certified by</span>
-          <a aria-label="Precision Nutrition" href="https://www.precisionnutrition.com/nutrition-certification" target="_blank" rel="noreferrer">
-            <img src={precisionNutrition} alt="Precision Nutrition" width={122} height={18} />
+          <div className="home-provider">
+            <a className="home-provider-logo" aria-label="Precision Nutrition certifications" href="https://www.precisionnutrition.com/nutrition-certification" target="_blank" rel="noreferrer">
+              <img src={precisionNutrition} alt="Precision Nutrition" width={122} height={18} />
+            </a>
             <span>Precision Nutrition, Canada</span>
-          </a>
-          <a aria-label="NFNA, National Fitness & Nutrition Academy" href="https://www.nfna.in/diploma-nutrition-course/" target="_blank" rel="noreferrer">
-            <img src={nfna} alt="NFNA" width={72} height={30} />
+            <a className="home-provider-instagram" href="https://www.instagram.com/precisionnutrition/" target="_blank" rel="noreferrer">
+              <Instagram size={13} aria-hidden="true" /><span>@precisionnutrition</span>
+            </a>
+          </div>
+          <div className="home-provider">
+            <a className="home-provider-logo" aria-label="National Fitness & Nutrition Academy diploma" href="https://www.nfna.in/diploma-nutrition-course/" target="_blank" rel="noreferrer">
+              <img src={nfna} alt="NFNA" width={72} height={30} />
+            </a>
             <span>National Fitness &amp; Nutrition Academy</span>
-          </a>
+            <a className="home-provider-instagram" href="https://www.instagram.com/nfna.education/" target="_blank" rel="noreferrer">
+              <Instagram size={13} aria-hidden="true" /><span>@nfna.education</span>
+            </a>
+          </div>
         </div>
       </div>
     </>

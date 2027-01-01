@@ -78,10 +78,15 @@ test("the homepage contains only the coaching hero and recommendations, with no 
   ]);
   assert.ok(pages.has(links[0].attribs.href));
   const providers = DomUtils.getElementsByClassName("home-qualifications", main);
-  const providerLinks = DomUtils.getElementsByTagName("a", providers[0]);
+  const providerLinks = DomUtils.getElementsByClassName("home-provider-logo", providers[0]);
   assert.deepEqual(providerLinks.map(node => node.attribs.href), [
     "https://www.precisionnutrition.com/nutrition-certification",
     "https://www.nfna.in/diploma-nutrition-course/",
+  ]);
+  const instagramLinks = DomUtils.getElementsByClassName("home-provider-instagram", providers[0]);
+  assert.deepEqual(instagramLinks.map(node => node.attribs.href), [
+    "https://www.instagram.com/precisionnutrition/",
+    "https://www.instagram.com/nfna.education/",
   ]);
   assert.ok(DomUtils.textContent(providers[0]).includes("Certified by"));
   assert.ok(DomUtils.textContent(providers[0]).includes("Precision Nutrition, Canada"));
