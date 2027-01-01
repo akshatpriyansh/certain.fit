@@ -50,7 +50,10 @@ test("the homepage is limited to the coaching story and recommendation page, wit
   assert.equal(await track.evaluate(node => getComputedStyle(node).animationPlayState), "running");
   await page.emulateMedia({ reducedMotion: "reduce" });
   assert.equal(await track.evaluate(node => node.getAnimations().length), 0);
-  assert.equal(await track.locator("span:visible").count(), 4);
+  const companyOrder = ["Google", "Deliveroo", "Salesforce", "Microsoft", "DoorDash", "Honeywell"];
+  assert.deepEqual(await page.locator(".home-employer-track > div").first().locator("span").allTextContents(), companyOrder);
+  assert.ok(Math.abs(companyOrder.indexOf("Deliveroo") - companyOrder.indexOf("DoorDash")) > 1);
+  assert.equal(await track.locator("span:visible").count(), companyOrder.length);
   assert.match(await page.locator(".home-employers").getAttribute("aria-label"), /not endorsers/i);
   await page.locator(".home-recommendations").evaluate(element => element.scrollIntoView());
   await page.waitForTimeout(100);

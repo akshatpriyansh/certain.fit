@@ -5,7 +5,7 @@ import { conversationUrl } from "@/lib/site-pages";
 import album from "@/assets/home/akshat-then-and-now.webp";
 import "./HomeStoryIntro.css";
 
-const employers = ["Google", "Salesforce", "Microsoft", "Honeywell"];
+const employers = ["Google", "Deliveroo", "Salesforce", "Microsoft", "DoorDash", "Honeywell"];
 
 function StoryPoster() {
   const dialog = useRef<HTMLDialogElement>(null);
