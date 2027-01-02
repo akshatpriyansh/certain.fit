@@ -206,4 +206,5 @@
 }
 @media (max-width: 350px) {
   .certain-website.home-site { --nav-h: 55px; --announcement-h: 25px; }
+  .home-announcement { padding-inline: 8px; font-size: 7px; letter-spacing: .05em; white-space: nowrap; }
 }

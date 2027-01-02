@@ -18,7 +18,7 @@ test("the homepage is limited to the coaching story and recommendation page, wit
   await page.goto(origin);
   assert.equal(await page.locator(".home-album").getAttribute("href"), "/coach");
   assert.equal(await page.locator(".home-review").count(), 0);
-  assert.equal(await page.locator(".home-announcement").textContent(), "LIMITED COACHING SPACES AVAILABLE");
+  assert.equal(await page.locator(".home-announcement").textContent(), "PERSONALLY LED BY AKSHAT, LIMITED COACHING SPACES AVAILABLE");
   assert.equal((await page.locator(".home-contact").textContent()).trim(), "Book a Free Call");
   assert.equal(await page.locator(".home-recommendations-empty").textContent(), "Client recommendations will appear here once they’re approved for publication.");
   assert.equal(await page.locator("#main .showcase-home > .home-intro, #main .showcase-home > .home-recommendations").count(), 2);

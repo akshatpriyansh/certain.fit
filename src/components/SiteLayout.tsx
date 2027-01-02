@@ -69,7 +69,7 @@ const SiteLayout = () => {
         Skip to content
       </a>
       {isHome ? (
-        <div className="home-announcement">LIMITED COACHING SPACES AVAILABLE</div>
+        <div className="home-announcement">PERSONALLY LED BY AKSHAT, LIMITED COACHING SPACES AVAILABLE</div>
       ) : (
         <div className="site-announcement">
           Our Remote Coaching positions are filling up fast.
