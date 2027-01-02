@@ -155,6 +155,8 @@
   .home-trust p { margin-block: 4px 6px; }
 }
 @media (max-width: 350px) {
-  .home-trust h2 { font-size: 18px; }
+  .home-trust { padding-top: 6px; }
+  .home-trust h2 { font-size: 16px; }
+  .home-trust p { font-size: 11px; line-height: 1.35; margin-block: 4px 6px; }
   .home-paths a { font-size: 12px; }
 }
