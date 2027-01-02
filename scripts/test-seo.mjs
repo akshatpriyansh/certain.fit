@@ -61,7 +61,7 @@ test("the homepage contains only the coaching hero and recommendations, with no 
   const main = DomUtils.findOne(node => node.name === "main", home.children);
   const intro = DomUtils.getElementById("top", main.children);
   const pitch = DomUtils.textContent(intro).replace(/\s+/g, " ");
-  assert.ok(pitch.includes("Health & Wellness Coaching for Technology Professionals"));
+  assert.ok(pitch.includes("Health & Wellness Coaching Designed for Technology Professionals"));
   assert.ok(pitch.includes("Former Senior Software Engineer at Microsoft"));
   assert.ok(!DomUtils.textContent(main).includes("Certain App"));
   assert.ok(!DomUtils.textContent(main).includes("Illustrative profile"));
