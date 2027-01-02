@@ -5,7 +5,14 @@ import { conversationUrl } from "@/lib/site-pages";
 import album from "@/assets/home/akshat-then-and-now.webp";
 import "./HomeStoryIntro.css";
 
-const employers = ["Google", "Deliveroo", "Salesforce", "Microsoft", "DoorDash", "Honeywell"];
+const employers = [
+  { name: "Google", logo: "/company-logos/google.svg" },
+  { name: "Deliveroo", logo: "/company-logos/deliveroo.svg" },
+  { name: "Salesforce", logo: "/company-logos/salesforce.svg" },
+  { name: "Microsoft", logo: "/company-logos/microsoft.svg" },
+  { name: "DoorDash", logo: "/company-logos/doordash.svg" },
+  { name: "Honeywell", logo: "/company-logos/honeywell.svg" },
+];
 
 function StoryPoster() {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -38,11 +45,13 @@ function ClientEmployers() {
     <div className="home-trust">
       <h2>Better health for bigger ambitions.</h2>
       <p>Chosen by professionals across leading organisations.</p>
-      <div className="home-employers" role="group" aria-label={`Client employers, not endorsers: ${employers.join(", ")}`}>
+      <div className="home-employers" role="group" aria-label={`Client employers, not endorsers: ${employers.map(({ name }) => name).join(", ")}`}>
         <div className="home-employer-window" aria-hidden="true">
           <div className="home-employer-track" style={{ animationPlayState: paused ? "paused" : "running" }}>
             {[0, 1, 2, 3].map(copy => (
-              <div key={copy}>{employers.map(name => <span key={name}>{name}</span>)}</div>
+              <div key={copy}>{employers.map(({ name, logo }) => (
+                <span key={name}><img src={logo} alt="" width="110" height="32" /></span>
+              ))}</div>
             ))}
           </div>
         </div>

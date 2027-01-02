@@ -51,7 +51,12 @@ test("the homepage is limited to the coaching story and recommendation page, wit
   await page.emulateMedia({ reducedMotion: "reduce" });
   assert.equal(await track.evaluate(node => node.getAnimations().length), 0);
   const companyOrder = ["Google", "Deliveroo", "Salesforce", "Microsoft", "DoorDash", "Honeywell"];
-  assert.deepEqual(await page.locator(".home-employer-track > div").first().locator("span").allTextContents(), companyOrder);
+  const logos = page.locator(".home-employer-track > div").first().locator("img");
+  assert.deepEqual(await logos.evaluateAll(images => images.map(image => new URL(image.src).pathname)), [
+    "/company-logos/google.svg", "/company-logos/deliveroo.svg", "/company-logos/salesforce.svg",
+    "/company-logos/microsoft.svg", "/company-logos/doordash.svg", "/company-logos/honeywell.svg",
+  ]);
+  assert.ok(await logos.evaluateAll(images => images.every(image => image.complete && image.naturalWidth > 0)));
   assert.ok(Math.abs(companyOrder.indexOf("Deliveroo") - companyOrder.indexOf("DoorDash")) > 1);
   assert.equal(await track.locator("span:visible").count(), companyOrder.length);
   assert.match(await page.locator(".home-employers").getAttribute("aria-label"), /not endorsers/i);

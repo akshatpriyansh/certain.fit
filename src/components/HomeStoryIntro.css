@@ -96,7 +96,7 @@
 .home-trust { text-align: center; border-top: 1px solid var(--border-subtle); padding-top: 18px; }
 .home-trust h2 { font: 500 clamp(28px, 4vw, 34px)/1.1 var(--font-serif); letter-spacing: -.015em; margin-inline: 20px; text-wrap: balance; }
 .home-trust p { margin: 8px 12px 12px; font: 400 13px/1.5 var(--font-sans); color: var(--ink-secondary); }
-.home-employers { display: flex; align-items: center; background: var(--ink-primary); color: var(--paper); }
+.home-employers { display: flex; align-items: center; background: var(--paper); color: var(--ink-primary); border-block: 1px solid var(--border-subtle); }
 .home-employer-window { flex: 1; overflow: hidden; }
 .home-employer-track {
   display: flex;
@@ -108,18 +108,18 @@
   align-items: center;
   justify-content: space-around;
   min-width: 50vw;
-  font: 600 clamp(17px, 2.2vw, 22px)/1.2 var(--font-sans);
-  letter-spacing: -.02em;
 }
-.home-employer-track span { padding-inline: clamp(15px, 2vw, 32px); }
+.home-employer-track span { display: grid; place-items: center; flex: none; padding-inline: clamp(15px, 2vw, 32px); }
+.home-employer-track img { display: block; width: 110px; height: 32px; object-fit: contain; }
 .home-employers button { display: grid; place-items: center; width: 44px; height: 44px; }
-.home-site .home-employers button:focus-visible { outline-color: white; outline-offset: -4px; }
+.home-site .home-employers button:focus-visible { outline-color: var(--ink-primary); outline-offset: -4px; }
 @keyframes home-employer-scroll { to { transform: translateX(-50%); } }
 @media (prefers-reduced-motion: reduce) {
   .home-employer-track { animation: none; width: 100%; }
   .home-employers button, .home-employer-track > div + div { display: none; }
-  .home-employer-track > div { width: 100%; flex-wrap: wrap; padding-block: 12px; row-gap: 8px; font-size: 15px; }
-  .home-employer-track span { padding-inline: 5px; }
+  .home-employer-track > div { width: 100%; flex-wrap: wrap; padding-block: 12px; row-gap: 8px; }
+  .home-employer-track span { padding-inline: 8px; }
+  .home-employer-track img { width: 76px; height: 28px; }
 }
 @media (min-width: 941px) {
   .home-paths a { min-height: 48px; font-size: 15px; }
