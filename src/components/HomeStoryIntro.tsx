@@ -58,7 +58,7 @@ export default function HomeStoryIntro() {
   return (
     <section className="home-intro" id="top" aria-labelledby="home-story-title" tabIndex={-1}>
       <div className="home-feature">
-        <h1 id="home-story-title">Health &amp; Wellness Coaching <span>for Technology Professionals</span></h1>
+        <h1 id="home-story-title">Health &amp; Wellness Coaching <span>Designed for Technology Professionals</span></h1>
         <figure>
           <StoryPoster />
           <figcaption>
